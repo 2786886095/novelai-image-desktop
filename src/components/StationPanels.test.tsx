@@ -1,16 +1,17 @@
 import {expect,it,vi} from "vitest";
 import {renderToStaticMarkup as render} from "react-dom/server";
 import {RelayRetryRow,StationPriceCard} from "./StationPanels";
+import {desktopUiText} from "../i18n";
 import {visibleAnlasQuote} from "../anlas-billing";
 it("renders the actual countdown and unlocks only manual retry at its deadline",()=>{
   const retry=vi.fn();vi.useFakeTimers();
   try {
     const wait={until:Date.now()+18000,retry};
-    expect(render(<RelayRetryRow wait={wait} runButton={<button disabled>生成</button>}/>)).toMatch(/剩余等待时间.*?role="timer">00:18.*?<button[^>]*disabled=""[^>]*>重试<\/button>/);
+    expect(render(<RelayRetryRow wait={wait} runButton={<button disabled>{desktopUiText("zh-CN","generate.run")}</button>}/>)).toMatch(/剩余等待时间.*?role="timer">00:18.*?<button[^>]*disabled=""[^>]*>重试<\/button>/);
     vi.advanceTimersByTime(1000);
-    expect(render(<RelayRetryRow wait={wait} runButton={<button disabled>生成</button>}/>)).toContain('role="timer">00:17');
+    expect(render(<RelayRetryRow wait={wait} runButton={<button disabled>{desktopUiText("zh-CN","generate.run")}</button>}/>)).toContain('role="timer">00:17');
     vi.advanceTimersByTime(17000);
-    const html=render(<RelayRetryRow wait={wait} runButton={<button disabled>生成</button>}/>);
+    const html=render(<RelayRetryRow wait={wait} runButton={<button disabled>{desktopUiText("zh-CN","generate.run")}</button>}/>);
     expect(html).toContain('class="btn btn-primary run-row-btn"');
     expect(html).toContain('role="timer">00:00');
     expect(html).toContain("现在可以手动重试");expect(html).toMatch(/class="relay-generation-actions"><button disabled="">生成<\/button><button(?![^>]*disabled)[^>]*>重试<\/button>/);
