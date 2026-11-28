@@ -97,3 +97,29 @@ html .app-shell .cost-card .cost-primary {justify-self:start;max-inline-size:100
 html .app-shell .cost-card.cost-card-unavailable .cost-primary {background:var(--bg-input);border:1px solid var(--border);color:var(--text-secondary);}
 html .app-shell .cost-card.cost-warn {border-color:var(--danger);}
 html .app-shell .cost-card.cost-free {background:color-mix(in srgb, var(--success, #24a164) 10%, var(--bg-panel));}
+
+/* Fee disclosures inherit the workbench typography and theme in both layouts. */
+.cost-card.station-cost .station-cost-detail { min-width:0; font:inherit; font-size:12px; line-height:1.5; }
+.station-cost-detail summary { display:flex; gap:6px; align-items:center; box-sizing:border-box; width:100%; padding:3px 6px; color:var(--text-secondary); cursor:pointer; list-style:none; }
+.station-cost-detail summary::-webkit-details-marker { display:none; }
+.station-cost-detail summary::before { content:""; width:5px; height:5px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); }
+.station-cost-detail[open] summary::before { transform:rotate(45deg); }
+.station-cost-detail summary:hover { color:var(--accent); }
+.station-cost-detail summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.station-cost-detail dl { margin:6px 0; padding:8px 0; border-block:1px solid var(--border); display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 12px; }
+.station-cost-detail dt { color:var(--text-secondary); }
+.station-cost-detail dd { margin:0; text-align:end; overflow-wrap:anywhere; color:var(--text-primary); font-variant-numeric:tabular-nums; }
+.station-cost-detail small { display:block; }
+.relay-retry-row { display:grid; gap:2px; padding-top:8px; line-height:1.5; }
+.relay-retry-row > small { color:var(--text-secondary); }
+.relay-generation-actions { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; margin-top:8px; }
+
+.relay-wait-tools { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 12px; margin-top:6px; color:var(--text-secondary); }
+.relay-wait-exit { margin-inline-start:auto; display:inline-flex; flex-wrap:wrap; gap:6px; align-items:baseline; }
+.relay-clock-line { display:flex; align-items:center; gap:8px; margin-bottom:3px; font-weight:600; }
+.relay-clock { font-size:15px; line-height:1.35; font-variant-numeric:tabular-nums; padding:2px 8px; border-radius:6px; color:var(--accent); background:var(--accent-soft); }
+.relay-wait-tools .relay-tool-btn { appearance:none; font:inherit; font-size:12px; line-height:1.4; min-height:30px; padding:4px 12px; border:1px solid var(--border); border-radius:var(--radius-sm,6px); background:var(--bg-input,var(--bg-panel)); color:var(--text-primary); cursor:pointer; }
+.relay-wait-tools .relay-tool-btn:hover { color:var(--accent); background:var(--accent-soft); border-color:var(--accent); }
+.relay-wait-tools .relay-tool-btn:active { transform:translateY(1px); }
+.relay-wait-tools button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.relay-wait-exit small { font-size:11px; color:var(--text-muted); }

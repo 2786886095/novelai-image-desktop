@@ -24,7 +24,7 @@ describe('native relay compatibility',()=>{
 import {encode} from '@msgpack/msgpack';
 import {frameNaiStreamMessage} from './nai-stream';
 import {DEFAULT_PARAMS} from '../../src/types';
-import {generateImage} from './nai';
+import {generateImage,quoteAnlasCost} from './nai';
 import {validateNaiAccountReadOnly} from './nai-accounts-validation';
 import axios from 'axios';
 import {afterEach} from 'vitest';
@@ -57,5 +57,86 @@ describe('relay request boundaries',()=>{
     const r=await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'},undefined,{onPreview:()=>{}});
     expect(post.mock.calls.map(([u])=>u)).toEqual(['https://relay.invalid/prefix/ai/generate-image-stream','https://relay.invalid/prefix/ai/generate-image']);
     expect(r.message).toContain('接口类型');expect(r.message).not.toMatch(/relay\.invalid|private upstream/);
+  });
+});
+
+describe('first-party relay wait contract', () => {
+  const original = state.url;
+  afterEach(() => { state.url = original; });
+  const invoke = async (origin: string, stream: boolean, status: number, data: unknown, header: unknown) => {
+    state.url = origin + '/prefix/ai/generate-image';
+    const bytes = Buffer.from(JSON.stringify(data));
+    const post = vi.mocked(axios.post).mockImplementation(async url => {
+      async function* body() { yield bytes.subarray(0, 6); yield bytes.subarray(6); }
+      throw { config: {url}, response: {status, headers: {'retry-after':header}, data: stream ? body() : bytes} };
+    });
+    const result = await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'},undefined,stream ? {onPreview:()=>{}} : {});
+    expect(post.mock.calls.map(([url])=>url)).toEqual([origin+'/prefix/ai/generate-image'+(stream?'-stream':'')]);
+    return result;
+  };
+  for(const stream of [true,false]) {
+    for (const [status,code] of [[429,'QUEUE_FULL'],[429,'QUEUE_TIMEOUT'],[503,'UPSTREAM_ANLAS_INSUFFICIENT']] as const)
+      it(`returns a manual wait for ${code} (stream=${stream})`, async()=>{
+        const result=await invoke('https://nai.langbai.cc',stream,status,{error:{code}},'18');
+        expect(result.retryAfterSeconds).toBe(18);
+        expect(result.message).toContain('未扣点');
+      });
+  }
+  it("never treats an interrupted body as confirmed non-submission or retries it",async()=>{
+    state.url="https://nai.langbai.cc";
+    async function* truncated(){yield Buffer.from('{"error":');throw Error("stream ended");}
+    const post=vi.mocked(axios.post).mockImplementation(async url=>{throw {config:{url},response:{status:429,headers:{"retry-after":"18"},data:truncated()}};});
+    const result=await generateImage({...DEFAULT_PARAMS,positivePrompt:"fixture"},undefined,{onPreview:()=>{}});
+    expect(result.retryAfterSeconds).toBeUndefined();expect(post).toHaveBeenCalledTimes(1);
+  });
+  it("does not invent a countdown from message text alone",async()=>{
+    const result=await invoke("https://nai.langbai.cc",false,429,{message:"QUEUE_FULL"},"18");
+    expect(result.retryAfterSeconds).toBeUndefined();
+  });
+  it("honors zero seconds without an automatic retry",async()=>{
+    const result=await invoke("https://nai.langbai.cc",true,429,{error:{code:"QUEUE_TIMEOUT"}},"0");
+    expect(result.retryAfterSeconds).toBe(0);
+  });
+  it.each([0,3])("preserves %s precise slots and reads only server price",async count=>{
+    state.url='https://nai.langbai.cc';
+    const price=count ? 215 : 0;
+    const post=vi.mocked(axios.post).mockResolvedValue({data:{price,cost:999,officialAnlasEstimate:123,officialAnlas:false,creditUnit:"points"}});
+    const request={feature:"generate" as const,params:{...DEFAULT_PARAMS,model:"nai-diffusion-5-full" as const,width:1024,height:1024,steps:28,positivePrompt:"private prompt"},
+      extras:{vibeImages:[],charCaptions:[],preciseReferences:Array.from({length:count},()=>({base64:"private-pixels",type:"character" as const,strength:1,fidelity:1}))},batchCount:2};
+    const [a,b]=await Promise.all([quoteAnlasCost(request),quoteAnlasCost(request)]);
+    expect(post).toHaveBeenCalledTimes(1); expect(a).toEqual(b);
+    const [url,body,config]=post.mock.calls[0] as [string,any,any];
+    expect(url).toBe("https://nai.langbai.cc/ai/generate-image/request-price");
+    expect(config.maxRedirects).toBe(0); expect(config.headers.Authorization).toBe("Bearer fixture");
+    expect(body.parameters.director_reference_images ?? []).toHaveLength(count);
+    expect(body.parameters).toMatchObject({n_samples:1,width:1024,height:1024,steps:28});expect(body.action).toBe("generate");
+    expect(JSON.stringify(body)).not.toMatch(/private.prompt|private-pixels|director_reference_images_cached/);
+    expect(a).toMatchObject({ok:true,perRequestPoints:price,amount:price*2,billingContext:"langbai-points"});
+  });
+  it("never falls back to a local estimate or zero for a malformed/failed price",async()=>{
+    state.url="https://nai.langbai.cc";
+    const post=vi.mocked(axios.post).mockResolvedValueOnce({data:{officialAnlas:false,creditUnit:"points",cost:215}}).mockRejectedValueOnce(Error("offline"));
+    for(let i=0;i<2;i++){
+      const quote=await quoteAnlasCost({feature:"generate",params:DEFAULT_PARAMS});
+      expect(quote.ok).toBe(false);expect(quote.amount).toBeUndefined();expect(quote.message).toBe("暂未取得报价");
+    }
+    expect(post.mock.calls.every(([url])=>url.endsWith("/request-price"))).toBe(true);
+  });
+  it.each([
+    ['https://image.novelai.net',429,'QUEUE_FULL','18'],
+    ['https://nai.langbai.cc.example.com',429,'QUEUE_FULL','18'],
+    ['https://nai.langbai.cc:8443',429,'QUEUE_FULL','18'],
+    ['https://nai.langbai.cc',403,'QUEUE_FULL','18'],
+    ['https://nai.langbai.cc',504,'QUEUE_TIMEOUT','18'],
+    ['https://nai.langbai.cc',503,'GENERATION_UNKNOWN','18'],
+    ['https://nai.langbai.cc',429,'UPSTREAM_ANLAS_INSUFFICIENT','18'],
+    ['https://nai.langbai.cc',429,'QUEUE_FULL',undefined],
+    ['https://nai.langbai.cc',429,'QUEUE_FULL','-1'],
+    ['https://nai.langbai.cc',429,'QUEUE_FULL','1.5'],
+    ['https://nai.langbai.cc',429,'QUEUE_FULL','18, 30'],
+    ['https://nai.langbai.cc',429,'QUEUE_FULL','999999999999999999'],
+  ])('does not infer a wait for %s/%s/%s/%s',async(origin,status,code,header)=>{
+    const result=await invoke(String(origin),true,Number(status),{code},header);
+    expect(result.retryAfterSeconds).toBeUndefined();
   });
 });

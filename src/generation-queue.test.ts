@@ -53,6 +53,37 @@ describe("main generation queue", () => {
     expect(waits).toEqual([]);
   });
 
+  it.each(["cancel","retry","change-account"])("waits for a human after 429: %s",async action=>{
+    vi.useFakeTimers();
+    const generate=vi.fn().mockResolvedValueOnce({ok:false,items:[],statusCode:429,retryAfterSeconds:18,message:"尚未提交，未扣点。"})
+      .mockResolvedValue({ok:false,items:[],statusCode:403,message:"fixture end"});
+    const hasToken=vi.fn().mockResolvedValue({hasToken:true,accountId:"relay"});
+    vi.stubGlobal("window",{naiDesktop:{hasToken,generate,cancel:vi.fn()}});
+    const s=useAppStore.getState();
+    useAppStore.setState({params:{...s.params,seedMode:"random",seed:-1,positivePrompt:"first"},account:{hasToken:true,accountId:"relay"},
+      settings:{...s.settings!,naiPointsAccount:true,naiAccountId:"relay",naiAccountRevision:"a"},batchCount:2});
+    const running=s.generate();
+    await vi.advanceTimersByTimeAsync(0);
+    const wait=useAppStore.getState().relayWait!;
+    expect(wait.until-Date.now()).toBe(18000);
+    wait.retry();
+    await vi.advanceTimersByTimeAsync(17000);
+    expect(wait.until-Date.now()).toBe(1000);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().generationQueue).toHaveLength(0);
+    if(action==="cancel") await s.cancel();
+    if(action==="change-account") useAppStore.setState({settings:{...useAppStore.getState().settings!,naiAccountRevision:"b"}});
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(generate).toHaveBeenCalledTimes(1);
+    if(action==="retry"){
+      useAppStore.setState({params:{...s.params,positivePrompt:"edited after rejection"}});
+      wait.retry();wait.retry();
+    }
+    await running;
+    expect(generate).toHaveBeenCalledTimes(action==="retry"?2:1);
+    if(action==="retry"){expect(generate.mock.calls[1][0]).toEqual(generate.mock.calls[0][0]);expect(generate.mock.calls[0][0].seedMode).toBe("fixed");expect(generate.mock.calls[0][0].seed).toBeGreaterThan(0);}
+    expect(useAppStore.getState().relayWait).toBeNull();
+  });
   it("makes the batch interval cancellable between timer slices", async () => {
     let active = true;
     const waits: number[] = [];

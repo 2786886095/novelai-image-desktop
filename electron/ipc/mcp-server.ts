@@ -207,10 +207,10 @@ function withSourceSize(args: Json, image: ResolvedImage, maxSide = 2048) {
 }
 
 // ── budget ───────────────────────────────────────────────────────────────────
-interface Budget { amount: number; limit: number; source?: string; balance?: number; details?: string[] }
+interface Budget { creditUnit?: "points"; amount: number; limit: number; source?: string; balance?: number; details?: string[] }
 
-async function quote(request: AnlasQuoteRequest): Promise<Budget & { ok: boolean; message: string }> {
-  const result = await quoteAnlasCost(request);
+async function quote(request: AnlasQuoteRequest, budgetOnly = false): Promise<Budget & { ok: boolean; message: string }> {
+  const result = budgetOnly ? await quoteAnlasCost(request, "legacy-anlas-budget") : await quoteAnlasCost(request);
   const limit = budgetLimit();
   if (!result.ok || typeof result.amount !== "number") return { ok: false, amount: Number.NaN, limit, message: result.message };
   if (!Number.isFinite(result.amount) || result.amount < 0) return { ok: false, amount: Number.NaN, limit, message: "Invalid Anlas estimate" };
@@ -219,12 +219,13 @@ async function quote(request: AnlasQuoteRequest): Promise<Budget & { ok: boolean
   // Re-applying the old MCP surcharge here would count those charges twice.
   const amount = result.amount;
   const details = [...(result.details ?? [])];
-  return { ok: true, amount, limit, source: result.source, balance: result.balance, details, message: result.message };
+  return { ok: true, ...(result.billingContext === "langbai-points" ? {creditUnit:"points" as const} : {}), amount, limit, source: result.source, balance: result.balance, details, message: result.message };
 }
 
 async function enforceBudget(request: AnlasQuoteRequest): Promise<Budget> {
-  const result = await quote(request);
+  const result = await quote(request, true);
   if (!result.ok) throw new Error(`无法获取本次扣费估算（${result.message}），为安全起见未执行。`);
+  if (result.creditUnit === "points") throw new Error("本站积分不能作为 Anlas 扣费授权。");
   if (typeof result.balance === "number" && result.amount > result.balance) {
     throw new Error(`预计消耗 ${result.amount} Anlas，余额只有 ${result.balance}，未执行。`);
   }
@@ -640,7 +641,7 @@ function createTools(options: McpServerOptions): ToolDef[] {
     },
     {
       name: "estimate_cost",
-      title: "Estimate Anlas cost",
+      title: "Estimate generation cost (Anlas or station points)",
       description: "Quote an operation without running it. Same arguments as the corresponding tool plus `operation`.",
       inputSchema: { type: "object", properties: { operation: { type: "string", enum: ["generate", "img2img", "inpaint", "upscale"] }, ...GENERATION_PROPS, image: IMAGE_REF, enhanceMagnitude: ENHANCE_MAGNITUDE, count: { type: "integer" }, strength: { type: "number" }, inpaintModel: { type: "string", enum: NAI_INPAINT_MODELS.map((item) => item.value) }, scale: { type: "integer" } }, required: ["operation"], additionalProperties: true },
       annotations: READ,
@@ -667,6 +668,10 @@ function createTools(options: McpServerOptions): ToolDef[] {
           request = await generationBudget(args, num(raw.count, 1, 1, 8));
         }
         const result = await quote(request);
+        if (result.creditUnit === "points") {
+          const guard = await quote(request, true);
+          return ok({...result, limitUnit:"Anlas", allowed:guard.ok && guard.amount <= guard.limit, budgetEstimateAnlas:guard.amount});
+        }
         return ok({ ...result, allowed: result.ok && result.amount <= result.limit });
       },
     },

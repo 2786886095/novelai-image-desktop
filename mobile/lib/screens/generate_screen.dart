@@ -422,6 +422,10 @@ class GenerateScreen extends StatelessWidget {
       const AutomaticComparisonControl(surface:'generate:t2i'),
       _OutputControls(),
     ];
+    if(landscapePhone && state.stationBilling){
+      controls.insert(0,_AnlasQuoteBar(state:state));
+      if(state.stationWait!=null) controls.insert(0,_StationWaitNotice(state:state));
+    }
     final runButton = _PrimaryRunButton(state: state);
     final previewPadding = landscapePhone
         ? const EdgeInsets.fromLTRB(10, 8, 6, 8)
@@ -742,14 +746,15 @@ class _AndroidCreateDock extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (state.mediumPreciseWarning case final warning?) Text(warning),
+          if (state.stationWait!=null) _StationWaitNotice(state:state),
           if (!compact) SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
             TextButton.icon(onPressed: () => _androidCreateSheet(context, t('parameters'), _ParamControls()),
               icon: const Icon(Icons.tune, size: 18), label: Text(largeText ? t('parameters') : '${p.width} × ${p.height}')),
             if (!largeText) TextButton(onPressed: () => _androidCreateSheet(context, t('model'), _ParamControls()),
               child: Text('${p.steps} · ${t('advanced')}')),
             TextButton(onPressed: () => _androidCreateSheet(context, t('cost'), Consumer<AppState>(
-              builder: (_, live, __) => _AnlasQuoteBar(state: live))),
-              child: Text('$amount Anlas')),
+              builder: (_, live, __) => _AnlasQuoteBar(state: live,expanded:true))),
+              child: Text(state.stationBilling ? _stationHeadline(state) : '$amount Anlas')),
           ])),
           SizedBox(height: 56, child: Row(children: [
             IconButton(tooltip: t('import'), onPressed: state.busy ? null : onPick,
@@ -764,13 +769,16 @@ class _AndroidCreateDock extends StatelessWidget {
             if (compact) IconButton(tooltip: t('parameters'),
               onPressed: () => _androidCreateSheet(context, t('parameters'), _ParamControls()),
               icon: Icon(Icons.tune, semanticLabel: t('parameters'))),
-            if (compact) IconButton(tooltip: t('cost'),
+            if(compact && state.stationBilling) Flexible(child:TextButton(
+              onPressed:()=>_androidCreateSheet(context,t('cost'),Consumer<AppState>(builder:(_,s,__)=>_AnlasQuoteBar(state:s,expanded:true))),
+              child:Text(_stationHeadline(state,short:true),maxLines:2,overflow:TextOverflow.ellipsis))),
+            if (compact && !state.stationBilling) IconButton(tooltip: t('cost'),
               onPressed: () => _androidCreateSheet(context, t('cost'), Consumer<AppState>(
                 builder: (_, live, __) => _AnlasQuoteBar(state: live))),
               icon: Icon(Icons.toll_outlined, semanticLabel: t('cost'))),
             const SizedBox(width: 4),
             Expanded(child: running ? FilledButton.icon(
-              onPressed: state.workbenchImage != null || state.queueAdding ? null : state.enqueueGeneration,
+              onPressed: state.workbenchImage != null || state.queueAdding || state.stationWait!=null ? null : state.enqueueGeneration,
               icon: const Icon(Icons.add_to_photos_outlined),
               label: Text(text.addToQueue, maxLines: 1, overflow: TextOverflow.ellipsis)) : _PrimaryRunButton(state: state)),
             if (running) ...[
@@ -5767,7 +5775,7 @@ class _RunBar extends StatelessWidget {
                     Expanded(
                       child: FilledButton.icon(
                         onPressed:
-                            state.queueAdding ? null : state.enqueueGeneration,
+                            state.queueAdding || state.stationWait!=null ? null : state.enqueueGeneration,
                         icon: state.queueAdding
                             ? const SizedBox.square(
                                 dimension: 16,
@@ -5857,16 +5865,58 @@ class _PrimaryRunButton extends StatelessWidget {
   }
 }
 
+String _stationHeadline(AppState s,{bool short=false}){
+  final p=s.stationPerImage;
+  return p==null ? runtimeTextFor(s.settings.language,s.quoteLoading?'station.loading':'station.unavailable')
+    :runtimeFormatFor(s.settings.language,short?'station.short':'station.points',{'amount':p*s.stationCount});
+}
+class _StationWaitNotice extends StatelessWidget{
+  final AppState state;
+  const _StationWaitNotice({required this.state});
+  @override Widget build(BuildContext context){
+    final wait=state.stationWait;
+    if(wait==null)return const SizedBox.shrink();
+    final lang=state.settings.language,seconds=state.stationSeconds;
+    String t(String k)=>runtimeTextFor(lang,'station.$k');
+    return Wrap(spacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[
+      Text('${t(wait.code)} · ${seconds==0?t('ready'):runtimeFormatFor(lang,'station.wait',{'seconds':seconds})} ${t('manual')}'),
+      TextButton(onPressed:seconds==0 && !state.queuePaused?state.retryStationManually:null,child:Text(t('retry'))),
+      TextButton(onPressed:state.cancelGeneration,child:Text(t('cancel')))
+    ]);
+  }
+}
 class _AnlasQuoteBar extends StatelessWidget {
   final AppState state;
 
-  const _AnlasQuoteBar({required this.state});
+  final bool expanded;
+  const _AnlasQuoteBar({required this.state,this.expanded=false});
 
   @override
   Widget build(BuildContext context) {
     final quote = state.generationQuote;
     final text = generateScreenTextFor(state.settings.language);
     final scheme = Theme.of(context).colorScheme;
+    if(state.stationBilling){
+      final language=state.settings.language;
+      final p=state.stationParams;
+      final price=state.stationPerImage;
+      String t(String k)=>runtimeTextFor(language,'station.$k');
+      final info=[
+        '${t(state.workbenchImage==null?'t2i':'i2i')} · ${p.model} · ${p.width} × ${p.height}',
+        runtimeFormatFor(language,'station.params',{'steps':p.steps,'refs':state.extras.preciseReferences.length,'vibes':state.extras.vibeImages.length}),
+        if(price!=null)runtimeFormatFor(language,'station.per',{'amount':price,'count':state.stationCount}),
+        t('source')
+      ];
+      return Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+        Wrap(crossAxisAlignment:WrapCrossAlignment.center,spacing:8,children:[
+          Text(_stationHeadline(state),style:const TextStyle(fontWeight:FontWeight.w600)),
+          if(!expanded) TextButton(onPressed:()=>_androidCreateSheet(context,t('detail'),
+            Consumer<AppState>(builder:(_,s,__)=>_AnlasQuoteBar(state:s,expanded:true))),child:Text(t('detail'))),
+          if(!state.quoteLoading && price==null) TextButton(onPressed:state.refreshGenerationQuote,child:Text(t('refresh')))
+        ]),
+        if(expanded)for(final line in info) Padding(padding:const EdgeInsets.symmetric(vertical:3),child:Text(line))
+      ]);
+    }
     if (quote?.referenceOnly == true) {
       final billing = relayAnlasBillingText(state.settings.language, quote!.referenceAmount);
       return DecoratedBox(
@@ -6000,6 +6050,7 @@ class _GenerationQueuePanel extends StatelessWidget {
                 ),
               ],
             ),
+            if(state.stationWait!=null) _StationWaitNotice(state:state),
             LinearProgressIndicator(
               value: progress.total <= 0 ? null : finished / progress.total,
             ),

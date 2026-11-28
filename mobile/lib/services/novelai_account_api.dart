@@ -16,6 +16,29 @@ import 'novelai_accounts.dart';
 import 'novelai_bounded_http.dart';
 import 'proxy_http_client.dart';
 
+/// Only this exact upstream contract certifies that no chargeable submission occurred.
+class StationRejection extends NaiHttpException {
+  final String code;
+  final int seconds;
+  StationRejection(int status,this.code,this.seconds):super(status,code);
+  static StationRejection? parse(http.Response res) {
+    final header=res.headers['retry-after'];
+    if(header==null || !RegExp(r'^[0-9]+$').hasMatch(header)) return null;
+    final seconds=int.tryParse(header);
+    if(seconds==null || seconds>8640000000000-DateTime.now().millisecondsSinceEpoch~/1000) return null;
+    try {
+      final body=jsonDecode(utf8.decode(res.bodyBytes));
+      final code=body is Map && body['error'] is Map ? body['error']['code'] : null;
+      if(res.statusCode==429 && (code=='QUEUE_FULL'||code=='QUEUE_TIMEOUT') ||
+         res.statusCode==503 && code=='UPSTREAM_ANLAS_INSUFFICIENT') return StationRejection(res.statusCode,code,seconds);
+    } on FormatException { /* Never interpret prose or a partial body. */ }
+    return null;
+  }
+}
+final _stationWaitKey=Object();
+Future<T> withManualStationRetry<T>(Future<bool> Function(StationRejection) decide,Future<T> Function() work) =>
+    runZoned(work,zoneValues:{_stationWaitKey:decide});
+
 /// Account-bound transport adapter. NaiApi remains unchanged for non-image
 /// tools and pure payload building; no inherited paid transport is invoked.
 class NovelAiAccountApi extends NaiApi {
@@ -74,6 +97,9 @@ class NovelAiAccountApi extends NaiApi {
     request.maxRedirects = 0;
     request.headers['Authorization'] = 'Bearer ${snapshot.token}';
     final readOnly = request.method == 'GET';
+    final station = snapshot.profile.stationPoints && request.url.origin == 'https://nai.langbai.cc';
+    final generation = station && request.method=='POST' && request.url==snapshot.imageRoute('/ai/generate-image');
+    final price = station && request.url==snapshot.imageRoute('/ai/generate-image/request-price');
     void Function()? detach;
     try {
       // Bound client/proxy opening, headers and body together. Never collect an
@@ -81,11 +107,12 @@ class NovelAiAccountApi extends NaiApi {
       final response = await novelAiBoundedRequest(
         openClient: () => clientFactory(settings, request.url),
         request: request,
-        timeout: Duration(seconds: readOnly ? 8 : 180),
-        maxResponseBytes: readOnly ? 256 * 1024 : 128 * 1024 * 1024,
+        timeout: Duration(seconds: price ? 5 : readOnly ? 8 : 180),
+        statusByteLimits:generation ? const {429:8192,503:8192} : const {},
+        maxResponseBytes: price ? 16384 : readOnly ? 256 * 1024 : 128 * 1024 * 1024,
         bodyStatuses: readOnly
             ? const {200}
-            : {for (var status = 200; status < 300; status++) status},
+            : {for (var status = 200; status < 300; status++) status, if(generation)...[429,503]},
         onOpened: (client) {
           _checkCancelled();
           _clients.add(client);
@@ -97,7 +124,11 @@ class NovelAiAccountApi extends NaiApi {
       if (readOnly
           ? response.statusCode != 200 && !allowReadStatus
           : response.statusCode < 200 || response.statusCode >= 300) {
-        // Redirect/error bodies are cancelled without reading or disclosure.
+        if(generation) {
+          final refused=StationRejection.parse(response);
+          if(refused!=null) throw refused;
+        }
+        // Never disclose raw provider error bodies.
         throw NaiHttpException(response.statusCode,
             '${request.method} ${request.url.path} · HTTP ${response.statusCode}；未自动重试或回退');
       }
@@ -252,6 +283,15 @@ class NovelAiAccountApi extends NaiApi {
         }
       });
 
+  Future<int?> requestStationPrice(String token, AppSettings settings,Map<String,dynamic> payload) =>
+      _run(token,settings,(snapshot,frozen) async {
+        if(!snapshot.profile.stationPoints) return null;
+        final res=await _post(snapshot,frozen,'/ai/generate-image/request-price',payload);
+        final data=jsonDecode(res.body);
+        return data is Map && data['creditUnit']=='points' && data['officialAnlas']==false &&
+            data['price'] is int && data['price']>=0 && data['price']<=9007199254740991 ? data['price'] as int : null;
+      });
+
   @override
   Future<Map<String, dynamic>> buildPayload(String token, AppSettings settings,
           GenerateParams params, int seed, GenerateExtras extras,
@@ -297,6 +337,20 @@ class NovelAiAccountApi extends NaiApi {
 
   Future<List<Uint8List>> _generate(NovelAiCredentialSnapshot snapshot,
       AppSettings frozen, Map<String, dynamic> payload) async {
+    // Rebuild multipart requests per explicit click, but retain the prepared image
+    // bytes, vibe encodings, seed and original account lease across the wait.
+    for (;;) {
+      try {return await _generateOnce(snapshot,frozen,payload);}
+      on StationRejection catch (e) {
+        final decide=Zone.current[_stationWaitKey] as Future<bool> Function(StationRejection)?;
+        if(decide==null) rethrow;
+        if(!await decide(e)) throw const GenerationCancelledException();
+        _checkCancelled();
+      }
+    }
+  }
+
+  Future<List<Uint8List>> _generateOnce(NovelAiCredentialSnapshot snapshot, AppSettings frozen, Map<String,dynamic> payload) async {
     final p = Map<String, dynamic>.from(payload['parameters'] as Map);
     final refs =
         (p['director_reference_images'] as List?)?.cast<String>() ?? [];

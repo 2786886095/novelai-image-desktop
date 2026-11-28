@@ -168,6 +168,10 @@ it("creates and moves groups, previews exact metadata rules, and finds character
     expect(rolePreview).toMatchObject({params:{stylePrompt:"1.2::artist:qa_artist::"},characterPrompts:[{prompt:"scarf",negativePrompt:"hat",x:0.3,y:0.7}],vibeReferenceCount:0,preciseReferenceCount:0});
     const { quoteAnlasCost } = await import("./nai");
     expect(quoteAnlasCost).not.toHaveBeenCalled();
+    vi.mocked(quoteAnlasCost).mockResolvedValueOnce({ok:true,billingContext:"langbai-points",amount:215,source:"relay-api",message:"积分报价"})
+      .mockResolvedValueOnce({ok:true,amount:10,source:"estimate-formula",message:"预算"});
+    expect(await data("estimate_cost",{operation:"generate",count:1})).toMatchObject({amount:215,creditUnit:"points",limitUnit:"Anlas",budgetEstimateAnlas:10});
+    expect(bridge.executeAgentTool).not.toHaveBeenCalled();
     console.log("MCP_EXPANSION=groups,13_templates,template_body,protected_text_calls,explicit_group_and_parameters,no_generation_or_quote");
   } finally { await handle.close(); }
 }, 25_000);

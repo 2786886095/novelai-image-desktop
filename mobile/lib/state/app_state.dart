@@ -14,6 +14,7 @@ import '../services/ui_fonts.dart';
 import '../services/novelai_image_envelope.dart';
 import '../services/novelai_accounts.dart';
 import '../services/novelai_account_api.dart';
+import '../services/station_pricing.dart';
 import '../services/novelai_official_auth.dart';
 import '../batch/batch_redraw_controller.dart';
 import '../batch/batch_redraw_models.dart';
@@ -169,6 +170,7 @@ class AppState extends ChangeNotifier {
       _quoteTimer?.cancel();
       _quoteVersion++;
       generationQuote = null;
+      stationPerImage=null;_stationKey=null;
       lastAnlasSpent = null;
     } finally { _naiChanging = false; notifyListeners(); }
   }
@@ -367,6 +369,8 @@ class AppState extends ChangeNotifier {
         account = naiAccounts.cachedSummary(naiAccounts.active?.profile.id);
         _quoteVersion++;
         generationQuote = null;
+        stationPerImage=null;_stationKey=null;
+        if (stationBilling) _scheduleGenerationQuote();
         lastAnlasSpent = null;
         notifyListeners();
       };
@@ -547,6 +551,41 @@ class AppState extends ChangeNotifier {
   bool convertQueueCollapsed = true;
   List<TextToolHistoryItem> convertHistory = [];
   List<PromptCodexMatch> convertCodexMatches = [];
+  bool get stationBilling => naiAccounts.active?.profile.stationPoints==true && settings.imageProvider!='openai-images';
+  int? stationPerImage;
+  String? _stationKey;
+  int get stationCount => generationQueueRunning && workbenchImage==null ? 1 : batchCount.clamp(1,999);
+  GenerateParams get stationParams {
+    final p=params.copy();
+    if(workbenchImage!=null && i2iSizeMode=='adaptive'){
+      final size=i2iOutputSize;p.width=size.$1;p.height=size.$2;
+    }
+    return p.normalized().effectiveEffort();
+  }
+  Map<String,dynamic> _stationPayload()=>stationPricePayload(stationParams,extras,image:workbenchImage==null?null:i2i);
+  String _stationPriceKey(){
+    try{return jsonEncode([naiAccounts.active?.profile.id,_stationPayload()]);}
+    catch(_){return 'unavailable';}
+  }
+
+  StationRejection? stationWait;
+  DateTime? _stationUntil;
+  Completer<bool>? _stationChoice;
+  int get stationSeconds => max(0,((_stationUntil?.difference(DateTime.now()).inMilliseconds ?? 0)/1000).ceil());
+  void retryStationManually(){
+    if(stationSeconds==0 && !queuePaused && !_cancelGenerationRequested && _stationChoice?.isCompleted==false) _stationChoice!.complete(true);
+  }
+  Future<T> _manualStationRun<T>(Future<T> Function() send){
+    if(!stationBilling || _externalAnlasLimit!=null) return send();
+    return withManualStationRetry((refusal) async {
+      if(_cancelGenerationRequested || _compatibleDisposed) return false;
+      stationWait=refusal;_stationUntil=DateTime.now().add(Duration(seconds:refusal.seconds));
+      final choice=_stationChoice=Completer<bool>();notifyListeners();
+      final ticker=Timer.periodic(const Duration(seconds:1),(t){if(stationSeconds==0)t.cancel();notifyListeners();});
+      try{return await choice.future;}finally{ticker.cancel();stationWait=null;_stationUntil=null;_stationChoice=null;notifyListeners();}
+    },send);
+  }
+
   AnlasQuote? generationQuote;
   bool quoteLoading = false;
   bool generationQueueRunning = false;
@@ -581,7 +620,7 @@ class AppState extends ChangeNotifier {
   String _rf(String key, Map<String, Object?> values) =>
       runtimeFormatFor(settings.language, key, values);
   String _unknown() => _rt('common.unknown');
-  String _spentText(int? amount) => amount == null
+  String _spentText(int? amount) => stationBilling ? _rt('station.settlement') : amount == null
       ? _rt('status.actualSpentUnknown')
       : _rf('status.actualSpent', {'amount': amount});
   String get displayStatus =>
@@ -2236,6 +2275,11 @@ class AppState extends ChangeNotifier {
 
   void _scheduleGenerationQuote() {
     if (!booted) return;
+    if(stationBilling){
+      final key=_stationPriceKey();
+      if(key==_stationKey) return;
+      _stationKey=key;stationPerImage=null;quoteLoading=true;++_quoteVersion;notifyListeners();
+    }else{_stationKey=null;stationPerImage=null;}
     _quoteTimer?.cancel();
     _quoteTimer = Timer(const Duration(milliseconds: 350), () {
       refreshGenerationQuote();
@@ -2337,12 +2381,24 @@ class AppState extends ChangeNotifier {
     if (token == null || token.isEmpty || !account.hasToken) {
       if (version == _quoteVersion) {
         generationQuote = null;
+        stationPerImage=null;_stationKey=null;
         quoteLoading = false;
         notifyListeners();
       }
       return;
     }
 
+    if(version!=_quoteVersion || _compatibleDisposed) return;
+    if(stationBilling){
+      final key=_stationPriceKey();_stationKey=key;stationPerImage=null;quoteLoading=true;notifyListeners();
+      int? price;
+      try{price=await (api as NovelAiAccountApi).requestStationPrice(token,settings,_stationPayload());}
+      catch(_){/* Keep unavailable distinct from a legitimate zero-point price. */}
+      if(!_compatibleDisposed && version==_quoteVersion && key==_stationPriceKey() && stationBilling){
+        stationPerImage=price;quoteLoading=false;notifyListeners();
+      }
+      return;
+    }
     final quoteParams = params.copy();
     final quoteExtras = extras.copy();
     final imageToImage = workbenchImage != null;
@@ -2393,6 +2449,7 @@ class AppState extends ChangeNotifier {
     if (busy) return;
     if (settings.imageProvider == 'openai-images') { await _generateCompatible(); return; }
     final token = await storage.getToken();
+    if(busy) return;
     if (token == null || token.isEmpty) {
       status = _rt('error.tokenRequired');
       notifyListeners();
@@ -2441,7 +2498,7 @@ class AppState extends ChangeNotifier {
       if (!quote.ok || quote.amount == null) {
         throw Exception(quote.message);
       }
-      if (quote.insufficient) {
+      if (!stationBilling && quote.insufficient) {
         status = _rf('status.insufficientThisRun', {
           'amount': quote.amount,
           'balance': quote.balance ?? _unknown(),
@@ -2575,14 +2632,14 @@ class AppState extends ChangeNotifier {
         ));
         try {
           _clearGenerationPreview(notify: false);
-          final (images, seed) = await api.generate(
+          final (images, seed) = await _manualStationRun(() => api.generate(
             token,
             settings,
             taskParams,
             taskExtras,
             onPreview:
                 settings.streamPreviewEnabled ? _handleGenerationPreview : null,
-          );
+          ));
           if (images.isEmpty) throw Exception(_rt('error.apiNoImages'));
           final items = <HistoryItem>[];
           for (final bytes in images) {
@@ -2689,7 +2746,7 @@ class AppState extends ChangeNotifier {
     if (_naiChanging) throw StateError('账号正在切换，未提交请求');
     _naiOperationCount++;
     try {
-    if (!generationQueueRunning || !busy || queueAdding) return;
+    if (!generationQueueRunning || !busy || queueAdding || stationWait!=null) return;
     if (mediumPreciseWarning case final warning?) {
       status = warning;
       notifyListeners();
@@ -2757,7 +2814,7 @@ class AppState extends ChangeNotifier {
         ..quotedAnlas = quotedAnlas
         ..quotePending = false;
       queueReservedAnlas += quotedAnlas;
-      status = quoteWarning.isNotEmpty
+      status = stationBilling ? _rf('notification.prepare', {'total':generationQueue.length}) : quoteWarning.isNotEmpty
           ? quoteWarning
           : _rf('status.queueAdded', {
               'count': generationQueue.length,
@@ -2845,6 +2902,7 @@ class AppState extends ChangeNotifier {
     }
     if (!generationQueueRunning) return;
     _cancelGenerationRequested = true;
+    if(_stationChoice?.isCompleted==false)_stationChoice!.complete(false);
     generationQueue.clear();
     queueReservedAnlas = 0;
     api.cancelActiveGeneration();
@@ -2935,7 +2993,7 @@ class AppState extends ChangeNotifier {
       generationQueue = [];
       queueProgress = GenerationQueueProgress(total: total);
       queueReservedAnlas = quote.amount ?? 0;
-      status = _rf('status.i2iRunning', {'amount': quote.amount});
+      status = stationBilling ? _rf('notification.prepare', {'total':total}) : _rf('status.i2iRunning', {'amount': quote.amount});
       notifyListeners();
       try {
         await BackgroundQueueService.start(
@@ -3010,8 +3068,8 @@ class AppState extends ChangeNotifier {
             }),
           ));
           try {
-            final (images, seed) = await api.img2img(
-                token, settings, taskParams, initialExtras.copy(), image, runParams);
+            final (images, seed) = await _manualStationRun(() => api.img2img(
+                token, settings, taskParams, initialExtras.copy(), image, runParams));
             if (images.isEmpty) throw Exception(_rt('error.i2iNoImages'));
             final items = <HistoryItem>[];
             for (final bytes in images) {
@@ -4529,6 +4587,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> _withTokenRun(Future<void> Function(String token) fn) async {
     final token = await storage.getToken();
+    if (busy && stationBilling) return;
     if (token == null || token.isEmpty) {
       status = _rt('error.tokenRequired');
       notifyListeners();
@@ -4623,6 +4682,7 @@ class AppState extends ChangeNotifier {
     templateLibrary.dispose();
     _batchRedraw?.dispose();
     _compatibleDisposed = true;
+    if(_stationChoice?.isCompleted==false)_stationChoice!.complete(false);
     _directorScope?.cancel();
     _compatibleCancellation?.cancel();
     for(final timer in _textJobTimers){timer.cancel();}

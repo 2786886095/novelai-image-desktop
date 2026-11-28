@@ -278,6 +278,7 @@ interface AppState {
    * rendering the balance/quote preflight as if image sampling had started. */
   generationPhase: GenerationPhase;
   queueAdding: boolean;
+  relayWait: { until: number; retry: () => void } | null;
   generationQueue: QueuedGenerationJob[];
   queueCollapsed: boolean;
   /** Set by 清空排队 to also stop the remaining initial-batch images. */
@@ -685,6 +686,42 @@ function imageGenerationFailureMessage(settings: AppSettings | null | undefined,
     : storeFormat(settings, "error.generationFailed", { detail });
 }
 
+// Resolve randomness once per image, before entering the manual retry loop.
+function stationRandomSeed() {
+  return 1 + crypto.getRandomValues(new Uint32Array(1))[0] % 2147483646;
+}
+function stationSubmitParams(params: GenerateParams, station?: boolean): GenerateParams {
+  return station && (params.seedMode === "random" || params.seed < 0)
+    ? {...params, seedMode:"fixed", seed:stationRandomSeed()} : params;
+}
+
+/** Owns one immutable request. Timers never submit or enqueue work. */
+async function withManualRelayRetry(runId: string, revision: string | undefined, extras: GenerateExtras,
+  submit: (snapshot: GenerateExtras) => Promise<GenerateResult>): Promise<GenerateResult> {
+  const {getState, setState, subscribe} = useAppStore;
+  let snapshot = extras;
+  for (;;) {
+    const result = await submit(snapshot);
+    if (result.ok || result.retryAfterSeconds === undefined || getState().activeGenerationRunId !== runId) return result;
+    const until = Date.now() + result.retryAfterSeconds * 1000;
+    const ownsAccount = () => getState().settings?.naiAccountRevision === revision;
+    const manual = await new Promise<boolean>(resolve => {
+      const finish = (ok: boolean) => { unsubscribe(); resolve(ok); };
+      const unsubscribe = subscribe(s => {
+        if (s.activeGenerationRunId !== runId || !ownsAccount()) finish(false);
+      });
+      setState({generationPhase:"idle",statusText:result.message,relayWait:{until,retry:()=>{
+        if (Date.now() >= until && ownsAccount() && !getState().queuePaused && getState().activeGenerationRunId === runId) finish(true);
+      }}});
+      if (!ownsAccount()) finish(false);
+    });
+    if (getState().activeGenerationRunId !== runId) return result;
+    if (!manual || !ownsAccount()) { await getState().cancel(); return result; }
+    setState({relayWait:null,generationPhase:"requesting"});
+    snapshot = {...extras,retryAccountRevision:revision};
+  }
+}
+
 function anlasSpent(before?: number, after?: number) {
   if (typeof before !== "number" || typeof after !== "number") return null;
   return Math.max(0, before - after);
@@ -702,6 +739,7 @@ async function ensureAnlasBeforeRun(
   actionLabel: string,
   settings?: AppSettings | null,
 ): Promise<AnlasQuoteResult | null> {
+  if (settings?.naiPointsAccount && request.feature === "i2i") return {ok:true,billingContext:"langbai-points",message:""};
   const quote = await window.naiDesktop.quoteAnlas(request);
   if (!quote.ok || typeof quote.amount !== "number") {
     const fallbackMessage = storeFormat(settings, "quote.readFailedTry", { action: actionLabel });
@@ -990,6 +1028,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   inpaintSourceMode: "original",
   comparisonBeforeImage: null, comparisonAutoOpenRequest: null,
   comparisonSurface: null,
+  relayWait: null,
   activeCanvasSurface: "generate:t2i",
   i2iParams: { ...DEFAULT_I2I_PARAMS },
   i2iSizeMode: "adaptive",
@@ -2245,7 +2284,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ toast: storeText(state.settings, "toast.noQueue") });
       return;
     }
-    if (state.queueAdding) return;
+    if (state.queueAdding || state.relayWait) return;
     if (!state.params.positivePrompt.trim()) {
       set({ toast: storeText(state.settings, "toast.queueNeedPrompt"), statusText: storeText(state.settings, "status.missingPrompt") });
       return;
@@ -2292,7 +2331,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
     try {
       const freshAccount = await get().refreshAccount();
-      const quote = await window.naiDesktop.quoteAnlas({
+      const quote: AnlasQuoteResult = state.settings?.naiPointsAccount ? {ok:true,message:"",billingContext:"langbai-points"} : await window.naiDesktop.quoteAnlas({
         feature: "generate",
         params,
         extras,
@@ -2336,7 +2375,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           ? { ...job, quotedAnlas, quotePending: false }
           : job),
         statusText: storeFormat(current.settings, "queue.addedStatus", { count: current.generationQueue.length }),
-        toast: quoteWarning || storeFormat(current.settings, "toast.queueAdded", { amount: quotedAnlas }),
+        toast: quote.billingContext === "langbai-points" ? storeFormat(current.settings, "queue.addedStatus", {count:current.generationQueue.length}) : quoteWarning || storeFormat(current.settings, "toast.queueAdded", { amount: quotedAnlas }),
         lastError: "",
       }));
     } catch (error) {
@@ -2410,6 +2449,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async generate() {
     const state = get();
+    if (state.isGenerating) return;
     if (state.settings?.imageProvider === 'openai-images') {
       if(state.isGenerating || !state.params.positivePrompt.trim()) return;
       const runId=`compatible-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -2459,7 +2499,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       freshAccount = await get().refreshAccount();
       if (get().activeGenerationRunId !== runId) return; // cancelled during prep
-      quote = await ensureAnlasBeforeRun(
+      quote = state.settings?.naiPointsAccount ? {ok:true,message:"",billingContext:"langbai-points"} : await ensureAnlasBeforeRun(
         set,
         {
           feature: "generate",
@@ -2516,7 +2556,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       lastAnlasSpent: null,
       lastError: "",
       statusText:
-        initialTotal > 1
+        state.settings?.naiPointsAccount ? storeText(state.settings,"status.preparing") : initialTotal > 1
           ? storeFormat(state.settings, "generate.batchQuoteStatus", { total: initialTotal, amount: quote.amount })
           : storeFormat(state.settings, "generate.quoteStatus", { amount: quote.amount }),
     });
@@ -2612,14 +2652,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         negativePrompt: base.preservePromptText ? base.negativePrompt : expandWildcards(base.negativePrompt),
       };
 
-      // No renderer-side resend: a failed generate POST may already have produced
-      // and charged for an image on NovelAI's side, so resending here risked
-      // double-charging (up to 8 paid POSTs per image when stacked on the old
-      // main-process retry). The main process now retries only pre-charge 429s.
+      // No automatic resends. The native transport must attest non-submission
+      // before the UI can offer a manual retry of the same request.
       let result: GenerateResult;
       try {
         set({ generationPreview: null, generationPhase: "requesting" });
-        result = await window.naiDesktop.generate(currentParams, extras, runId);
+        const submitParams=stationSubmitParams(currentParams,state.settings?.naiPointsAccount);
+        result = await withManualRelayRetry(runId, state.settings?.naiAccountRevision, extras,
+          snapshot => window.naiDesktop.generate(submitParams, snapshot, runId));
       } catch (error) {
         // ipcRenderer.invoke can reject before the main handler returns its
         // normal GenerateResult (process restart, serialization fault, etc.).
@@ -2717,6 +2757,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async generateI2I(enhanceMagnitude) {
     const state = get();
+    if (state.isGenerating) return;
     if (!requireToken(set, state.account.hasToken, state.settings)) return;
     const sourceImage = enhanceMagnitude === undefined ? selectI2IInput(state) : state.workbenchImage;
     if (!sourceImage) {
@@ -2788,7 +2829,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       currentAnlasSpent: null,
       lastAnlasSpent: null,
       lastError: "",
-      statusText: storeFormat(state.settings, "i2i.status", { amount: quote.amount }),
+      statusText: quote.billingContext === "langbai-points" ? storeText(state.settings,"status.preparing") : storeFormat(state.settings, "i2i.status", { amount: quote.amount }),
     });
 
     let completed = 0;
@@ -2834,12 +2875,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       let result: GenerateResult;
       try {
-        result = await window.naiDesktop.generateI2I(
-          runParams,
-          initialI2IParams,
-          initialExtras,
-          sourceImage.filePath,
-        );
+        const submitParams=stationSubmitParams(runParams,state.settings?.naiPointsAccount);
+        const submitI2I=state.settings?.naiPointsAccount && !(initialI2IParams.extraNoiseSeed>0)
+          ? {...initialI2IParams,extraNoiseSeed:stationRandomSeed()} : initialI2IParams;
+        result = await withManualRelayRetry(runId, state.settings?.naiAccountRevision, initialExtras,
+          snapshot => window.naiDesktop.generateI2I(submitParams, submitI2I, snapshot, sourceImage.filePath));
       } catch (error) {
         result = {
           ok: false,
@@ -3260,7 +3300,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   async cancel() {
     generationSettlementRevision += 1;
     const wasGenerateQueue = get().isGenerateQueueRunning;
+    const waiting = Boolean(get().relayWait);
     set((current) => ({
+      relayWait:null,
       isGenerating: false,
       isGenerateQueueRunning: false,
       activeGenerationRunId: null,
@@ -3274,7 +3316,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       currentAnlasSpent: null,
       statusText: wasGenerateQueue ? storeText(current.settings, "status.cancelGenerate") : storeText(current.settings, "status.cancelOperation"),
     }));
-    await window.naiDesktop.cancel();
+    if (!waiting) await window.naiDesktop.cancel();
     if (!get().isGenerating) {
       set({ statusText: wasGenerateQueue ? storeText(get().settings, "status.cancelGenerateDone") : storeText(get().settings, "status.cancelOperationDone") });
     }

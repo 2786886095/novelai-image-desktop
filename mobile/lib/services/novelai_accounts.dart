@@ -25,6 +25,11 @@ class NovelAiAccount {
       this.apiBaseUrl = 'https://api.novelai.net',
       this.imageBaseUrl = 'https://image.novelai.net'});
   bool get relay => method == 'relay';
+  bool get stationPoints {
+    final uri = Uri.tryParse(imageBaseUrl);
+    return relay && !openAiRelay && uri != null && uri.scheme == 'https' &&
+        uri.host == 'nai.langbai.cc' && uri.port == 443 && uri.userInfo.isEmpty;
+  }
   String get loginMethodLabel => switch (method) {
         'relay' => '第三方中转独立 API Token',
         'official-login' => '官方邮箱密码登录',

@@ -467,6 +467,8 @@ export interface CharCaption extends CharCaptionItem {
 
 /** Extras passed alongside GenerateParams to the main process */
 export interface GenerateExtras {
+  /** Local-only identity guard for a manually resumed station request. */
+  retryAccountRevision?: string;
   vibeImages: VibeTransferItem[];
   charCaptions: CharCaptionItem[];
   preciseReferences?: PreciseReferenceItem[];
@@ -1000,7 +1002,7 @@ export type AnlasQuoteFeature =
 // "estimate-formula"/"estimate-fixed" = our local web-frontend formula / fixed rules,
 // which are close but NOT guaranteed to match the final charge — must be shown as estimates.
 export type AnlasQuoteSource =
-  "official-api" | "estimate-formula" | "estimate-fixed" | "unavailable";
+  "relay-api" | "official-api" | "estimate-formula" | "estimate-fixed" | "unavailable";
 export type AnlasQuoteUnavailableReason =
   | "missing-token"
   | "missing-image"
@@ -1027,7 +1029,8 @@ export interface AnlasQuoteRequest {
 
 export interface AnlasQuoteResult {
   /** Independent relay tariffs are unknown; amount is only a conservative local budget estimate. */
-  billingContext?: "independent-relay";
+  billingContext?: "independent-relay" | "langbai-points";
+  perRequestPoints?: number;
   /** Official frontend formula without subscription discounts, NOT a relay invoice. */
   referenceAmount?: number;
   /** Account snapshot that actually produced the quote; never a credential. */
@@ -1079,6 +1082,8 @@ export interface GenerateResult {
   actualSeed?: number;
   failureKind?: GenerateFailureKind;
   statusCode?: number;
+  /** Only for verified pre-submission rejections from the first-party relay. */
+  retryAfterSeconds?: number;
 }
 
 export interface GenerationPreviewEvent {
@@ -1485,6 +1490,7 @@ export interface AppSettings {
   naiAccountId?: string;
   /** Public mode flag only; the account credential remains in the account vault. */
   naiRelayImageAccount?: boolean;
+  naiPointsAccount?: boolean;
   naiAccountRevision?: string;
   /** Applies to ordinary text-to-image only; other NovelAI tools retain their own provider. */
   imageProvider?: "novelai" | "openai-images";

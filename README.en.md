@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Native Langbai relay accounts show a server quote in points before generation. A confirmed non-submission can show a countdown; retry is manual, never automatic.
+
 While an image is generating on desktop, click an earlier image in History to zoom and browse. New results do not interrupt the preview; close it to return to the canvas.
 
 Desktop relay generation now preserves API path prefixes and recognizes image data even with a mislabeled stream. Account verification checks read access only; ambiguous gateway errors do not trigger another submission.

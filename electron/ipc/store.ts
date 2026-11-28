@@ -6,6 +6,7 @@ import {normalizeSavedAgentModels,agentEffort} from '../../src/agent/model-selec
 import {normalizeAgentUiPreferences} from '../../src/agent/preferences';
 import {normalizeCompletionSound} from "../../src/completion-sound";
 import {DEFAULT_OPENAI_IMAGE_EDIT,normalizeOpenAIImageEditSettings} from "../../src/openai-image-edit";
+import { isLangbaiRelay } from "./langbai-relay";
 import { currentNaiAccount, getNaiAccountSummary, rememberNaiAccountSummary, naiAccountsBusy, configureLegacyNaiBinding, boundLegacyNaiAccount, legacyNaiBindingAllowed, naiAccountRevision } from './nai-accounts-runtime';
 import { ensureNaiAccountsLoaded } from './nai-accounts';
 import {normalizeNovelAiSettings,NOVELAI_ONLY_MESSAGE} from '../../src/novelai-only-settings';
@@ -82,6 +83,7 @@ function encryptForDisk(data: PersistedData, replacements: ReadonlySet<string> =
   delete clone.settings.imageServiceRevision;
   delete clone.settings.imageServiceVersion;
   delete clone.settings.naiAccountId;
+  delete clone.settings.naiPointsAccount;
   delete clone.settings.naiAccountRevision;
   const settings = clone.settings as unknown as Record<string, unknown>;
   for (const key of SENSITIVE_SETTING_KEYS) {
@@ -700,7 +702,7 @@ export function getSettings(): AppSettings {
     settings.imageProvider='novelai';
   }
   const stamp = imageSettingsStamp(readStore().settings);
-  return { ...settings, naiAccountId:selected?.id, naiAccountRevision:naiAccountRevision(), credentialIssues: credentialVault.issues(), imageServiceRevision: selected?.relayProtocol?stamp.revision+':'+naiAccountRevision():stamp.revision, imageServiceVersion: stamp.version };
+  return { ...settings, naiPointsAccount:isLangbaiRelay(selected), naiAccountId:selected?.id, naiAccountRevision:naiAccountRevision(), credentialIssues: credentialVault.issues(), imageServiceRevision: selected?.relayProtocol?stamp.revision+':'+naiAccountRevision():stamp.revision, imageServiceVersion: stamp.version };
 }
 
 export function getSetting<K extends SettingKey>(key: K): AppSettings[K] {

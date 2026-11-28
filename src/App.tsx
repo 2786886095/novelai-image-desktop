@@ -14,6 +14,7 @@ import {FilePicker} from './components/FilePicker';
 import {TemplateLibraryPanel, templateLibraryCopy} from './features/settings/TemplateLibraryPanel';
 import {ComicPromptComposer} from './comic/ComicPromptComposer';
 import {ConvertedHistoryRestoreButton} from './components/ConvertedHistoryRestoreButton';
+import {RelayRetryRow, StationPriceCard} from "./components/StationPanels";
 import { anlasBillingDisplay, visibleAnlasQuote, type ScopedAnlasQuote } from "./anlas-billing";
 import { McpServerSettings } from "./components/McpServerSettings";
 import { estimateOpusImages, estimateOpusUsagePercent } from "./anlas";
@@ -2746,13 +2747,18 @@ function FeatureCostCard({
   const isGenerating = useAppStore((state) => state.isGenerating);
   const currentAnlasSpent = useAppStore((state) => state.currentAnlasSpent);
   const lastAnlasSpent = useAppStore((state) => state.lastAnlasSpent);
+  const station = useAppStore(s => Boolean(s.settings?.naiPointsAccount && (feature === "generate" || feature === "i2i")));
+  const revision = useAppStore(s => s.settings?.naiAccountRevision);
+  const quoteCount = station && isGenerating && feature === "generate" ? 1 : batchCount;
+  const [priceAttempt, retryPrice] = useState(0);
   const [quoteState, setQuoteState] = useState<ScopedAnlasQuote | null>(null);
   const [loading, setLoading] = useState(false);
   const balance = account.anlasBalance;
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
   const f = useCallback((key: string, values: Record<string, unknown>) => desktopUiFormat(language, key, values), [language]);
   const quoteKey = JSON.stringify({
-    sizeOverride, i2iOverride,
+    sizeOverride, i2iOverride, station, revision, priceAttempt, quoteCount,
+    ...(station ? {cfgScale:params.cfgScale,sampler:params.sampler,noise:i2iParams.noise} : {}),
     feature,
     model: params.model,
     effort: params.effort,
@@ -2792,7 +2798,12 @@ function FeatureCostCard({
       return;
     }
     setLoading(true);
-    const timer = window.setTimeout(() => {
+    let pending = false;
+    let lastStart = 0;
+    const readQuote = () => {
+      if (cancelled || pending || (station && document.visibilityState === "hidden")) return;
+      pending = true;
+      lastStart = Date.now();
       const quoteSize = sizeOverride ?? (feature === "i2i" && i2iSizeMode === "adaptive" && workbenchImage
           ? adaptiveNAIImageSize(workbenchImage.width, workbenchImage.height, params)
           : { width: params.width, height: params.height });
@@ -2818,7 +2829,7 @@ function FeatureCostCard({
           feature,
           params: quoteParams,
           extras,
-          batchCount,
+          batchCount:quoteCount,
           i2iParams: { ...i2iParams, ...i2iOverride, noise: 0 },
           inpaintStrength,
           inpaintNoise: 0,
@@ -2843,15 +2854,39 @@ function FeatureCostCard({
           } });
         })
         .finally(() => {
+          pending = false;
           if (!cancelled) setLoading(false);
         });
-    }, 250);
+    };
+    const timer = window.setTimeout(readQuote, 250);
+    // Only poll the station's read-only price route; never submit a generation.
+    const refreshVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastStart >= 1000) readQuote();
+    };
+    const interval = station ? window.setInterval(readQuote, 30_000) : undefined;
+    if (station) {
+      window.addEventListener("focus", refreshVisible);
+      window.addEventListener("online", refreshVisible);
+      document.addEventListener("visibilitychange", refreshVisible);
+    }
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      if (interval !== undefined) window.clearInterval(interval);
+      if (station) {
+        window.removeEventListener("focus", refreshVisible);
+        window.removeEventListener("online", refreshVisible);
+        document.removeEventListener("visibilitychange", refreshVisible);
+      }
     };
   }, [quoteKey]);
 
+  if (station) {
+    const size = sizeOverride ?? (feature==="i2i" && i2iSizeMode==="adaptive" && workbenchImage ? adaptiveNAIImageSize(workbenchImage.width,workbenchImage.height,params) : params);
+    const effective = effectiveNAIEffortParams(params);
+    return <StationPriceCard quote={quote} count={quoteCount} loading={loading} retry={()=>retryPrice(n=>n+1)} language={language}
+      config={{action:feature==="i2i"?"i2i":"t2i",model:effective.model,width:size.width,height:size.height,steps:effective.steps,refs:preciseCount,vibes:vibeCount}} />;
+  }
   const display = anlasBillingDisplay({ quote, language, loading });
   const { sourceLabel, primary, secondary, isReferenceOnly } = display;
   const actualText = isGenerating
@@ -2891,6 +2926,7 @@ function FeatureCostCard({
 // Collapsible queue panel shown while a main-generate queue is running. Adapted
 // to the app's compact left-footer style rather than a full-screen queue board.
 function QueuePanel() {
+  const wait = useAppStore(s=>s.relayWait);
   const queue = useAppStore((state) => state.generationQueue);
   const collapsed = useAppStore((state) => state.queueCollapsed);
   const toggleCollapsed = useAppStore((state) => state.toggleQueueCollapsed);
@@ -2937,12 +2973,12 @@ function QueuePanel() {
         <div className="queue-progressbar-fill" style={{ width: `${pct}%` }} />
       </div>
       <AnimatedCollapse open={!collapsed}>{<ul className="queue-list">
-          <li className="queue-item queue-item-running">
+          {!wait && <li className="queue-item queue-item-running">
             <span className="queue-spinner" />
             <span className="queue-item-label">
               {queuePaused ? t("queue.paused") : t("queue.running")}
             </span>
-          </li>
+          </li>}
           {queue.map((job) => (
             <li className="queue-item" key={job.id}>
               {job.quotePending ? <span className="queue-spinner" aria-hidden="true" /> : null}
@@ -3259,6 +3295,8 @@ function AccountAndRunButton({
   const cancel = useAppStore((state) => state.cancel);
   const togglePause = useAppStore((state) => state.togglePause);
   const queuePaused = useAppStore((state) => state.queuePaused);
+  const waitingRelay = useAppStore(s=>s.relayWait);
+  const stationBilling = useAppStore(s => Boolean(s.settings?.naiPointsAccount));
   const generationQueueLength = useAppStore((state) => state.generationQueue.length);
   const queueAdding = useAppStore((state) => state.queueAdding);
   const enqueueGeneration = useAppStore((state) => state.enqueueGeneration);
@@ -3375,17 +3413,22 @@ function AccountAndRunButton({
             inert={!isGenerating}
           >
             <div className="run-state-pane-inner">
-              <RedesignedGenerationProgress />
+              {!waitingRelay && <RedesignedGenerationProgress />}
               {allowQueue && <QueuePanel />}
-              <div className="anlas-spent">
+              {!stationBilling && <div className="anlas-spent">
                 {currentAnlasSpent != null ? f("account.currentSpent", { amount: currentAnlasSpent }) : t("account.currentReading")}
-              </div>
-              {allowQueue ? (
+              </div>}
+              {waitingRelay ? (
+                <RelayRetryRow key={waitingRelay.until} wait={waitingRelay}
+                  runButton={<Button variant="primary" className="run-row-btn" disabled>
+                    <IconText icon="▶">{t("generate.run")}</IconText>
+                  </Button>} />
+              ) : allowQueue ? (
                 <Button
                   variant="primary"
                   className="full queue-add-button"
                   onClick={() => void enqueueGeneration()}
-                  disabled={queueAdding || mediumBlocked}
+                  disabled={Boolean(waitingRelay) || queueAdding || mediumBlocked}
                 >
                   {queueAdding
                     ? t("account.addingQueueCost")
@@ -3394,7 +3437,19 @@ function AccountAndRunButton({
                       : t("account.addQueue")}
                 </Button>
               ) : null}
-              <div className={clsx("run-button-row", !allowQueue && "single-action")}>
+              {waitingRelay ? (
+                <div className="relay-wait-tools">
+                  {allowQueue && <button className="relay-tool-btn" type="button" onClick={togglePause}>
+                    {t(queuePaused ? "account.resume" : "account.pause")}
+                  </button>}
+                  <span className="relay-wait-exit">
+                    <button className="relay-tool-btn" type="button" onClick={() => void cancel()} aria-label={t("relay.cancel")}>
+                      {t("relay.cancelShort")}
+                    </button>
+                    <small>{t("relay.stopQueueNote")}</small>
+                  </span>
+                </div>
+              ) : <div className={clsx("run-button-row", !allowQueue && "single-action")}>
                 {allowQueue ? (
                   <Button variant="secondary" className="run-row-btn" onClick={togglePause}>
                     {queuePaused ? t("account.resume") : t("account.pause")}
@@ -3403,7 +3458,7 @@ function AccountAndRunButton({
                 <Button variant="danger" className="run-row-btn" onClick={() => void cancel()}>
                   {t("account.stop")}
                 </Button>
-              </div>
+              </div>}
             </div>
           </div>
           <div
@@ -5372,7 +5427,8 @@ export function ImageCanvas({ redesign = false }: { redesign?: boolean } = {}) {
   const streamPreviewComplete = generationPhase === "saving" || (generationPreview?.progress ?? 0) >= 1;
   const visibleGenerationPreview = isGenerating ? generationPreview : handoffPreview;
   const previewComplete = !isGenerating || streamPreviewComplete;
-  const waitingCopy = generationPhase === "preparing"
+  const relayWaiting = useAppStore(s=>Boolean(s.relayWait));
+  const waitingCopy = relayWaiting ? {title:t("relay.awaitRetry"),hint:t("station.manual")} : generationPhase === "preparing"
     ? { title: t("canvas.preparingTitle"), hint: t("canvas.preparingHint") }
     : generationPhase === "requesting"
       ? { title: t("canvas.requestingTitle"), hint: t("canvas.requestingHint") }
@@ -5537,12 +5593,12 @@ export function ImageCanvas({ redesign = false }: { redesign?: boolean } = {}) {
             </>
           ) : (
             <div className="generation-wait-card">
-              <div className="spinner" />
+              {!relayWaiting && <div className="spinner" />}
               <div className="generation-wait-copy">
                 <strong>{waitingCopy.title}</strong>
                 <small>{waitingCopy.hint}</small>
               </div>
-              <span className="generation-wait-track" aria-hidden="true"><i /></span>
+              {!relayWaiting && <span className="generation-wait-track" aria-hidden="true"><i /></span>}
             </div>
           )}
         </div>
@@ -5784,7 +5840,8 @@ function HistoryPanel({ redesign }: { redesign: boolean }) {
   const language = useAppStore((state) => state.settings?.language);
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
   const f = useCallback((key: string, values: Record<string, unknown>) => desktopUiFormat(language, key, values), [language]);
-  const pendingHistoryLabel = generationPhase === "saving" ? t("canvas.savingTitle") : t("canvas.generatingTitle");
+  const relayWaiting = useAppStore(s=>Boolean(s.relayWait));
+  const pendingHistoryLabel = relayWaiting ? t("relay.awaitRetry") : generationPhase === "saving" ? t("canvas.savingTitle") : t("canvas.generatingTitle");
   const [newGroupName, setNewGroupName] = useState("");
   // Renaming stays inside the app so it is themeable and non-blocking.
   const [renameTarget, setRenameTarget] = useState<

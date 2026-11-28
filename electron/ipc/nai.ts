@@ -16,6 +16,7 @@ import {prepareFocusedInpaintInput,compositeFocusedPatch} from './focused-inpain
 import {FOCUSED_INPAINT_WORK_MAX_PIXELS} from '../../src/focused-inpaint';
 import {parseNaiAccountSummary} from './nai-account-summary';
 import {validateNaiAccountReadOnly,requireNaiAccountValidation} from './nai-accounts-validation';
+import { isLangbaiRelay, preSubmissionDelay } from "./langbai-relay";
 import { currentNaiAccount, getNaiAccountSummary } from './nai-accounts-runtime';
 import {preparePromptAssistance,isSparsePromptEditSource,type PromptEditRequest} from "../../src/prompt-assistant.js";
 import {authorizeAgentBatchRequest} from './batch-run-authorization';
@@ -1621,8 +1622,52 @@ async function requestOfficialGenerationPrice(
   }
 }
 
+// Pricing uses only billing inputs. Never send a user's prompt, source pixels or
+// character captions simply because they opened a panel. The station counts validated
+// reference slots: give it one valid, local sample per slot, not an empty string.
+const priceSample = PNG.sync.write(new PNG({width:1,height:1})).toString("base64");
+const pointQuotes = new Map<string, Promise<number>>();
+async function stationPrice(request: AnlasQuoteRequest, token: string, accountId?: string): Promise<AnlasQuoteResult> {
+  const context = {accountId, billingContext:"langbai-points" as const};
+  try {
+    const params = request.params!;
+    const base = tokenSafeBaseUrl(getSettings().imageBaseUrl, "https://image.novelai.net");
+    if (!isLangbaiRelay(currentNaiAccount(), base)) throw Error();
+    const payload = buildPayload({...params, positivePrompt:"quote", negativePrompt:"", stylePrompt:"", metadataReplay:undefined}, 1, {
+      vibeImages:(request.extras?.vibeImages ?? []).map(v=>({infoExtracted:v.infoExtracted,strength:v.strength,base64:Buffer.alloc(100).toString("base64")})),
+      preciseReferences:(request.extras?.preciseReferences ?? []).map(r=>({...r,base64:priceSample})), charCaptions:[],
+    });
+    delete payload.parameters.director_reference_images_cached; // JSON inline representation, never a mixed cache/multipart payload
+    if (request.feature === "i2i") {
+      payload.action = "img2img";
+      Object.assign(payload.parameters,{image:priceSample, strength:request.i2iParams?.strength ?? 0.7, noise:request.i2iParams?.noise ?? 0});
+      if (request.i2iParams?.upscaledEnhance && isNAIV5Model(params.model)) payload.parameters.upscaled_enhance = true;
+    }
+    const url = base + "/ai/generate-image/request-price";
+    const key = crypto.createHash("sha256").update(JSON.stringify([accountId,token,url,payload])).digest("hex");
+    let pending = pointQuotes.get(key);
+    if (!pending) {
+      pending = (async()=>{
+        const {data} = await axios.post(url,payload,{
+          ...await proxyConfigForUrl("nai",url,getSettings()), maxRedirects:0, timeout:4500,
+          headers:{Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"application/json"},
+        });
+        if (data?.creditUnit !== "points" || data.officialAnlas !== false || !Number.isSafeInteger(data.price) || data.price < 0) throw Error();
+        return data.price as number;
+      })().finally(()=>pointQuotes.delete(key));
+      pointQuotes.set(key,pending);
+    }
+    const perRequestPoints = await pending;
+    const count = Math.max(1,Math.trunc(request.batchCount ?? 1));
+    const amount = perRequestPoints * count;
+    if (!Number.isSafeInteger(amount)) throw Error();
+    return {...context,ok:true,source:"relay-api",amount,perRequestPoints,message:`预计消耗 ${amount} 站内积分`};
+  } catch { return {...context, ok:false,source:"unavailable",message:"暂未取得报价"}; }
+}
+
 export async function quoteAnlasCost(
   request: AnlasQuoteRequest,
+  purpose: "display" | "legacy-anlas-budget" = "display",
 ): Promise<AnlasQuoteResult> {
   const boundAccount = currentNaiAccount();
   if(boundAccount?.relayProtocol==='openai-images')return {ok:false,source:'unavailable',message:'OpenAI 兼容接口没有 Anlas 报价；费用以服务商记录为准。'};
@@ -1642,6 +1687,9 @@ export async function quoteAnlasCost(
   if ((request.feature === "generate" || request.feature === "i2i") && request.params &&
       request.extras?.preciseReferences?.length && isNAIMediumEffort(request.params)) {
     return { ok: false, source: "unavailable", message: MED_PRECISE_MESSAGE };
+  }
+  if (purpose === "display" && isLangbaiRelay(boundAccount) && request.params && (request.feature === "generate" || request.feature === "i2i")) {
+    return stationPrice(request, token, boundAccount!.id);
   }
   // Managed account metadata comes only from its bound snapshot. A renderer
   // summary (even with hasToken) must not inherit another account's Opus/balance.
@@ -2462,7 +2510,7 @@ async function postGenerateImage(
     const status = error?.response?.status;
     if (
       (status === 401 || status === 403) &&
-      imageBaseUrl !== defaultImageBaseUrl &&
+      !isLangbaiRelay(currentNaiAccount(), imageBaseUrl) && imageBaseUrl !== defaultImageBaseUrl &&
       settings.allowCustomEndpointFallback
     ) {
       res = await postTo(defaultImageBaseUrl);
@@ -2804,6 +2852,11 @@ async function postGenerateImageStream(
     } catch (error: any) {
       const status = Number(error?.response?.status);
       const body = await readStreamErrorText(error);
+      if (isLangbaiRelay(currentNaiAccount(), baseUrl)) {
+        // Keep structured errors intact; no second POST on an uncertain stream rejection.
+        if (error.response) error.response.data = body;
+        throw error;
+      }
       if (
         [404, 405, 415, 501].includes(status) ||
         ([400, 403, 422].includes(status) && isStreamingNotAllowedMessage(body))
@@ -2827,7 +2880,7 @@ async function postGenerateImageStream(
       String(response.headers?.["content-type"] ?? ""),
       signal,
     ).catch((error: any) => {
-      if (error?.naiStreamFrameError && !error.streamPreviewStarted && isStreamingNotAllowedMessage(error.message)) return null;
+      if (!isLangbaiRelay(currentNaiAccount(), baseUrl) && error?.naiStreamFrameError && !error.streamPreviewStarted && isStreamingNotAllowedMessage(error.message)) return null;
       throw error;
     });
   };
@@ -2839,7 +2892,7 @@ async function postGenerateImageStream(
     const status = error?.response?.status;
     if (
       (status === 401 || status === 403) &&
-      configuredBaseUrl !== officialBaseUrl &&
+      !isLangbaiRelay(currentNaiAccount(), configuredBaseUrl) && configuredBaseUrl !== officialBaseUrl &&
       settings.allowCustomEndpointFallback
     ) {
       return postTo(officialBaseUrl);
@@ -4780,6 +4833,11 @@ export async function loadImageFromPath(
   }
 }
 
+function rejectedManualRetry(extras?: GenerateExtras): GenerateResult | undefined {
+  if (extras?.retryAccountRevision && (!isLangbaiRelay(currentNaiAccount()) || getSettings().naiAccountRevision !== extras.retryAccountRevision)) {
+    return {ok:false,items:[],message:"账户已变更，未提交重试。",failureKind:"validation"};
+  }
+}
 export async function generateImage(
   params: GenerateParams,
   extras?: GenerateExtras,
@@ -4793,6 +4851,8 @@ export async function generateImage(
   },
 ): Promise<GenerateResult> {
   params = normalizeGenerateParams(params);
+  const denied = rejectedManualRetry(extras);
+  if (denied) return denied;
   const token = getToken();
   if (!token)
     return {
@@ -4898,6 +4958,8 @@ export async function generateI2I(
   sourcePath = workbenchImagePath,
 ): Promise<GenerateResult> {
   params = normalizeGenerateParams(params);
+  const denied = rejectedManualRetry(extras);
+  if (denied) return denied;
   const token = getToken();
   if (!token) return { ok: false, message: "请先配置 API Token。", items: [] };
   if (!params.positivePrompt.trim())
@@ -5525,6 +5587,12 @@ function handleGenerateError(error: any, prefix: string): GenerateResult {
   const status = error?.response?.status;
   const selectedRelay=currentNaiAccount()?.method==='relay';
   const relayRoute=selectedRelay?['/ai/generate-image-stream','/ai/generate-image','/ai/upscale','/ai/augment-image','/ai/encode-vibe'].find(p=>String(error?.config?.url??'').endsWith(p)):undefined;
+  if ((relayRoute === '/ai/generate-image' || relayRoute === '/ai/generate-image-stream') &&
+      isLangbaiRelay(currentNaiAccount(), error?.config?.url)) {
+    const seconds = preSubmissionDelay(status, error.response?.headers?.['retry-after'], error.response?.data);
+    if (seconds !== undefined) return {ok:false, items:[], failureKind:'api', statusCode:status,
+      retryAfterSeconds:seconds, message:'尚未提交，未扣点。请稍后手动重试。'};
+  }
   const detail = relayRoute === '/ai/generate-image' && status === 404
     ? '未找到生图接口。请核对中转站的生图地址、路径前缀和接口类型；账户验证不检查生图权限。'
     : relayRoute ? (status?'服务端拒绝请求':'网络请求失败或超时') : responseErrorText(error) || error?.message || "未知错误";
