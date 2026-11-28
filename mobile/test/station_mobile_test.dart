@@ -67,7 +67,7 @@ void main() {
           isFalse);
     }
     expect(
-        NovelAiAccount(
+        const NovelAiAccount(
                 id: 'a',
                 label: '',
                 method: 'official-token',
@@ -162,10 +162,11 @@ void main() {
         () async {
       final bodies = <String>[];
       final s = await station((r) async {
-        if (r.method == 'GET')
+        if (r.method == 'GET') {
           return http.Response(
               '{"subscription":{"active":true,"tier":1,"trainingStepsLeft":{"fixedTrainingStepsLeft":1000,"purchasedTrainingSteps":0}}}',
               200);
+        }
         expect(r.url.path, '/ai/generate-image');
         bodies.add(r.body);
         return bodies.length == 1
