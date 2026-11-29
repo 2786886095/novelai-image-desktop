@@ -20,6 +20,7 @@ export async function generateCompatibleImages(config:CompatibleImageConfig,inpu
 
 /** Shared by generations and edits: one POST, no retries; output is decoded and re-encoded without upstream metadata. */
 export async function submitCompatibleImageRequest(config:Pick<CompatibleImageConfig,'apiKey'|'allowInsecureHttp'>,prepare:()=>CompatibleImagePost|Promise<CompatibleImagePost>,options:CompatibleImageRequestOptions={}):Promise<CompatibleImageBatch>{
+ let responseKind:'html'|'error-envelope'|undefined;
  const images:Buffer[]=[];let submitted=false,phase:CompatibleFailurePhase='configuration',status:number|undefined;
  const abort=new AbortController(),cancel=()=>abort.abort();options.signal?.addEventListener('abort',cancel,{once:true});
  if(options.signal?.aborted)abort.abort();
@@ -45,8 +46,14 @@ export async function submitCompatibleImageRequest(config:Pick<CompatibleImageCo
   abort.signal.throwIfAborted();await options.beforeSubmit?.();
   abort.signal.throwIfAborted();phase='generate';submitted=true;
   const response=await client.post(endpoint,body,{...route,headers:{Authorization:`Bearer ${config.apiKey.trim()}`,'Content-Type':contentType}});
-  status=response.status;if(status<200||status>=300)throw Error('HTTP status');status=undefined;
+  status=response.status;
+  const head=Buffer.from(new Uint8Array(response.data.buffer??response.data,response.data.byteOffset??0,Math.min(response.data.byteLength??0,256))).toString('utf8');
+  if(/^text\/html\b/i.test(String(response.headers?.['content-type']??'')) || /^\s*<(?:!doctype\s+html|html[\s>]|head[\s>]|body[\s>])/i.test(head)){
+   responseKind='html';throw Error('HTML response');
+  }
+  if(status<200||status>=300)throw Error('HTTP status');status=undefined;
   const parsed=JSON.parse(Buffer.from(response.data).toString('utf8'));
+  if(parsed?.error && !parsed?.data?.length){responseKind='error-envelope';throw Error('Error envelope');}
   if(!Array.isArray(parsed.data)||!parsed.data.length)throw Error('missing data');
   let consumed=0,decodedBytes=0;
   for(const entry of parsed.data){
@@ -78,6 +85,6 @@ export async function submitCompatibleImageRequest(config:Pick<CompatibleImageCo
   if(images.length!==expectedCount)throw Error('image count mismatch');
   return {images,complete:true,submitted,cancelled:false,timedOut:false};
  }catch{
-  return {images,complete:false,submitted,cancelled:options.signal?.aborted===true,timedOut,error:compatibleImageError(phase,status)};
+  return {images,complete:false,submitted,cancelled:options.signal?.aborted===true,timedOut,error:compatibleImageError(phase,status,responseKind)};
  }finally{clearTimeout(timer);options.signal?.removeEventListener('abort',cancel);}
 }

@@ -40,6 +40,23 @@ void main() {
     servers.clear();
   });
 
+  for(final kind in ['html','json-error','download404']){
+    test('response stage $kind only one generation POST',()async{
+      final calls=<String>[];late String base;
+      base=await serve((r)async{
+        calls.add('${r.method} ${r.uri.path}');
+        await r.drain<void>();
+        if(r.method=='GET'){expect(r.headers.value('Authorization'),isNull);r.response.statusCode=404;}
+        else{r.response.headers.contentType=kind=='html'?ContentType.html:ContentType.json;
+          r.response.write(kind=='html'?'<html>private fixture</html>':kind=='json-error'?'{"error":{"message":"private fixture"}}':jsonEncode({'data':[{'url':'$base/expired'}]}));}
+        await r.response.close();
+      });
+      final result=await generate('$base/team/v1');expect(result.complete,false);
+      expect(calls,['POST /team/v1/images/generations',if(kind=='download404')'GET /expired']);
+      expect(result.error!.message,contains(kind=='html'?'网页':kind=='json-error'?'错误对象':'已收到图片链接'));
+      expect(result.error!.message,isNot(contains('private fixture')));
+    });
+  }
   test(
       'matches desktop route/body rules with optional response format and explicit extensions',
       () {

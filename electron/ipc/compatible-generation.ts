@@ -122,7 +122,7 @@ async function generateBoundImages(request:CompatibleGenerationRequest,options:{
       ok: batch.complete, items,
       message: batch.complete
         ? `兼容图片服务生成完成，已保存 ${items.length} 张。费用请以服务商记录为准。`
-        : `${batch.cancelled ? "请求已停止。" : (batch.error?.phase==='generate'?'POST /v1/images/generations · ':'')+(batch.error?.message??'生成未完成。')} 已保存 ${items.length} 张；没有自动重发生成请求。`,
+        : `${batch.cancelled ? "请求已停止。" : (batch.error?.phase==='generate'?'POST '+new URL(imageGenerationEndpoint(config.baseUrl)).pathname+' · ':'')+(batch.error?.message??'生成未完成。')} 已保存 ${items.length} 张；没有自动重发生成请求。`,
     };
   } catch {
     return { ok: false, items, message: submitted

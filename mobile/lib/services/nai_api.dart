@@ -70,11 +70,16 @@ class GenerationCancelledException implements Exception {
   String toString() => 'Operation cancelled';
 }
 
+bool relayModelMissing(String body) {
+  try{final j=jsonDecode(body);return j is Map && j['error'] is Map && const {'model_not_found','unknown_model','model_unavailable'}.contains(j['error']['code']);}catch(_){return false;}
+}
+const relayGenerationPathHint='生图请求返回 404，请核对模型和路径。请在账户管理对照中转文档核对图片地址是否需要 /v1；若服务要求 /v1/images/generations，请选 OpenAI 兼容生图。未自动重发。';
 class NaiHttpException implements Exception {
   final int statusCode;
   final String message;
 
-  const NaiHttpException(this.statusCode, this.message);
+  final bool routeReview;
+  const NaiHttpException(this.statusCode, this.message,{this.routeReview=false});
 
   @override
   String toString() => message;
@@ -2219,6 +2224,10 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
           checkCancelled();
           return images;
         }
+        if(settings.allowCustomEndpoint && uri.host!='image.novelai.net' &&
+            (response.headers['content-type']??'').toLowerCase().split(';').first.trim()=='text/html') {
+          throw const NaiStreamException('流式接口返回了网页。请关闭流式预览、核对图片接口地址与 /v1 前缀；未自动重发。',routeReview:true);
+        }
         final errorBytes = await response.stream.toBytes();
         final message = utf8.decode(errorBytes, allowMalformed: true);
         if (shouldFallbackToOfficialImageEndpoint(
@@ -2229,6 +2238,10 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
         }
         if ({404, 405, 415, 501}.contains(response.statusCode) ||
             _streamingUnavailable(message)) {
+          if(settings.allowCustomEndpoint && uri.host!='image.novelai.net') {
+            if(response.statusCode==404 && relayModelMissing(message))throw const NaiHttpException(404,'中转报告模型不可用，请核对模型权限。');
+            throw const NaiStreamException('流式生图路径不可用。请关闭流式预览，并核对账户的图片接口地址、/v1 前缀和接口类型；未自动重发。',routeReview:true);
+          }
           return null;
         }
         if (response.statusCode != 429 || attempt >= 3) {
@@ -2293,7 +2306,8 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
             continue;
           }
           if (response.statusCode != 429 || attempt >= 3) {
-            throw NaiHttpException(response.statusCode, _errorText(response));
+            throw NaiHttpException(response.statusCode, response.statusCode==404 && settings.allowCustomEndpoint
+                ? (relayModelMissing(response.body)?'中转报告模型不可用，请核对模型权限。':relayGenerationPathHint) : _errorText(response),routeReview:response.statusCode==404 && settings.allowCustomEndpoint && !relayModelMissing(response.body));
           }
           final retryAfter =
               int.tryParse(response.headers['retry-after'] ?? '');

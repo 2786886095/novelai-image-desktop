@@ -73,6 +73,11 @@ void main() {
           await tester.tap(find.text(t(method)));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
+          if(method=='accountRelayShort'){
+            final address=find.byWidgetPredicate((w)=>w is TextField && w.decoration?.labelText==t('accountApiAddress'));
+            await tester.ensureVisible(address);await tester.enterText(address,'https://relay.example/v1');await tester.pump();
+            expect(find.textContaining('POST https://relay.example/v1/ai/generate-image'),findsOneWidget);
+          }
         }
         await tester.ensureVisible(find.text(t('accountVerifySave')));
         await tester.tap(find.text(t('accountVerifySave')));
@@ -105,8 +110,8 @@ void main() {
     expect(find.text('管理'), findsNothing);
     await tester.tap(find.text('验证').first);
     await tester.pumpAndSettle();
-    expect(find.text('验证通过'), findsOneWidget);
-    await tester.tap(find.text('验证通过'));
+    expect(find.text('只读验证通过，未测试生图'), findsOneWidget);
+    await tester.tap(find.text('只读验证通过，未测试生图'));
     await tester.pumpAndSettle();
     expect(find.text('连接与鉴权通过，接口未提供余额；未调用生图接口。'), findsOneWidget);
     expect(find.textContaining('已同步账号积分'), findsNothing);

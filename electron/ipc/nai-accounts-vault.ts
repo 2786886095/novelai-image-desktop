@@ -1,4 +1,4 @@
-import { validateAccountProfile, normalizeNaiAccountInput, type NaiAccountInput, type NaiAccountProfile } from '../../src/nai-accounts';
+import { validateAccountProfile, normalizeNaiAccountInput, relayOperationMismatch, type NaiAccountInput, type NaiAccountProfile } from '../../src/nai-accounts';
 import {stableNaiAccountSummary,type NaiAccountSummary} from './nai-account-summary';
 import crypto from 'node:crypto';
 import {rememberRelaySecret} from '../relay-import-redaction';
@@ -137,6 +137,7 @@ export class NaiAccountsVault {
   managed(){return this.document.managed===true||this.document.legacyMigrated===true||this.document.accounts.length>0;}
   /** Identity is the main API endpoint + key, not a display label, login method or ciphertext. */
   assertUnique(input: NaiAccountInput): void {
+    if(input.method==='relay' && relayOperationMismatch(input.relayProtocol,input.apiBaseUrl,input.imageBaseUrl)) throw Error('NAI_ACCOUNT_VALIDATION:invalid-input:0');
     let candidate:ReturnType<typeof normalizeNaiAccountInput>;
     try{candidate=normalizeNaiAccountInput(input);validateAccountProfile(candidate);}
     catch{throw Error('NAI_ACCOUNT_VALIDATION:invalid-input:0');}
@@ -168,6 +169,7 @@ export class NaiAccountsVault {
   }
   /** Caller has completed read-only authentication. Credentials and initial summary commit together. */
   addVerified(id: string, input: NaiAccountInput, summary?: NaiAccountSummary): NaiAccountProfile {
+    if(input.method==='relay' && relayOperationMismatch(input.relayProtocol,input.apiBaseUrl,input.imageBaseUrl))throw Error('NAI_ACCOUNT_VALIDATION:invalid-input:0');
     const normalized=normalizeNaiAccountInput(input);
     validateAccountProfile(input);
     if (this.document.accounts.some(a => a.id === id)) throw new Error('Duplicate account id');

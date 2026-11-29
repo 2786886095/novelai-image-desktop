@@ -28,11 +28,19 @@ class CompatibleImageCancellation {
 class CompatibleImageFailure {
   final String phase;
   final int? status;
-  const CompatibleImageFailure(this.phase, [this.status]);
+  final String? responseKind;
+  const CompatibleImageFailure(this.phase, [this.status,this.responseKind]);
   String get message {
+    if(phase=='download'){
+      final code=status==null?'':'（HTTP $status）';
+      return '已收到图片链接，但下载失败$code。链接可能已过期或暂时不可用，请查看服务端记录；未重新生图。';
+    }
+    if(responseKind=='html')return '兼容生图接口返回了网页，不是图片结果。请核对接口类型和 POST 地址，不要使用登录页；未自动重发。';
+    if(responseKind=='error-envelope')return '服务端返回了错误对象而非图片结果。请核对模型权限和服务端记录；未自动重发。';
     final reason = switch (status) {
       401 => '认证失败',
       403 => '访问被拒绝',
+      404 when phase=='generate' => '请核对模型、接口类型与 /v1/images/generations 路径；若服务要求 /ai/generate-image，请选原生接口',
       404 => '接口或模型不存在',
       429 => '限流或配额不足',
       final int s when s >= 500 => '上游服务异常',
@@ -180,6 +188,7 @@ Future<CompatibleImageBatch> submitCompatibleImageRequest(
     int maxBytes = 64 * 1024 * 1024}) async {
   final images = <Uint8List>[];
   final clients = <http.Client>{}, abort = Completer<void>();
+  String? responseKind;
   var submitted = false, timedOut = false, phase = 'configuration';
   int? status;
   void stop() {
@@ -278,11 +287,18 @@ Future<CompatibleImageBatch> submitCompatibleImageRequest(
         contentType: prepared.contentType,
         credential: true);
     status = response.status;
+    final head=utf8.decode(response.bytes.take(256).toList(),allowMalformed:true);
+    if((response.headers['content-type']??'').toLowerCase().split(';').first.trim()=='text/html'||RegExp(r'^\s*<(?:!doctype\s+html|html[\s>]|head[\s>]|body[\s>])',caseSensitive:false).hasMatch(head)){
+      responseKind='html';throw const FormatException('HTML response');
+    }
     if (status < 200 || status >= 300) {
       throw const FormatException('HTTP status');
     }
     status = null;
     final parsed = jsonDecode(utf8.decode(response.bytes));
+    if(parsed is Map && parsed['error']!=null && (parsed['data'] is! List || (parsed['data'] as List).isEmpty)){
+      responseKind='error-envelope';throw const FormatException('Error envelope');
+    }
     if (parsed is! Map ||
         parsed['data'] is! List ||
         (parsed['data'] as List).isEmpty) {
@@ -378,7 +394,7 @@ Future<CompatibleImageBatch> submitCompatibleImageRequest(
         submitted: submitted,
         cancelled: cancellation?.cancelled == true,
         timedOut: timedOut,
-        error: CompatibleImageFailure(phase, status));
+        error: CompatibleImageFailure(phase, status,responseKind));
   } finally {
     timer.cancel();
     stop();

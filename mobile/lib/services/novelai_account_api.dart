@@ -98,6 +98,7 @@ class NovelAiAccountApi extends NaiApi {
     request.headers['Authorization'] = 'Bearer ${snapshot.token}';
     final readOnly = request.method == 'GET';
     final station = snapshot.profile.stationPoints && request.url.origin == 'https://nai.langbai.cc';
+    final relayGenerate=snapshot.profile.relay && request.method=='POST' && request.url==snapshot.imageRoute('/ai/generate-image');
     final generation = station && request.method=='POST' && request.url==snapshot.imageRoute('/ai/generate-image');
     final price = station && request.url==snapshot.imageRoute('/ai/generate-image/request-price');
     void Function()? detach;
@@ -108,11 +109,12 @@ class NovelAiAccountApi extends NaiApi {
         openClient: () => clientFactory(settings, request.url),
         request: request,
         timeout: Duration(seconds: price ? 5 : readOnly ? 8 : 180),
-        statusByteLimits:generation ? const {429:8192,503:8192} : const {},
+        optionalDiagnosticBodies:relayGenerate ? const {404}:const {},
+        statusByteLimits:{if(relayGenerate)404:8192,if(generation)...{429:8192,503:8192}},
         maxResponseBytes: price ? 16384 : readOnly ? 256 * 1024 : 128 * 1024 * 1024,
         bodyStatuses: readOnly
             ? const {200}
-            : {for (var status = 200; status < 300; status++) status, if(generation)...[429,503]},
+            : {for (var status = 200; status < 300; status++) status, if(relayGenerate)404,if(generation)...[429,503]},
         onOpened: (client) {
           _checkCancelled();
           _clients.add(client);
@@ -127,6 +129,10 @@ class NovelAiAccountApi extends NaiApi {
         if(generation) {
           final refused=StationRejection.parse(response);
           if(refused!=null) throw refused;
+        }
+        if(snapshot.profile.relay && !readOnly && response.statusCode==404 && request.url==snapshot.imageRoute('/ai/generate-image')) {
+          if(relayModelMissing(response.body))throw const NaiHttpException(404,'中转报告模型不可用，请核对模型权限。');
+          throw const NaiHttpException(404,relayGenerationPathHint,routeReview:true);
         }
         // Never disclose raw provider error bodies.
         throw NaiHttpException(response.statusCode,
@@ -379,6 +385,11 @@ class NovelAiAccountApi extends NaiApi {
             filename: 'blob', contentType: MediaType('image', 'png')));
       }
       response = await _send(snapshot, frozen, request);
+    }
+    if(snapshot.profile.relay && ((response.headers['content-type']??'').toLowerCase().split(';').first.trim()=='text/html' ||
+        RegExp(r'^\s*<(?:!doctype\s+html|html[\s>]|head[\s>]|body[\s>])',caseSensitive:false)
+            .hasMatch(utf8.decode(response.bodyBytes.take(256).toList(),allowMalformed:true)))) {
+      throw const NaiHttpException(200,'生图接口返回了网页。请在账户管理核对图片地址与 /v1 前缀，不要使用登录页或控制台地址；未自动重发。',routeReview:true);
     }
     return _images(response.bodyBytes);
   }

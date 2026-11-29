@@ -15,6 +15,15 @@ export type NaiAccountRoute = '/user/data' | '/user/subscription' | '/v1/models'
 export function naiAccountRoute(value:unknown):NaiAccountRoute|undefined {
   return value==='/user/data'||value==='/user/subscription'||value==='/v1/models'?value:undefined;
 }
+// A service prefix is opaque. Only flag known operation suffixes that are incompatible with this field/protocol.
+export function relayOperationMismatch(protocol:NaiRelayProtocol|undefined, api:string, image=''):boolean {
+ const path=(v:string)=>{try{return new URL(v).pathname.replace(/\/+$/,'');}catch{return '';}};
+ const bad=(s:string)=>/\/(?:v1\/models|images\/(?:generations|edits)|ai\/generate-image\/request-price)$/i.test(s);
+ const a=path(api), i=path(image);
+ if(protocol==='openai-images')return bad(a)&&!a.endsWith('/v1/models')&&!a.endsWith('/v1/images/generations') || /\/ai\/generate-image(?:-stream)?$/.test(a);
+ if(protocol==='models')return bad(i)||bad(a)&&!a.endsWith('/v1/models') || /\/ai\/generate-image(?:-stream)?$/.test(a);
+ return bad(a)||bad(i);
+}
 export const novelAiRelayV1Base = (base:string) => {
   if(!base.trim())return '';
   const prefix=base.trim().replace(/\/+$/,'').replace(/\/v1\/(?:models|images\/generations)$/,'/v1');

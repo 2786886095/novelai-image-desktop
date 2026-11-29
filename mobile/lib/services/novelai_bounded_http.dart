@@ -12,6 +12,7 @@ Future<http.Response> novelAiBoundedRequest({
   Duration timeout = const Duration(seconds: 30),
   int maxResponseBytes = 64 * 1024,
   Map<int,int> statusByteLimits = const {},
+  Set<int> optionalDiagnosticBodies = const {},
   Set<int> bodyStatuses = const {200, 201},
   void Function(http.Client)? onOpened,
   void Function(http.Client)? onClosed,
@@ -62,6 +63,7 @@ Future<http.Response> novelAiBoundedRequest({
       if ((response.contentLength ?? 0) > limit) {
         subscription = response.stream.listen((_) {}, onError: (Object _) {});
         cancelSubscription();
+        if(optionalDiagnosticBodies.contains(response.statusCode))return http.Response('',response.statusCode,headers:response.headers);
         throw StateError('NovelAI response exceeds the byte limit');
       }
       final done = Completer<http.Response>();
@@ -75,6 +77,9 @@ Future<http.Response> novelAiBoundedRequest({
       subscription = response.stream.listen((chunk) {
         if (done.isCompleted || finished) return;
         if (chunk.length > limit - bytes.length) {
+          if(optionalDiagnosticBodies.contains(response.statusCode)){
+            done.complete(http.Response('',response.statusCode,headers:response.headers));cancelSubscription();return;
+          }
           fail(StateError('NovelAI response exceeds the byte limit'));
           return;
         }

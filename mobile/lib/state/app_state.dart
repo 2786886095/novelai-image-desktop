@@ -323,7 +323,7 @@ class AppState extends ChangeNotifier {
       }
       if (!_compatibleDisposed && items.isNotEmpty) await _commitCompletedHistory(items);
       complete = batch.complete;
-      status = batch.complete ? '${text['done']} ${items.length}' : '${batch.cancelled ? text['stopped'] : text['failed']}  ${batch.error?.phase == 'generate' ? 'POST /v1/images/generations ' : ''}${batch.error?.status != null ? 'HTTP ${batch.error!.status}' : ''} · ${text['savedCount']} ${items.length}';
+      status = batch.complete ? '${text['done']} ${items.length}' : '${batch.cancelled ? text['stopped'] : text['failed']}  ${batch.error?.phase == 'generate' ? 'POST ${compatibleImageEndpoint(config.baseUrl).path} ' : ''}${batch.error?.message ?? ''} · ${text['savedCount']} ${items.length}';
     } on SavedImageHistoryException {
       if (!_compatibleDisposed && items.isNotEmpty) await _commitCompletedHistory(items);
       status = '${text['historyFailed']} ${items.length}';
@@ -2532,6 +2532,7 @@ class AppState extends ChangeNotifier {
       }
 
       var initialIndex = 0;
+      var routeHold=false;
       var skipInitial = false;
       while ((!skipInitial && initialIndex < initialTotal) ||
           generationQueue.isNotEmpty ||
@@ -2546,10 +2547,12 @@ class AppState extends ChangeNotifier {
             'done': completed + failed,
             'total': queueProgress?.total ?? 0,
           });
+          if(routeHold)status+=' · $lastError';
           notifyListeners();
           await Future<void>.delayed(const Duration(milliseconds: 250));
         }
         if (_cancelGenerationRequested) break;
+        routeHold=false;
         if (!skipInitial &&
             initialIndex > 0 &&
             initialIndex < initialTotal &&
@@ -2678,7 +2681,9 @@ class AppState extends ChangeNotifier {
               statusCode == 403 ||
               lastError.contains('401') ||
               lastError.toLowerCase().contains('unauthorized');
-          if (authFailure) {
+          if ((error is NaiHttpException && error.routeReview || error is NaiStreamException && error.routeReview) && ((!skipInitial&&initialIndex<initialTotal)||generationQueue.isNotEmpty||queueAdding)) {
+            routeHold=true; queuePaused=true;status=lastError;
+          } else if (authFailure) {
             _cancelGenerationRequested = true;
             generationQueue.clear();
             skipInitial = true;
@@ -3008,6 +3013,7 @@ class AppState extends ChangeNotifier {
       var completed = 0;
       var failed = 0;
       var lastError = '';
+      var routeHold=false;
       try {
         for (var index = 0;
             index < total && !_cancelGenerationRequested;
@@ -3017,9 +3023,11 @@ class AppState extends ChangeNotifier {
               'done': completed + failed,
               'total': total,
             });
+            if(routeHold)status+=' · $lastError';
             notifyListeners();
             await Future<void>.delayed(const Duration(milliseconds: 250));
           }
+          routeHold=false;
           if (_cancelGenerationRequested) break;
           if (index > 0 && initialBatchIntervalSeconds > 0) {
             status = _rf('status.batchInterval', {
@@ -3102,7 +3110,9 @@ class AppState extends ChangeNotifier {
             lastError = error.toString().replaceFirst('Exception: ', '');
             final statusCode =
                 error is NaiHttpException ? error.statusCode : null;
-            if (statusCode == 400 ||
+            if ((error is NaiHttpException && error.routeReview || error is NaiStreamException && error.routeReview) && index+1<total) {
+              routeHold=true;queuePaused=true;status=lastError;
+            } else if (statusCode == 400 ||
                 statusCode == 401 ||
                 statusCode == 403 ||
                 statusCode == 422) {

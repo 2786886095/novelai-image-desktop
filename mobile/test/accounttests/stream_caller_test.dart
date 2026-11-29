@@ -19,6 +19,7 @@ void main() {
     'guard-after-preview',
     'scope-cancel-after-preview',
     'global-cancel-after-preview',
+    '404', 'html', 'mistyped-html',
     'invalid-final',
     'error-after-final'
   ]) {
@@ -50,7 +51,10 @@ void main() {
         await request.drain<void>();
         request.response.headers.contentType =
             ContentType('text', 'event-stream');
-        request.response.add(utf8.encode(body));
+        if(kind=='404')request.response.statusCode=404;
+        if(kind=='html')request.response.headers.contentType=ContentType.html;
+        if(kind=='mistyped-html')request.response.headers.contentType=ContentType.binary;
+        request.response.add(utf8.encode(kind=='html'||kind=='mistyped-html'?'<!doctype html><html>fixture</html>':body));
         await request.response.close();
       });
       final api = NaiApi();
@@ -92,6 +96,7 @@ void main() {
         await server.close(force: true);
         HttpOverrides.global = previous;
       }
+      if(kind=='404'||kind=='html'||kind=='mistyped-html')expect(error.toString(),contains('关闭流式预览'));
       final success = kind == 'success';
       final notifications = previews
           .where((event) => event.finalImage || event.progress == 1)

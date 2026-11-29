@@ -9,6 +9,18 @@ async function server(handle:http.RequestListener){const s=http.createServer(han
 const key='fixture-private-key';
 const request={prompt:'a quiet forest',size:'1024x1024',n:1};
 const png=()=>sharp({create:{width:4,height:5,channels:3,background:'#abc'}}).withMetadata({exif:{IFD0:{ImageDescription:key}}}).png().toBuffer();
+it.each(['html','json-error','download404'])('distinguishes response stages without a second generation POST: %s',async kind=>{
+ const calls:string[]=[];const base=await server((req,res)=>{
+   calls.push(req.method+' '+req.url);
+   if(req.method==='GET'){expect(req.headers.authorization).toBeUndefined();res.writeHead(404);res.end();return;}
+   res.writeHead(200,{'Content-Type':kind==='html'?'text/html':'application/json'});
+   res.end(kind==='html'?'<html>private fixture</html>':kind==='json-error'?'{"error":{"message":"private fixture"}}':JSON.stringify({data:[{url:base+'/expired'}]}));
+ });
+ const r=await generateCompatibleImages({baseUrl:base+'/team/v1',apiKey:key,model:'fixture'},request);
+ expect(r.complete).toBe(false);expect(calls).toEqual(['POST /team/v1/images/generations',...(kind==='download404'?['GET /expired']:[])]);
+ expect(r.error?.message).toContain(kind==='html'?'网页':kind==='json-error'?'错误对象':'已收到图片链接');
+ expect(r.error?.message).not.toMatch(/private fixture|模型不存在/);
+});
 it('normalizes base/full routes and keeps response_format optional for providers that reject it',()=>{
  expect(imageGenerationEndpoint('https://gateway.example/v1/')).toBe('https://gateway.example/v1/images/generations');
  expect(imageGenerationEndpoint('https://gateway.example/v1/images/generations')).toBe('https://gateway.example/v1/images/generations');

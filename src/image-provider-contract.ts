@@ -35,7 +35,10 @@ export function buildCompatibleImageRequest(config:Pick<CompatibleImageConfig,'m
 }
 export type CompatibleFailurePhase='configuration'|'generate'|'download'|'decode';
 /** Never format raw HTTP exceptions: they can contain Authorization and request bodies. */
-export function compatibleImageError(phase:CompatibleFailurePhase,status?:number){
- const reason=status===401?'认证失败':status===403?'访问被拒绝':status===404?'接口或模型不存在':status===429?'限流或配额不足':status&&status>=500?'上游服务异常':status&&status>=300&&status<400?'接口重定向已停止':status?'上游拒绝请求':phase==='configuration'?'配置无效，请检查接口、模型、尺寸和密钥':phase==='download'?'生成结果的图片下载未完成':phase==='decode'?'图片数据无效、超出处理大小或返回张数不符':'连接中断、超时或生成响应无效';
+export function compatibleImageError(phase:CompatibleFailurePhase,status?:number,responseKind?:'html'|'error-envelope'){
+ if(phase==='download')return {phase,...(status?{status}:{}),message:'已收到图片链接，但下载失败'+(status?'（HTTP '+status+'）':'')+'。链接可能已过期或暂时不可用，请先查看服务端记录；未重新生图。'};
+ if(responseKind)return {phase,...(status?{status}:{}),message:responseKind==='html'?'兼容生图接口返回了网页，不是图片结果。请核对接口类型和 POST 地址，不要使用登录页；未自动重发。':'服务端返回了错误对象而非图片结果。请核对模型权限和服务端记录；未自动重发。'};
+
+ const reason=status===401?'认证失败':status===403?'访问被拒绝':status===404&&phase==='generate'?'请核对账户接口类型、模型及 /v1/images/generations 路径；若服务要求 /ai/generate-image，请选原生接口':status===404?'接口或模型不存在':status===429?'限流或配额不足':status&&status>=500?'上游服务异常':status&&status>=300&&status<400?'接口重定向已停止':status?'上游拒绝请求':phase==='configuration'?'配置无效，请检查接口、模型、尺寸和密钥':phase==='decode'?'图片数据无效、超出处理大小或返回张数不符':'连接中断、超时或生成响应无效';
  return {phase,...(status?{status}:{}),message:`图片接口${status?` HTTP ${status}`:''}：${reason}。未自动重新提交生成请求，请先核对服务端记录。`};
 }

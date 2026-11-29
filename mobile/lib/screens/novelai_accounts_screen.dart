@@ -350,7 +350,8 @@ class _NovelAiAccountsScreenState extends State<NovelAiAccountsScreen> {
                   Text(p.label, style: Theme.of(context).textTheme.titleMedium),
                   Text(_accountMethod(context, p),
                       style: Theme.of(context).textTheme.bodySmall),
-                  Text(p.imageBaseUrl,
+                  if(p.relay && NovelAiAccount.operationMismatch(p.relayProtocol,p.apiBaseUrl,p.imageBaseUrl)) Text(t('accountOperationMismatch')),
+                  if(p.relay) SelectableText("${t('accountGenerationEndpoint')}: POST ${NovelAiAccount.preview(p.relayProtocol,p.apiBaseUrl,p.imageBaseUrl)}") else Text(p.imageBaseUrl,
                       maxLines: 2, overflow: TextOverflow.ellipsis),
                   if (cache.anlasBalance != null)
                     Text(
@@ -488,12 +489,15 @@ class _NovelAiAccountsScreenState extends State<NovelAiAccountsScreen> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>(),
         locked = state.naiAccountLocked || submitting;
+    final invalidRoute=method=='relay' && NovelAiAccount.operationMismatch(relayProtocol,api.text,image.text);
+    final draft=method=='relay'?NovelAiAccount.preview(relayProtocol,api.text,image.text):'';
     Widget field(TextEditingController c, String title,
             {bool secret = false, String? hint}) =>
         Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: TextField(
                 controller: c,
+                onChanged: c==api||c==image ? (_) => setState(() {}) : null,
                 enabled: !locked,
                 obscureText: secret && !showInputKey,
                 autocorrect: false,
@@ -598,10 +602,11 @@ class _NovelAiAccountsScreenState extends State<NovelAiAccountsScreen> {
             field(api, t('accountApiAddress'), hint: 'https://relay.example'),
             Text(t('accountAddressHint')),
             if (relayProtocol == 'openai-images') field(relayModel, t('accountRelayModel')) else field(image, t('accountImageAddress'),
-                hint: 'https://images.relay.example')
+                hint: 'https://images.relay.example'),
+            if(invalidRoute) Text(t('accountOperationMismatch')) else if(draft.isNotEmpty) SelectableText("${t('accountGenerationEndpoint')}: POST $draft")
           ],
           FilledButton(
-              onPressed: locked ? null : save,
+              onPressed: locked || invalidRoute ? null : save,
               child: Text(
                   submitting ? t('accountVerifying') : t('accountVerifySave'))),
           if (message != null) status(message!)

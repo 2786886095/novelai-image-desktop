@@ -35,6 +35,18 @@ describe("main generation queue", () => {
     vi.unstubAllGlobals();
   });
 
+  it("holds remaining images on a route error until manual resume",async()=>{
+    vi.useFakeTimers();
+    const generate=vi.fn().mockResolvedValueOnce({ok:false,items:[],statusCode:404,routeReview:true,message:"Missing generation route"})
+      .mockResolvedValue({ok:false,items:[],statusCode:403,message:"end"});
+    vi.stubGlobal("window",{naiDesktop:{hasToken:vi.fn().mockResolvedValue({hasToken:true,accountId:"fixture"}),generate,cancel:vi.fn()}});
+    const s=useAppStore.getState();
+    useAppStore.setState({params:{...s.params,positivePrompt:"test"},account:{hasToken:true,accountId:"fixture"},settings:{...s.settings!,naiPointsAccount:true,naiAccountId:"fixture"},batchCount:3});
+    const run=s.generate();await vi.advanceTimersByTimeAsync(1500);
+    expect(generate).toHaveBeenCalledTimes(1);expect(useAppStore.getState().queuePaused).toBe(true);
+    s.togglePause();await vi.advanceTimersByTimeAsync(500);await run;
+    expect(generate).toHaveBeenCalledTimes(2);
+  });
   it("normalizes and waits for the configured batch interval without delaying zero", async () => {
     expect(normalizeBatchIntervalSeconds(-2)).toBe(0);
     expect(normalizeBatchIntervalSeconds(2.6)).toBe(3);

@@ -157,6 +157,21 @@ void main() {
     expect(s.stationPerImage, isNull);
     expect(calls, 4);
   });
+  for(final cancelRoute in [true,false]){
+    test('holds unfinished queue on 404 until explicit action; cancel=$cancelRoute',()async{
+      var posts=0;
+      final s=await station((r)async{
+        if(r.method=='GET')return http.Response('{"subscription":{"active":true,"tier":1}}',200);
+        if(r.url.path.endsWith('request-price'))return http.Response('{"price":1,"creditUnit":"points"}',200);
+        posts++;return http.Response(posts==1?'{"error":{"message":"Invalid URL"}}':'',posts==1?404:403);
+      });
+      addTearDown(s.dispose);s.batchCount=3;final run=s.generate();
+      for(var i=0;i<80&&!s.queuePaused;i++){await Future<void>.delayed(const Duration(milliseconds:10));}
+      expect(s.queuePaused,true,reason:s.status);await Future<void>.delayed(const Duration(milliseconds:300));expect(posts,1);
+      if(cancelRoute){s.cancelGeneration();}else{s.toggleQueuePause();}
+      await run;expect(posts,cancelRoute?1:2);
+    });
+  }
   for (final cancel in [false, true]) {
     test('real mobile queue: deadline never resubmits, cancel=$cancel',
         () async {

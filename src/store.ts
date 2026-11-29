@@ -2565,6 +2565,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     let failed = 0;
     let lastError = "";
     let initialIndex = 0;
+    let routeHold="";
     let skipInitial = false;
     while ((!skipInitial && initialIndex < initialTotal) || get().generationQueue.length > 0 || get().queueAdding) {
       if (!get().isGenerating || get().activeGenerationRunId !== runId) break; // cancelled or superseded
@@ -2576,9 +2577,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Honor pause: hold here until resumed or cancelled.
       while (get().queuePaused && get().isGenerating && get().activeGenerationRunId === runId) {
         const progressTotal = get().queueProgress?.total ?? initialTotal;
-        set({ statusText: storeFormat(get().settings, "status.paused", { done: completed + failed, total: progressTotal }) });
+        set({ statusText: [storeFormat(get().settings, "status.paused", { done: completed + failed, total: progressTotal }),routeHold].filter(Boolean).join(" · ") });
         await new Promise((r) => setTimeout(r, 250));
       }
+      routeHold="";
       if (!get().isGenerating || get().activeGenerationRunId !== runId) break;
       if (
         !skipInitial &&
@@ -2686,7 +2688,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         // failures below stop only the requests known to share that cause.
         failed++;
         lastError = compactStoreError(get().settings, result.message);
-        if (result.failureKind === "storage" || result.statusCode === 401 || result.statusCode === 403) {
+        if (result.routeReview && ((!skipInitial && initialIndex<initialTotal)||get().generationQueue.length||get().queueAdding)) {
+          routeHold=lastError;set({queuePaused:true,lastError,statusText:lastError});
+        } else if (result.failureKind === "storage" || result.statusCode === 401 || result.statusCode === 403) {
           // The same credentials back every queued request; continuing would
           // only repeat a deterministic authentication failure.
           skipInitial = true;
@@ -2836,6 +2840,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     let failed = 0;
     let lastError = "";
     for (let index = 0; index < initialTotal; index += 1) {
+      while(get().queuePaused && get().isGenerating && get().activeGenerationRunId===runId) await new Promise(r=>setTimeout(r,250));
       if (!get().isGenerating || get().activeGenerationRunId !== runId) return;
       if (index > 0 && initialBatchIntervalSeconds > 0) {
         set({
@@ -2905,7 +2910,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       } else {
         failed += 1;
         lastError = compactStoreError(get().settings, result.message);
-        if (
+        if (result.routeReview && index+1<initialTotal) {
+          set({queuePaused:true,lastError,statusText:lastError});
+        } else if (
           result.failureKind === "storage" ||
           result.statusCode === 400 ||
           result.statusCode === 401 ||

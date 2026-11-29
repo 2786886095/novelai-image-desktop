@@ -3449,8 +3449,8 @@ function AccountAndRunButton({
                     <small>{t("relay.stopQueueNote")}</small>
                   </span>
                 </div>
-              ) : <div className={clsx("run-button-row", !allowQueue && "single-action")}>
-                {allowQueue ? (
+              ) : <div className={clsx("run-button-row", !allowQueue && !queuePaused && "single-action")}>
+                {allowQueue || queuePaused ? (
                   <Button variant="secondary" className="run-row-btn" onClick={togglePause}>
                     {queuePaused ? t("account.resume") : t("account.pause")}
                   </Button>

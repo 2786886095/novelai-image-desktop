@@ -6,6 +6,7 @@ import '../models/nai_models.dart';
 import 'storage.dart';
 import 'unified_storage.dart';
 import 'novelai_account_api.dart';
+import 'openai_images.dart' show compatibleImageEndpoint;
 
 /// Version 1 mirrors src/nai-accounts.ts. Secrets never enter profile JSON.
 class NovelAiAccount {
@@ -16,6 +17,30 @@ class NovelAiAccount {
     final base = source.trim().replaceFirst(RegExp(r'/+$'), '')
         .replaceFirst(RegExp(r'/v1/(models|images/generations)$'), '/v1');
     return base.endsWith('/v1') ? base : '$base/v1';
+  }
+  static ({String api,String image}) bases(String method,String? protocol,String apiInput,String imageInput) {
+    final clean=normalizeBase(apiInput);
+    if(clean.isEmpty) throw const FormatException('NAI_ACCOUNT_VALIDATION:invalid-input:0');
+    final api=method=='relay'&&(protocol=='models'||protocol=='openai-images')?relayV1Base(clean):clean;
+    final image=protocol=='openai-images'?api:normalizeBase(imageInput.trim().isNotEmpty?imageInput:
+        protocol=='models'?api.substring(0,api.length-3):apiInput);
+    return (api:api,image:image);
+  }
+  static bool operationMismatch(String? protocol,String api,String image) {
+    String path(String v)=>(Uri.tryParse(v)?.path??'').replaceFirst(RegExp(r'/+$'),'');
+    bool bad(String s)=>RegExp(r'/(?:v1/models|images/(?:generations|edits)|ai/generate-image/request-price)$',caseSensitive:false).hasMatch(s);
+    final a=path(api), i=path(image), native=RegExp(r'/ai/generate-image(?:-stream)?$').hasMatch(a);
+    if(protocol=='openai-images')return (bad(a)&&!a.endsWith('/v1/models')&&!a.endsWith('/v1/images/generations'))||native;
+    if(protocol=='models')return bad(i)||(bad(a)&&!a.endsWith('/v1/models'))||native;
+    return bad(a)||bad(i);
+  }
+  static String preview(String? protocol,String api,String image) {
+    try {
+      final base=bases('relay',protocol,api,image).image;
+      final u=Uri.parse(base);
+      if(u.scheme!='https'||u.host.isEmpty||u.userInfo.isNotEmpty||u.hasQuery||u.hasFragment)return '';
+      return protocol=='openai-images'?compatibleImageEndpoint(base).toString():'$base/ai/generate-image';
+    } on FormatException {return '';}
   }
   const NovelAiAccount(
       {required this.id,
@@ -344,12 +369,9 @@ class NovelAiAccounts {
           String imageBaseUrl = 'https://image.novelai.net',
           String? relayProtocol, String? relayModel}) =>
       _change(() async {
-        final cleanBase = NovelAiAccount.normalizeBase(apiBaseUrl);
-        if (cleanBase.isEmpty) throw const FormatException('NAI_ACCOUNT_VALIDATION:invalid-input:0');
-        final api = method == 'relay' && (relayProtocol == 'models' || relayProtocol == 'openai-images')
-            ? NovelAiAccount.relayV1Base(cleanBase) : cleanBase;
-        final image = relayProtocol == 'openai-images' ? api : NovelAiAccount.normalizeBase(
-            imageBaseUrl.trim().isEmpty ? (relayProtocol == 'models' ? api.substring(0, api.length - 3) : apiBaseUrl) : imageBaseUrl);
+        if(method=='relay' && NovelAiAccount.operationMismatch(relayProtocol,apiBaseUrl,imageBaseUrl)) throw const FormatException('NAI_ACCOUNT_VALIDATION:invalid-input:0');
+        final resolved=NovelAiAccount.bases(method,relayProtocol,apiBaseUrl,imageBaseUrl);
+        final api=resolved.api, image=resolved.image;
         final p = NovelAiAccount(
             id: '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}',
             label: label.trim().isEmpty ? nextLabel : label.trim(),

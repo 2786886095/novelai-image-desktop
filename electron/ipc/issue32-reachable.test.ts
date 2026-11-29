@@ -35,7 +35,7 @@ it('explicit OpenAI relay verifies, selects without leaking key, and runs one co
  expect(post.mock.calls[0][0]).toBe(relay.apiBaseUrl);
  expect(JSON.parse(post.mock.calls[0][1].toString())).toEqual({model:'gpt-image-1',prompt:req.prompt,size:'auto',n:1});
  expect(post.mock.calls[0][2].headers.Authorization).toBe('Bearer QA_RELAY_ONLY');
- expect((await call('images:generateCompatible',req)).message).toMatch(/POST \/v1\/images\/generations.*HTTP 403/);
+ expect((await call('images:generateCompatible',req)).message).toMatch(/POST \/custom\/v1\/images\/generations.*HTTP 403/);
  expect(post).toHaveBeenCalledTimes(2);
  expect(get.mock.calls.every(([url])=>new URL(url).pathname==='/custom/v1/models')).toBe(true);
 });

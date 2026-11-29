@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Desktop and mobile show the generation endpoint separately from read-only key verification. A relay route error pauses the remaining batch; a failed image download never triggers another generation.
+
 Native Langbai relay accounts show a server quote in points before generation. A confirmed non-submission can show a countdown; retry is manual, never automatic.
 
 While an image is generating on desktop, click an earlier image in History to zoom and browse. New results do not interrupt the preview; close it to return to the canvas.

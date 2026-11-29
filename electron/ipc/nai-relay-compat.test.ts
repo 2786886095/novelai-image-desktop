@@ -52,10 +52,37 @@ describe('relay request boundaries',()=>{
     const r=await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'},undefined,{onPreview:()=>{}});
     expect(r.ok).toBe(false);expect(post.mock.calls.map(([u])=>u)).toEqual(['https://relay.invalid/prefix/ai/generate-image-stream']);
   });
-  it('a missing stream route falls back once; a second 404 explains which setting to check',async()=>{
+  it.each(['text/html','application/octet-stream'])('returns actionable HTML diagnosis and never resubmits (%s)',async type=>{
+    async function* body(){yield Buffer.from('<!d');yield Buffer.from('octype html><html>private-provider-text</html>');}
+    const post=vi.mocked(axios.post).mockResolvedValue({status:200,data:body(),headers:{'content-type':type}});
+    const r=await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'},undefined,{onPreview:()=>{}});
+    expect(r.ok).toBe(false);expect(r.message).toMatch(/网页.*关闭流式预览/);expect(r.message).not.toContain('private-provider-text');
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+  it('does not replay or hide a webpage returned with a 503',async()=>{
+    const post=vi.mocked(axios.post).mockRejectedValue({response:{status:503,data:'<html>login</html>',headers:{'content-type':'text/html'}}});
+    const r=await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'},undefined,{onPreview:()=>{}});
+    expect(post).toHaveBeenCalledTimes(1);expect(r.statusCode).toBe(503);expect(r.message).toContain('关闭流式预览');
+  });
+  it('recognizes a mislabeled webpage on the plain route without retry',async()=>{
+    const post=vi.mocked(axios.post).mockResolvedValue({data:Buffer.from('<html>fixture</html>'),headers:{'content-type':'application/octet-stream'}});
+    const r=await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'});
+    expect(r.message).toMatch(/网页.*图片地址/);expect(post).toHaveBeenCalledTimes(1);
+  });
+  it.each([['invalid_request_error',true],['model_not_found',false]])('classifies native 404 %s before the queue decides (%s)',async(code,review)=>{
+    const post=vi.mocked(axios.post).mockImplementation(async url=>{throw {response:{status:404,data:Buffer.from(JSON.stringify({error:{code}}))},config:{url}};});
+    const r=await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'});
+    expect(!!r.routeReview).toBe(review);expect(post).toHaveBeenCalledTimes(1);
+  });
+  it('ordinary relay 404 points to prefix and protocol without another POST',async()=>{
+    const post=vi.mocked(axios.post).mockImplementation(async url=>{throw {response:{status:404,data:'private'},config:{url}};});
+    const r=await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'});
+    expect(post).toHaveBeenCalledTimes(1);expect(r.statusCode).toBe(404);expect(r.message).toContain('/v1/images/generations');
+  });
+  it('a missing relay stream route is terminal',async()=>{
     const post=vi.mocked(axios.post).mockImplementation(async url=>{throw {response:{status:404,data:'private upstream message'},config:{url}};});
     const r=await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'},undefined,{onPreview:()=>{}});
-    expect(post.mock.calls.map(([u])=>u)).toEqual(['https://relay.invalid/prefix/ai/generate-image-stream','https://relay.invalid/prefix/ai/generate-image']);
+    expect(post.mock.calls.map(([u])=>u)).toEqual(['https://relay.invalid/prefix/ai/generate-image-stream']);
     expect(r.message).toContain('接口类型');expect(r.message).not.toMatch(/relay\.invalid|private upstream/);
   });
 });

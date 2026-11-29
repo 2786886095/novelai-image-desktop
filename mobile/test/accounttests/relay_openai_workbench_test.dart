@@ -83,7 +83,7 @@ void main() {
     await tester.runAsync(state.generate);
     await tester.pumpAndSettle();
     expect(requests,hasLength(3));
-    expect(state.status,contains('POST /v1/images/generations HTTP 403'));
+    expect(state.status,contains('POST /prefix/v1/images/generations'));expect(state.status,contains('HTTP 403'));
     expect((await tester.runAsync(storage.getSettings))!.toJson().toString(),isNot(contains('QA_ONLY_RELAY')));
     await tester.pumpWidget(const SizedBox());
   });

@@ -24,3 +24,24 @@ it('names the exact rejected relay route alongside HTTP status in feedback',()=>
   route:'/v1/models',nt:key=>naiAccountText('zh-CN',key)}));
  expect(html).toContain('GET /v1/models');expect(html).toContain('HTTP 401');
 });
+
+it('previews the effective native/models/envelope POST destination without sending requests',async()=>{
+ const {relayGenerationPreview:route}=await import('./components/NaiAccountManager');
+ const base='https://relay.example/team/v1';
+ expect(route('native',base,'')).toBe(base+'/ai/generate-image');
+ expect(route('models',base,'')).toBe('https://relay.example/team/ai/generate-image');
+ expect(route('models',base,base)).toBe(base+'/ai/generate-image');
+ expect(route('openai-images',base,'')).toBe(base+'/images/generations');
+ expect(route('native','https://secret@relay.example','')).toBe('');
+ expect(route('native',base+'?key=secret','')).toBe('');
+});
+
+it('flags incompatible copied operations but keeps valid explicit endpoints and custom prefixes',async()=>{
+ const {relayOperationMismatch:bad}=await import('./nai-accounts');
+ const root='https://relay.invalid/team';
+ for(const op of ['/v1/models','/v1/images/generations','/ai/generate-image/request-price']){
+   expect(bad('native',root+op)).toBe(true);expect(bad('native',root,root+op)).toBe(true);
+ }
+ expect(bad('models',root+'/v1/models',root+'/ai/generate-image')).toBe(false);
+ expect(bad('openai-images',root+'/v1/images/generations')).toBe(false);expect(bad('native',root+'/v1')).toBe(false);
+});

@@ -1,3 +1,6 @@
+import {normalizeNovelAiEndpoint} from '../nai-endpoint';
+import {imageGenerationEndpoint} from '../image-provider-contract';
+import {normalizeNaiAccountInput,relayOperationMismatch} from '../nai-accounts';
 import {naiAccountSummaryMatches,naiAccountRoute,type NaiAccountRoute,type NaiRelayProtocol} from '../nai-accounts';
 import { useEffect, useLayoutEffect, useState, useRef, useCallback, useId, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -36,6 +39,22 @@ export function NaiAccountFeedback({message,httpStatus,route,nt}:{message:NaiAcc
  </details>:<div className="nai-account-feedback-heading">{icon}<strong>{title}</strong></div>}
  </div>;
 }
+export function relayGenerationPreview(protocol:NaiRelayProtocol|undefined, api:string, image:string) {
+ if(!api.trim())return '';
+ try {
+   const bound=normalizeNaiAccountInput({method:'relay',label:'',token:'',relayProtocol:protocol,apiBaseUrl:api,imageBaseUrl:image}).imageBaseUrl;
+   const u=new URL(bound);
+   if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)return '';
+   return protocol==='openai-images'?imageGenerationEndpoint(bound):normalizeNovelAiEndpoint(bound,'')+'/ai/generate-image';
+ } catch{return '';}
+}
+function RelayRoutes({url,native,nt}:{url:string;native:boolean;nt:(key:NaiAccountTextKey)=>string}) {
+ if(!url)return null;
+ return <div className="nai-account-note" style={{overflowWrap:'anywhere'}}>
+   {nt('generationEndpoint')}: <code>POST {url}</code>
+   {native&&<><br/>{nt('streamEndpoint')}: <code>POST {url}-stream</code></>}
+ </div>;
+}
 function bridge(): NaiAccountsBridge | undefined { return (window as unknown as { naiAccounts?: NaiAccountsBridge }).naiAccounts; }
 export function NaiAccountDialogFrame({children,title,closeLabel,titleId,panelRef,onClose,closing=false}:{closing?:boolean;children:ReactNode;title:string;closeLabel:string;titleId:string;panelRef:RefObject<HTMLDivElement|null>;onClose:()=>void}) {
  return <div className={`nai-account-overlay${closing?' is-leaving':''}`} onMouseDown={event=>{if(event.target===event.currentTarget)onClose();}}><div className="nai-account-panel" ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}><header className="nai-account-dialog-header"><h3 id={titleId}>{title}</h3><button type="button" aria-label={closeLabel} onClick={onClose}><LuX aria-hidden/></button></header>{children}</div></div>;
@@ -50,6 +69,8 @@ export function NaiAccountManager({variant='toolbar',onSelectionChange}:{variant
  const [label,setLabel]=useState('用户1'),[token,setToken]=useState(''),[email,setEmail]=useState(''),[password,setPassword]=useState('');
  const [relayProtocol,setRelayProtocol]=useState<NaiRelayProtocol>('native'),[relayModel,setRelayModel]=useState(''),[route,setRoute]=useState<NaiAccountRoute>();
  const [api,setApi]=useState(''),[image,setImage]=useState(''),[message,setMessage]=useState<NaiAccountTextKey|''>(''),[httpStatus,setHttpStatus]=useState<number>();
+ const invalidRoute=method==='relay'&&relayOperationMismatch(relayProtocol,api,image);
+ const draftRoute=relayGenerationPreview(relayProtocol,api,image);
  const [busy,setBusy]=useState(false),[selected,setSelected]=useState<string|undefined>(),[hostBusy,setHostBusy]=useState(false);
  useEffect(()=>{setLabel(nextNaiAccountLabel(accounts));},[accounts.map(a=>a.id).join('|')]);
  const [closing,setClosing]=useState(false); const closeTimer=useRef<number|undefined>(undefined);
@@ -114,11 +135,13 @@ export function NaiAccountManager({variant='toolbar',onSelectionChange}:{variant
  <div className="nai-account-fields" key={method} role="tabpanel" id={`${uid}-fields`} aria-labelledby={`${uid}-${method}`}>
  <label>{nt('name')}<input ref={nameInput} disabled={busy} autoComplete="off" value={label} onChange={e=>setLabel(e.target.value)}/></label>
  {method==='official-login'?<><label>{nt('email')}<input disabled={busy} type="email" autoComplete="off" spellCheck={false} value={email} onChange={e=>setEmail(e.target.value)}/></label><label>{nt('password')}<input disabled={busy} type="password" autoComplete="off" spellCheck={false} value={password} onChange={e=>setPassword(e.target.value)}/></label><p className="nai-account-note">{nt('loginSafety')}</p></>:<label>{nt(method==='relay'?'relayToken':'officialToken')}<span className="nai-key-field"><input disabled={busy} type={showToken?'text':'password'} autoComplete="off" spellCheck={false} value={token} onChange={e=>setToken(e.target.value)}/><button type="button" aria-label={nt(showToken?'hideKey':'viewKey')} title={nt(showToken?'hideKey':'viewKey')} aria-pressed={showToken} onClick={()=>setShowToken(!showToken)}>{showToken?<LuEyeOff/>:<LuEye/>}</button></span></label>}
- {method==='relay'&&<><label>{nt('relayProtocol')}<SelectMenuCompat aria-label={nt('relayProtocol')} disabled={busy} value={relayProtocol} onChange={e=>setRelayProtocol(e.target.value as NaiRelayProtocol)}><option value="native">{nt('relayNative')}</option><option value="models">{nt('relayModels')}</option><option value="openai-images">{nt('relayOpenAi')}</option></SelectMenuCompat></label><label>{nt('api')}<input disabled={busy} placeholder="https://relay.example" autoComplete="off" value={api} onChange={e=>setApi(e.target.value)}/></label><p className="nai-account-note">{nt('apiHelp')}</p><button type="button" onClick={()=>{try{setApi(relayDashboardOrigin(api));setMessage('origin');}catch{setMessage('https');}}}>{nt('extract')}</button>{relayProtocol==='openai-images'?<label>{nt('relayModel')}<input disabled={busy} autoComplete="off" spellCheck={false} value={relayModel} onChange={e=>setRelayModel(e.target.value)}/></label>:<label>{nt('imageOptional')}<input disabled={busy} placeholder="https://images.relay.example" autoComplete="off" value={image} onChange={e=>setImage(e.target.value)}/></label>}<p className="nai-account-note">{relayProtocol==='openai-images'?nt('relayOpenAiHelp'):relayProtocol==='models'?nt('relayModelsHelp'):nt('relaySafety')}</p></>}
- <button type="button" className="nai-account-primary" disabled={locked||!label||(method==='official-login'?!email||!password:!token)||(method==='relay'&&(!api.trim()||relayProtocol==='openai-images'&&!relayModel.trim()))} onClick={()=>void add()}>{busy?nt('validating'):nt(method==='official-login'?'saveLogin':'save')}</button>
+ {method==='relay'&&<><label>{nt('relayProtocol')}<SelectMenuCompat aria-label={nt('relayProtocol')} disabled={busy} value={relayProtocol} onChange={e=>setRelayProtocol(e.target.value as NaiRelayProtocol)}><option value="native">{nt('relayNative')}</option><option value="models">{nt('relayModels')}</option><option value="openai-images">{nt('relayOpenAi')}</option></SelectMenuCompat></label><label>{nt('api')}<input disabled={busy} placeholder="https://relay.example" autoComplete="off" value={api} onChange={e=>setApi(e.target.value)}/></label><p className="nai-account-note">{nt('apiHelp')}</p><button type="button" onClick={()=>{try{setApi(relayDashboardOrigin(api));setMessage('origin');}catch{setMessage('https');}}}>{nt('extract')}</button>{relayProtocol==='openai-images'?<label>{nt('relayModel')}<input disabled={busy} autoComplete="off" spellCheck={false} value={relayModel} onChange={e=>setRelayModel(e.target.value)}/></label>:<label>{nt('imageOptional')}<input disabled={busy} placeholder="https://images.relay.example" autoComplete="off" value={image} onChange={e=>setImage(e.target.value)}/></label>}<p className="nai-account-note">{relayProtocol==='openai-images'?nt('relayOpenAiHelp'):relayProtocol==='models'?nt('relayModelsHelp'):nt('relaySafety')}</p> {invalidRoute?<p role="alert">{nt('operationMismatch')}</p>:<RelayRoutes url={draftRoute} native={relayProtocol!=='openai-images'} nt={nt}/>}</>}
+ <button type="button" className="nai-account-primary" disabled={locked||invalidRoute||!label||(method==='official-login'?!email||!password:!token)||(method==='relay'&&(!api.trim()||relayProtocol==='openai-images'&&!relayModel.trim()))} onClick={()=>void add()}>{busy?nt('validating'):nt(method==='official-login'?'saveLogin':'save')}</button>
  </div>
  <ul className="nai-account-list">{accounts.map(a=><li key={a.id}>
  <div className="nai-account-row"><div className="nai-account-identity"><strong>{a.label}</strong><span className="nai-login-badge" title={nt('loginMethod')}>{a.method==='relay'?<LuGlobe/>:a.method==='official-login'?<LuMail/>:<LuKeyRound/>}{nt(a.method==='token'?'officialToken':a.method==='relay'?'relay':'login')}</span></div><div className="nai-account-actions"><button type="button" aria-pressed={a.id===selected} disabled={locked||a.id===selected} onClick={()=>void select(a.id)}>{nt(a.id===selected?'current':'useAccount')}</button><button type="button" disabled={locked} onClick={()=>void action(async()=>{setMessage('validating');const r=await bridge()!.probe(a.id);await syncActiveAccount();setHttpStatus(r.status===0?undefined:r.status);setRoute(naiAccountRoute(r.route));setMessage(r.code?validationText(r.code):r.status===200?'validationPassed':r.status===401||r.status===403?'validationAuth':'validationHttp');})}>{nt('probe')}</button><button type="button" disabled={locked} onClick={()=>void removeAccount(a)}>{nt('remove')}</button></div></div>
+ {a.method==='relay'&&relayOperationMismatch(a.relayProtocol,a.apiBaseUrl,a.imageBaseUrl)&&<p role="alert">{nt('operationMismatch')}</p>}
+ {a.method==='relay'&&<RelayRoutes url={relayGenerationPreview(a.relayProtocol,a.apiBaseUrl,a.imageBaseUrl)} native={a.relayProtocol!=='openai-images'} nt={nt}/>}
  <div className="nai-saved-key"><input readOnly type={revealed?.id===a.id?'text':'password'} aria-label={`${a.label} API Token`} autoComplete="off" spellCheck={false} value={revealed?.id===a.id?revealed.value:'••••••••••••'}/><button type="button" disabled={locked} aria-label={`${nt(revealed?.id===a.id?'hideKey':'viewKey')}: ${a.label}`} title={nt(revealed?.id===a.id?'hideKey':'viewKey')} aria-pressed={revealed?.id===a.id} onClick={()=>void keyAction(a.id)}>{revealed?.id===a.id?<LuEyeOff/>:<LuEye/>}</button><button type="button" disabled={locked} aria-label={`${nt('copyKey')}: ${a.label}`} title={nt('copyKey')} onClick={()=>void keyAction(a.id,true)}><LuCopy/></button></div>
  </li>)}</ul>
  <NaiAccountFeedback message={message} httpStatus={httpStatus} route={route} nt={nt}/>

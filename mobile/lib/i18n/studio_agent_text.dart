@@ -98,11 +98,11 @@ const _rows = <String, List<String>>{
   ],
   "accountFailed": ["验证未通过", "驗證未通過", "Verification failed", "検証失敗", "검증 실패"],
   "accountSaved": [
-    "验证通过，账号已保存",
-    "驗證通過，帳號已儲存",
-    "Verified; account saved",
-    "検証成功・保存済み",
-    "검증 성공. 계정 저장됨"
+    "账号已保存；只读验证通过，未测试生图",
+    "帳號已儲存；唯讀驗證通過，未測試生圖",
+    "Account saved; read access verified, generation not tested",
+    "保存済み・読み取り確認済み・生成は未検証",
+    "계정 저장됨 · 읽기 확인됨 · 생성 미검증"
   ],
   "accountSavedDetail": [
     "只读连接与鉴权验证；未调用生图接口。相同接口地址和 API Token 不重复添加。",
@@ -156,7 +156,7 @@ const _rows = <String, List<String>>{
   ],
   "accountCurrent": ["当前使用", "目前使用", "Current account", "使用中", "현재 계정"],
   "accountUse": ["使用此账号", "使用此帳號", "Use account", "このアカウントを使用", "이 계정 사용"],
-  "accountVerified": ["验证通过", "驗證通過", "Verified", "検証成功", "검증 성공"],
+  "accountVerified": ["只读验证通过，未测试生图", "唯讀驗證通過，未測試生圖", "Read access verified; generation not tested", "読み取り確認済み・生成は未検証", "읽기 확인됨 · 생성 미검증"],
   "accountNoBalance": [
     "连接与鉴权通过，接口未提供余额；未调用生图接口。",
     "連線與鑑權通過，介面未提供餘額；未呼叫生圖介面。",
@@ -262,7 +262,7 @@ const _rows = <String, List<String>>{
   "accountRelayModels": ["/v1 验 Key，NovelAI 生图", "/v1 驗 Key，NovelAI 生圖", "/v1 authentication + native NovelAI", "/v1 認証＋NovelAI 生成", "/v1 인증 + NovelAI 생성"],
   "accountRelayOpenAi": ["OpenAI 兼容生图", "OpenAI 相容生圖", "OpenAI-compatible image generation", "OpenAI 互換画像生成", "OpenAI 호환 이미지 생성"],
   "accountRelayModel": ["站方图片模型 ID", "站方圖片模型 ID", "Provider image model ID", "提供元の画像モデル ID", "제공자 이미지 모델 ID"],
-  "accountRelayModelsHelp": ["只用 GET /v1/models 验 Key；生图仍走 NovelAI 原生接口。","只用 GET /v1/models 驗 Key；生圖仍使用 NovelAI 原生介面。","GET /v1/models verifies the key. Images still use the native NovelAI route.","GET /v1/models で認証し、NovelAI API で生成します。","GET /v1/models로 인증하고 NovelAI API로 생성합니다."],
+  "accountRelayModelsHelp": ["只读 GET /v1/models 验 Key，不测试生图。图片地址留空会移除末尾 /v1；服务商若要求保留，请显式填写图片地址。", "唯讀 GET /v1/models 驗 Key，不測試生圖。圖片位址留空會移除末尾 /v1；需要保留時請明確填寫圖片位址。", "GET /v1/models checks read access only. A blank image address omits the final /v1; enter the image address explicitly to keep it.", "GET /v1/models は読み取り確認のみ。画像 API 欄が空の場合、末尾の /v1 は除かれます。必要なら明示的に入力してください。", "GET /v1/models는 읽기 권한만 확인합니다. 이미지 주소를 비우면 끝의 /v1을 제외합니다. 유지하려면 이미지 주소를 입력하세요."],
   "accountRelayOpenAiHelp": ["验证不生图；选中账号后通过 /v1/images/generations 文生图。","驗證不生圖；選中帳戶後使用 /v1/images/generations。","Verification does not generate images. Select the account to use /v1/images/generations.","確認では生成されません。選択後は /v1/images/generations を使用します。","확인 중에는 생성하지 않습니다. 선택 시 /v1/images/generations를 사용합니다."],
   "accountApiAddress": [
     "API 接口地址",
@@ -278,12 +278,14 @@ const _rows = <String, List<String>>{
     "管理画面ではなく提供元の HTTPS API 接続先を入力し、パスのプレフィックスを保持してください。",
     "관리 페이지가 아닌 제공업체의 HTTPS API 주소를 입력하고 전체 경로 접두사를 유지하세요."
   ],
+  "accountOperationMismatch":["这是操作地址。请保留服务商前缀，移除末尾操作名，或选择匹配的接口类型。","這是操作位址。請保留前綴、移除操作名稱或更換介面類型。","This is an operation URL. Keep the service prefix and remove the operation name, or change protocol.","操作 URL です。プレフィックスを残して操作名を除くか、方式を変更してください。","작업 URL입니다. 서비스 접두사는 유지하고 작업 이름을 제거하거나 방식을 변경하세요."],
+  "accountGenerationEndpoint":["普通生图地址","一般生圖位址","Generation endpoint (non-streaming)","生成先（非ストリーム）","생성 주소 (비스트리밍)"],
   "accountImageAddress": [
-    "图片接口地址（可选，留空使用上方地址）",
-    "圖片介面位址（可選，留空使用上方位址）",
-    "Image endpoint (optional; blank uses API endpoint)",
-    "画像接続先（任意・空欄は上記を使用）",
-    "이미지 주소 (선택, 비우면 위 주소 사용)"
+    "图片接口地址（可选，留空按接口类型推导）",
+    "圖片介面位址（可選，留空依介面類型決定）",
+    "Image endpoint (optional; blank uses protocol default)",
+    "画像接続先（任意・空欄は方式別の既定値）",
+    "이미지 주소 (선택, 비우면 방식별 기본값)"
   ],
   "accountVerifying": ["正在验证…", "正在驗證…", "Verifying…", "検証中…", "검증 중…"],
   "accountVerifySave": [

@@ -35,7 +35,8 @@ class NaiStreamException implements Exception {
   final String message;
   final bool previewStarted;
 
-  const NaiStreamException(this.message, {this.previewStarted = false});
+  final bool routeReview;
+  const NaiStreamException(this.message, {this.previewStarted = false,this.routeReview=false});
 
   @override
   String toString() => message;
@@ -271,6 +272,8 @@ Future<NaiStreamResult> consumeNaiGenerationStream(
   String contentType = '',
   void Function()? checkCancelled,
 }) async {
+  const htmlHint='流式接口返回了网页。请关闭流式预览，在账户管理核对图片接口地址及 /v1 前缀，再手动生成；未自动重发。';
+  final sniff=<int>[];
   final messagePack = _MessagePackFrameDecoder();
   final sse = _SseFrameDecoder();
   final finals = <int, Uint8List>{};
@@ -351,6 +354,14 @@ Future<NaiStreamResult> consumeNaiGenerationStream(
   try {
     await for (final chunk in stream) {
       checkCancelled?.call();
+      if (sniff.length<128) {
+        sniff.addAll(chunk.take(128-sniff.length));
+        if(contentType.toLowerCase().split(';').first.trim()=='text/html' ||
+            RegExp(r'^\s*<(?:!doctype\s+html|html[\s>]|head[\s>]|body[\s>])',caseSensitive:false)
+              .hasMatch(utf8.decode(sniff,allowMalformed:true).replaceFirst('\ufeff',''))) {
+          throw const NaiStreamException(htmlHint,routeReview:true);
+        }
+      }
       if (mode == _StreamMode.unknown) {
         prefix.addAll(chunk);
         if (prefix.length < 4) continue;

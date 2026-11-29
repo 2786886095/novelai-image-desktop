@@ -2529,6 +2529,11 @@ async function postGenerateImage(
       throw error;
     }
   }
+  if(currentNaiAccount()?.method==='relay' &&
+      (/^text\/html\b/i.test(String(res.headers?.['content-type']??'')) ||
+       /^\s*<(?:!doctype\s+html|html[\s>])/i.test(Buffer.from(new Uint8Array(res.data.buffer??res.data,res.data.byteOffset??0,Math.min(128,res.data.byteLength))).toString('utf8')))) {
+    throw Object.assign(new Error('生图接口返回了网页。请在账户管理核对图片地址、/v1 前缀与接口类型；不要使用登录页或控制台地址。未自动重发。'),{routeReview:true});
+  }
   return extractImages(res.data, signal);
 }
 
@@ -2566,6 +2571,12 @@ function supportsSafeStreamTransport(
   );
 }
 
+function modelMissing(body:unknown):boolean {
+ const raw=Buffer.isBuffer(body)?body.subarray(0,8192).toString('utf8'):typeof body==='string'?body.slice(0,8192):'';
+ let value=body;try{if(raw)value=JSON.parse(raw);}catch{/* A plain 404 is ambiguous. */}
+ const code=(value as {error?:{code?:unknown}})?.error?.code;
+ return typeof code==='string' && ['model_not_found','unknown_model','model_unavailable'].includes(code.toLowerCase());
+}
 function isStreamingNotAllowedMessage(value: unknown) {
   const text = String(value ?? "").toLowerCase();
   return (
@@ -2727,10 +2738,17 @@ export async function consumeGenerateImageStream(
     }
   };
 
+  const htmlError=()=>Object.assign(new Error('流式接口返回了网页，不是图片。请关闭流式预览，在账户管理核对图片接口地址及 /v1 前缀，再手动生成；未自动重发。'),{routeReview:true});
+  let sample=Buffer.alloc(0);
   try {
     for await (const rawChunk of responseStream) {
       signal?.throwIfAborted();
       const chunk = Buffer.from(rawChunk);
+      if (contentType.toLowerCase().split(';')[0].trim()==='text/html') throw htmlError();
+      if (sample.length<128) {
+        sample=Buffer.concat([sample,chunk.subarray(0,128-sample.length)]);
+        if (/^\s*<(?:!doctype\s+html|html[\s>]|head[\s>]|body[\s>])/i.test(sample.toString('utf8'))) throw htmlError();
+      }
       if (mode === "unknown") {
         prefix = prefix.length ? Buffer.concat([prefix, chunk]) : chunk;
         if (prefix.length < 4) continue;
@@ -2763,7 +2781,8 @@ export async function consumeGenerateImageStream(
     if (mode === "sse") await consumeFrames(sseDecoder.finish());
     if (finals.size === 0) {
       const type = contentType.split(";", 1)[0].trim().toLowerCase();
-      const hint = type === "text/html" ? "接口返回了网页，请核对生图 API 地址。" :
+      if (type === "text/html") throw htmlError();
+      const hint =
         type === "application/json" ? "接口返回了 JSON，请核对中转接口类型。" : "";
       throw new Error("流式生成结束，但没有收到最终图片。" + hint + "为避免重复扣费，未自动重发请求。");
     }
@@ -2845,14 +2864,22 @@ async function postGenerateImageStream(
         },
         {
           signal,
-          retryStatuses: [429],
+          retryStatuses: isOfficialNaiHost(baseUrl) ? [429] : [],
           retryPreflightNetworkFailures: true,
         },
       );
     } catch (error: any) {
       const status = Number(error?.response?.status);
       const body = await readStreamErrorText(error);
-      if (isLangbaiRelay(currentNaiAccount(), baseUrl)) {
+      const relay=currentNaiAccount()?.method==='relay'||!isOfficialNaiHost(baseUrl);
+      const route=new URL(baseUrl+'/ai/generate-image-stream').pathname;
+      if(relay && status===404 && modelMissing(body)){throw Object.assign(new Error('中转报告模型不可用，请核对模型权限。未自动重发。'),{relayNoResend:true,relayStatus:status});}
+      const terminal=(hint:string)=>Object.assign(new Error('POST '+route+'：'+hint+'；未自动重发。'),{relayNoResend:true,relayStatus:status,routeReview:status!==404||!modelMissing(body)});
+      if(relay && (/^text\/html\b/i.test(String(error?.response?.headers?.['content-type']??'')) ||
+          /^\s*<(?:!doctype\s+html|html[\s>])/i.test(body))) {
+        throw terminal('接口返回了网页。请关闭流式预览，核对图片接口地址与 /v1 前缀');
+      }
+      if (isLangbaiRelay(currentNaiAccount(), baseUrl) && ![404,405,415,501].includes(status)) {
         // Keep structured errors intact; no second POST on an uncertain stream rejection.
         if (error.response) error.response.data = body;
         throw error;
@@ -2861,6 +2888,9 @@ async function postGenerateImageStream(
         [404, 405, 415, 501].includes(status) ||
         ([400, 403, 422].includes(status) && isStreamingNotAllowedMessage(body))
       ) {
+        if (relay) {
+          throw terminal('流式生图路径不可用。请关闭流式预览，并在账户管理核对图片接口地址、/v1 前缀和接口类型');
+        }
         logInfo(`stream preview unavailable; using ZIP response (HTTP ${status || "n/a"})`);
         return null;
       }
@@ -2880,6 +2910,8 @@ async function postGenerateImageStream(
       String(response.headers?.["content-type"] ?? ""),
       signal,
     ).catch((error: any) => {
+      if ((currentNaiAccount()?.method==='relay'||!isOfficialNaiHost(baseUrl)) && error?.naiStreamFrameError && !error.streamPreviewStarted && isStreamingNotAllowedMessage(error.message))
+        throw Object.assign(new Error('中转不支持流式生图。请关闭流式预览后手动生成；未自动重发。'),{relayNoResend:true,routeReview:true});
       if (!isLangbaiRelay(currentNaiAccount(), baseUrl) && error?.naiStreamFrameError && !error.streamPreviewStarted && isStreamingNotAllowedMessage(error.message)) return null;
       throw error;
     });
@@ -4897,7 +4929,7 @@ export async function generateImage(
       );
     } catch (error: any) {
       if (
-        error?.streamPreviewStarted ||
+        error?.relayNoResend || error?.streamPreviewStarted ||
         !shouldRetryCharCaptionsAsPipe(error, params, preparedExtras)
       )
         throw error;
@@ -5584,7 +5616,7 @@ function handleGenerateError(error: any, prefix: string): GenerateResult {
       failureKind: "cancelled",
     };
   }
-  const status = error?.response?.status;
+  const status = error?.response?.status ?? error?.relayStatus;
   const selectedRelay=currentNaiAccount()?.method==='relay';
   const relayRoute=selectedRelay?['/ai/generate-image-stream','/ai/generate-image','/ai/upscale','/ai/augment-image','/ai/encode-vibe'].find(p=>String(error?.config?.url??'').endsWith(p)):undefined;
   if ((relayRoute === '/ai/generate-image' || relayRoute === '/ai/generate-image-stream') &&
@@ -5593,8 +5625,10 @@ function handleGenerateError(error: any, prefix: string): GenerateResult {
     if (seconds !== undefined) return {ok:false, items:[], failureKind:'api', statusCode:status,
       retryAfterSeconds:seconds, message:'尚未提交，未扣点。请稍后手动重试。'};
   }
-  const detail = relayRoute === '/ai/generate-image' && status === 404
-    ? '未找到生图接口。请核对中转站的生图地址、路径前缀和接口类型；账户验证不检查生图权限。'
+  const plain404=relayRoute==='/ai/generate-image'&&status===404;
+  const review404=plain404&&!modelMissing(error?.response?.data);
+  const detail = plain404&&!review404?'中转报告模型不可用，请核对模型权限。':review404
+    ? '生图请求返回 404，请核对模型和路径。在账户管理对照中转文档核对图片接口地址是否需要 /v1；若要求 /v1/images/generations，请选 OpenAI 兼容生图接口类型。未自动重发。'
     : relayRoute ? (status?'服务端拒绝请求':'网络请求失败或超时') : responseErrorText(error) || error?.message || "未知错误";
   logError(`${prefix}${status ? `（HTTP ${status}）` : ""}`, detail);
   const failureKind =
@@ -5608,7 +5642,7 @@ function handleGenerateError(error: any, prefix: string): GenerateResult {
           ? "api"
           : "validation";
   const authHint =
-    failureKind === "auth"
+    failureKind === "auth" && !error?.relayNoResend
       ? authenticationFailureMessage(status, currentNaiAccount()?.method)
       : "";
   return {
@@ -5618,6 +5652,7 @@ function handleGenerateError(error: any, prefix: string): GenerateResult {
       (authHint || `${prefix}${status ? `（HTTP ${status}）` : ""}：${detail}`),
     items: [],
     failureKind,
+    ...(error?.routeReview||review404?{routeReview:true}:{}),
     statusCode: status,
   };
 }

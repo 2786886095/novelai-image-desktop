@@ -1082,6 +1082,8 @@ export interface GenerateResult {
   actualSeed?: number;
   failureKind?: GenerateFailureKind;
   statusCode?: number;
+  /** Endpoint requires review before another independent queue item is sent. */
+  routeReview?: boolean;
   /** Only for verified pre-submission rejections from the first-party relay. */
   retryAfterSeconds?: number;
 }
