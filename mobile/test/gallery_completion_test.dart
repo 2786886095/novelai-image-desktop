@@ -70,12 +70,12 @@ void main() {
     final calls = <Uri>[];
     final client = MockClient((r) async {
       calls.add(r.url);
-      final start = r.url.queryParameters['p'] == '2' ? 100 : 0;
-      return http.Response('<main>hits=200${List.generate(100, (i) => '<a aria-label="Open detail: tag ${start+i}" href="/hair/tag_${start+i}"></a>').join()}</main>', 200);
+      final start = r.url.queryParameters['p'] == '2' ? 60 : 0;
+      return http.Response('<main>hits=200${List.generate(60, (i) => '<a aria-label="Open detail: tag ${start+i}" href="/hair/tag_${start+i}"></a>').join()}</main>', 200);
     });
     final service = TagsGalleryClient(client);
-    final page = await service.search('hair', 9, 12, '', 'name');
-    expect(page.items.length, 12);
+    final page = await service.search('hair', 3, 24, '', 'name');
+    expect(page.items.length, 24);
     expect(calls.length, 2);
     expect(calls.every((u) => u.queryParameters['s'] == 'name'), isTrue);
     expect(tagsGalleryUrl('hair', 1, '', 'count').queryParameters['s'], 'count');
