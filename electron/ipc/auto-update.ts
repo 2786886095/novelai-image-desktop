@@ -1,6 +1,6 @@
 import { assertUpdateOutputProtection } from "./update-output-protection";
 import { installedAppDir } from "./app-mode";
-import { readStore } from "./store";
+import { getSettings, readStore } from "./store";
 import { app } from "electron";
 import type { BrowserWindow } from "electron";
 import axios from "axios";
@@ -12,9 +12,9 @@ import { basename, join } from "path";
 import { Transform } from "stream";
 import { pipeline } from "stream/promises";
 import type { UpdateProgressEvent } from "../../src/types";
-import { proxyConfig } from "./proxy";
+import { proxyConfigForUrl } from "./proxy";
 import {
-  latestGithubRelease,
+  latestGithubRelease, GITHUB_LATEST_YAML_URL, GITHUB_RELEASE_URL, GITHUB_RELEASE_API_URL,
   compareVersions,
   type RemoteReleaseAsset,
 } from "./update";
@@ -67,10 +67,60 @@ function findAsset(assets: RemoteReleaseAsset[], name: string): RemoteReleaseAss
 
 function validateDownloadUrl(url: string, _source: "github") {
   const parsed = new URL(url);
-  const allowed = new Set(["github.com", "api.github.com", "objects.githubusercontent.com"]);
-  if (parsed.protocol !== "https:" || !allowed.has(parsed.hostname.toLowerCase())) {
+  const allowed = new Set(["github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]);
+  if (parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password || !allowed.has(parsed.hostname)) {
     throw new Error(`拒绝不受信任的更新地址：${parsed.hostname}`);
   }
+}
+
+const accessFailure = (e:any) => [403,404,408,429,500,502,503,504,618].includes(e?.response?.status)
+  || ['ENOTFOUND','ETIMEDOUT','ECONNABORTED','ECONNRESET','EAI_AGAIN','ECONNREFUSED'].includes(e?.code);
+
+function downloadAdvice(asset:string,host:string,e:any) {
+  const reason=e?.response?.status ? `HTTP ${e.response.status}` : String(e?.code || "连接失败");
+  return new Error(`${asset}：${host} 返回 ${reason}。请检查更新代理或切换节点，也可从 GitHub 发行页手动下载。`);
+}
+
+// Only read-only requests for the same release asset. No third-party mirror,
+// implicit direct retry, persisted signed URL, or change to installation policy.
+async function requestAsset(asset: RemoteReleaseAsset, type:"stream"|"text",signal?:AbortSignal) {
+  const candidates=[asset.url];
+  if (asset.id && Number.isSafeInteger(asset.id) && asset.id>0)
+    candidates.push(`${GITHUB_RELEASE_API_URL.replace(/latest$/, "assets")}/${asset.id}?download=${Date.now()}`);
+  const settings=getSettings();
+  for (let i=0;i<candidates.length;i++) {
+    let url=candidates[i];
+    for(let hops=0;;hops++) {
+      validateDownloadUrl(url,"github"); signal?.throwIfAborted();
+      const target=new URL(url);
+      try {
+        const res=await axios.get(url,{
+          ...await proxyConfigForUrl("update",target.origin+target.pathname,settings),
+          responseType:type, timeout:type==="text"?20_000:60_000, maxRedirects:0, signal,
+          ...(type==="text"?{maxContentLength:64*1024,transformResponse:[(body:unknown)=>body]}:{}),
+          headers:{Accept:"application/octet-stream","Cache-Control":"no-cache"},
+          validateStatus:status=>status===200 || [301,302,303,307,308].includes(status),
+        });
+        if ([301,302,303,307,308].includes(res.status)) {
+          res.data?.destroy?.();
+          if(!res.headers.location || hops>=8)throw Error("更新下载重定向异常");
+          url=new URL(res.headers.location,url).href;
+          continue;
+        }
+        if (/text\/html|application\/json/i.test(String(res.headers?.["content-type"]))) {
+          res.data?.destroy?.();
+          throw Error("更新下载返回了网页或元数据，而不是发行附件。请检查代理或从 GitHub 发行页手动下载。");
+        }
+        return res;
+      } catch(e:any) {
+        e?.response?.data?.destroy?.(); signal?.throwIfAborted();
+        if(!accessFailure(e))throw e;
+        if(i+1===candidates.length)throw downloadAdvice(asset.name,target.hostname,e);
+        break;
+      }
+    }
+  }
+  throw Error("发行附件不可用");
 }
 
 async function sha512Base64(path: string): Promise<string> {
@@ -82,21 +132,12 @@ async function sha512Base64(path: string): Promise<string> {
 async function downloadAsset(
   asset: RemoteReleaseAsset,
   destination: string,
-  _source: "github",
   expectedSize: number,
   progressState: { completed: number; total: number },
   signal?:AbortSignal,
   progress?:(percent:number)=>void,
 ) {
-  validateDownloadUrl(asset.url, _source);
-  const response = await axios.get(asset.url, {
-    responseType: "stream",
-    timeout: 60_000,
-    maxRedirects: 8,
-    headers: { Accept: "application/octet-stream" },
-    ...proxyConfig("update"),
-    signal,
-  });
+  const response = await requestAsset(asset,"stream",signal);
   let received = 0;
   const meter = new Transform({
     transform(chunk, _encoding, callback) {
@@ -123,17 +164,8 @@ async function downloadAsset(
   progressState.completed += received;
 }
 
-async function readTextAsset(asset: RemoteReleaseAsset, _source: "github",signal?:AbortSignal): Promise<string> {
-  validateDownloadUrl(asset.url, _source);
-  const response = await axios.get(asset.url, {
-    responseType: "text",
-    maxContentLength:64*1024,
-    timeout: 20_000,
-    maxRedirects: 8,
-    headers: { Accept: "application/json, text/yaml, text/plain, */*" },
-    ...proxyConfig("update"),
-    signal,
-  });
+async function readTextAsset(asset: RemoteReleaseAsset, signal?:AbortSignal): Promise<string> {
+  const response = await requestAsset(asset,"text",signal);
   return String(response.data ?? "");
 }
 
@@ -144,21 +176,38 @@ function parseLatestYamlSha512(payload: string): string {
 
 export async function planAppUpdate(signal?:AbortSignal):Promise<AppUpdatePlan>{
   signal?.throwIfAborted();
-  const release = await latestGithubRelease();
+  let version:string, setup:RemoteReleaseAsset, manifest:string;
+  const validVersion=(value:string)=>/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(value);
+  let release;
+  try { release=await latestGithubRelease(); }
+  catch(e) { signal?.throwIfAborted(); if(!accessFailure(e))throw e; }
   signal?.throwIfAborted();
-  if(!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(release.version))throw Error('发行版本格式无效');
-  const setup = release.assets.find((asset) => /^Langbai-NovelAI-Studio-Setup-[\w.+-]+\.exe$/i.test(asset.name));
-  if (!setup) throw new Error("GitHub 发行版缺少 Windows 安装包");
-  const yaml = findAsset(release.assets, "latest.yml");
-  const manifest=await readTextAsset(yaml, "github",signal);
+  if(release) {
+    version=release.version;
+    if(!validVersion(version))throw Error('发行版本格式无效');
+    setup=findAsset(release.assets,`Langbai-NovelAI-Studio-Setup-${version}.exe`);
+    manifest=await readTextAsset(findAsset(release.assets,"latest.yml"),signal);
+  } else {
+    // API quota is shared by users of an exit node. The public manifest is
+    // independently available; never use a floating "latest" installer URL.
+    manifest=await readTextAsset({name:"latest.yml",url:GITHUB_LATEST_YAML_URL},signal);
+    const parser=require("js-yaml");
+    const doc=parser.load(manifest,{schema:parser.JSON_SCHEMA});
+    version=String(doc?.version??"");
+    if(!validVersion(version))throw Error("发行版本格式无效");
+    const name=`Langbai-NovelAI-Studio-Setup-${version}.exe`;
+    const matches=Array.isArray(doc.files)?doc.files.filter((f:any)=>f?.url===name):[];
+    if(matches.length!==1 || doc.path!==name || matches[0].sha512!==doc.sha512)throw Error("更新清单的安装包与校验值不一致");
+    setup={name,size:matches[0].size,url:GITHUB_RELEASE_URL.replace(/latest$/,`download/v${version}/${name}`)};
+  }
   const expectedHash = parseLatestYamlSha512(manifest);
   if (!/^[A-Za-z0-9+/]{86}==$/.test(expectedHash)) throw new Error("GitHub 更新清单缺少完整性校验值");
   const manifestVersion=/^version:\s*["']?([^\s"']+)/m.exec(manifest)?.[1];
   const manifestPath=/^path:\s*["']?([^\r\n"']+)/m.exec(manifest)?.[1]?.trim();
-  if(manifestVersion!==release.version||manifestPath!==setup.name||setup.name!==`Langbai-NovelAI-Studio-Setup-${release.version}.exe`)throw Error('发行版与更新清单版本或安装包不一致');
-  if(!Number.isSafeInteger(setup.size)||!setup.size||setup.size>2*1024*1024*1024)throw Error('安装包大小无效');
+  if(manifestVersion!==version||manifestPath!==setup.name||setup.name!==`Langbai-NovelAI-Studio-Setup-${version}.exe`)throw Error('发行版与更新清单版本或安装包不一致');
+  if(!Number.isSafeInteger(setup.size)||setup.size===undefined||setup.size<=0||setup.size>2*1024*1024*1024)throw Error('安装包大小无效');
   validateDownloadUrl(setup.url,'github');
-  const plan=Object.freeze({version:release.version,bytes:setup.size,sha512:expectedHash,sourceUrl:setup.url});
+  const plan=Object.freeze({version:version,bytes:setup.size,sha512:expectedHash,sourceUrl:setup.url});
   trustedPlans.set(plan,{...setup});return plan;
 }
 
@@ -173,7 +222,6 @@ async function downloadPlan(plan:AppUpdatePlan,signal?:AbortSignal,progress?:(pe
   await downloadAsset(
     setup,
     installerPath,
-    "github",
     expectedSize,
     { completed: 0, total: expectedSize },
     signal,progress,

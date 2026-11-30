@@ -8,6 +8,7 @@ import 'ai_log_screen.dart';
 import '../i18n/template_feature_text.dart';
 import 'template_library_screen.dart';
 import 'ios_update_card.dart';
+import '../i18n/ios_update_text.dart';
 import 'prompt_skill_selector.dart';
 import '../prompts/prompt_skill_selection.dart';
 import 'external_mcp_settings.dart';
@@ -459,17 +460,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: Text(state.updateInfo?.hasUpdate == true
                   ? '${settingsText.updateAvailable} v${state.updateInfo?.latestVersion}'
                   : settingsText.versionUpdate),
-              subtitle: Text(state.updateInfo?.error != null
+              subtitle: Text(state.updateInfo?.browserOnly == true ? manualUpdateHint(state.settings.language) : state.updateInfo?.error != null
                   ? settingsText.checkFailed
                   : '${settingsText.currentVersion} v$appVersion'),
               trailing: state.updateInfo?.hasUpdate == true &&
                       state.updateInfo?.releaseUrl != null
                   ? FilledButton.tonal(
-                      onPressed: state.updateInstalling ? null : Platform.isAndroid ? state.installAppUpdate : () => launchUrl(
+                      onPressed: state.updateInstalling ? null : Platform.isAndroid && !state.updateInfo!.browserOnly ? state.installAppUpdate : () => launchUrl(
                         Uri.parse(state.updateInfo!.releaseUrl!),
                         mode: LaunchMode.externalApplication,
                       ),
-                      child: Text(state.updateInstalling ? '${(state.updateProgress*100).round()}%' : Platform.isAndroid ? parityText(state.settings.language,'update.downloadInstall') : settingsText.view),
+                      child: Text(state.updateInfo!.browserOnly ? iosUpdateText(state.settings.language)[4] : state.updateInstalling ? '${(state.updateProgress*100).round()}%' : Platform.isAndroid && !state.updateInfo!.browserOnly ? parityText(state.settings.language,'update.downloadInstall') : settingsText.view),
                     )
                   : IconButton(
                       tooltip: settingsText.checkUpdate,

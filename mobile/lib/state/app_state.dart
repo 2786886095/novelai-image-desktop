@@ -4000,7 +4000,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> installAppUpdate() async {
-    if(updateInstalling||updateInfo?.hasUpdate!=true)return;
+    if(updateInstalling||updateInfo?.hasUpdate!=true||updateInfo!.browserOnly)return;
     if(updateTaskBusy) { status = switch(settings.language) {
       'en-US' => 'A task is running. Update after it finishes.',
       'zh-TW' => '任務執行中，請結束後更新。',

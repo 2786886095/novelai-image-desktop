@@ -113,6 +113,16 @@ void main() {
     };
   }
 
+  test('browser-only refresh invalidates old approval revision without downloads',()async{
+    final old=await installArgs();
+    port.checking=Completer<UpdateInfo>()..complete(const UpdateInfo(hasUpdate:true,browserOnly:true,currentVersion:'2.4.3',latestVersion:'2.4.4',releaseUrl:'https://github.com/2786886095/novelai-image-desktop/releases/latest'));
+    final check=await actions.execute('langbai_software_action',{'action':'app.update.check'},'s');
+    expect(check.ok,isTrue);expect(jsonDecode(check.output)['browserOnly'],true);
+    expect(jsonDecode(check.output)['available'],isNull);
+    expect((await actions.execute('langbai_software_action',old,'s')).ok,isFalse);
+    expect(port.downloads,0);expect(port.installs,0);expect(confirmations,0);
+  });
+
   Future<void> start({bool delivered = true}) async {
     final args = await installArgs();
     final result = await actions.execute('langbai_software_action', args, 's');

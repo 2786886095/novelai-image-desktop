@@ -78,3 +78,11 @@ List<String> iosUpdateText(Object? language) =>
           '已保存至应用 Documents。可从“文件”App 的本机 Langbai Studio／ios-updates 取出，自行签名。'
         ],
     };
+
+String manualUpdateHint(Object? language) => switch (normalizeAppLocaleCode(language)) {
+  'en-US' => 'A new version is available, but its package could not be verified. Open the official release page to download manually.',
+  'zh-TW' => '已發現新版，但無法取得安裝包校驗資訊。請前往官方發行頁手動下載。',
+  'ja-JP' => '新しいバージョンがありますが、パッケージの検証情報を取得できません。公式リリースページからダウンロードしてください。',
+  'ko-KR' => '새 버전이 있지만 패키지 검증 정보를 가져오지 못했습니다. 공식 릴리스 페이지에서 직접 다운로드하세요.',
+  _ => '已发现新版，但无法取得安装包校验信息。请到官方发行页手动下载。',
+};

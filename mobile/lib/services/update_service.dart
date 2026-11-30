@@ -12,6 +12,7 @@ class UpdateInfo {
   final String? latestVersion;
   final String? releaseUrl;
   final String? error;
+  final bool browserOnly;
   final String? apkSha256;
   final int? apkSize;
   final String? ipaUrl;
@@ -24,6 +25,7 @@ class UpdateInfo {
     this.latestVersion,
     this.releaseUrl,
     this.error,
+    this.browserOnly = false,
     this.apkSha256,
     this.apkSize,
     this.ipaUrl,
@@ -99,16 +101,94 @@ Future<http.Response> _getWithRetry(
   throw lastError ?? Exception('update check failed');
 }
 
-String? _assetUrl(dynamic value, String wantedName) {
-  if (value is! List) return null;
-  for (final item in value) {
-    if (item is! Map) continue;
-    final name = (item['name'] ?? item['filename'])?.toString();
-    if (name != wantedName) continue;
-    final url =
-        (item['browser_download_url'] ?? item['download_url'] ?? item['url'])
-            ?.toString();
-    if (url != null && Uri.tryParse(url)?.scheme == 'https') return url;
+final _versionPattern = RegExp(r'^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$');
+String _tagAsset(String version, String name) =>
+    '${_githubReleaseUrl.substring(0, _githubReleaseUrl.lastIndexOf('/'))}/download/v$version/$name';
+
+UpdateInfo? _platformAsset(String version, bool ios, Object? entries,
+    {required bool verification}) {
+  final name = ios ? 'novelai-mobile-unsigned.ipa' : 'app-release.apk';
+  if (entries is! List) return null;
+  final rows = entries.whereType<Map>().where((r) => r['name'] == name);
+  if (rows.length != 1) return null;
+  final row = rows.single, size = row['size'];
+  final raw = verification ? row['sha256'] : row['digest'];
+  final digest = raw is String && (verification || raw.startsWith('sha256:'))
+      ? (verification ? raw : raw.substring(7)).toLowerCase()
+      : '';
+  final pinned = _tagAsset(version, name);
+  final url = verification ? pinned : row['browser_download_url'];
+  if ((url != pinned &&
+          url != pinned.replaceFirst('/download/v', '/download/')) ||
+      size is! int ||
+      size <= 0 ||
+      size > 1024 * 1024 * 1024 ||
+      !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) return null;
+  return UpdateInfo(
+      hasUpdate: true,
+      currentVersion: appVersion,
+      latestVersion: version,
+      releaseUrl: ios ? _githubReleaseUrl : url as String,
+      apkSha256: ios ? null : digest,
+      apkSize: ios ? null : size,
+      ipaUrl: ios ? url as String : null,
+      ipaSha256: ios ? digest : null,
+      ipaSize: ios ? size : null);
+}
+
+Future<UpdateInfo> _recoverMetadata(
+    http.Client client, String version, bool ios) async {
+  // The Windows latest.yml hash is NOT an APK or IPA hash. Bind both the
+  // verification record and the output URL to the observed, validated tag.
+  try {
+    final raw = await _verificationRecord(client, version)
+        .timeout(const Duration(seconds: 8));
+    if (raw is Map && raw['version'] == version) {
+      final info =
+          _platformAsset(version, ios, raw['assets'], verification: true);
+      if (info != null) return info;
+    }
+  } on Exception {/* Keep the release notice; no install capability. */}
+  return UpdateInfo(
+      hasUpdate: true,
+      currentVersion: appVersion,
+      latestVersion: version,
+      releaseUrl: _githubReleaseUrl,
+      browserOnly: true);
+}
+
+Future<Object?> _verificationRecord(http.Client client, String version) async {
+  var uri = Uri.parse(_tagAsset(version, 'verification.json'));
+  final deadline = DateTime.now().add(const Duration(seconds: 8));
+  for (var hops = 0; hops <= 5; hops++) {
+    if (DateTime.now().isAfter(deadline) ||
+        uri.scheme != 'https' ||
+        uri.userInfo.isNotEmpty ||
+        uri.port != 443 ||
+        !const {
+          'github.com',
+          'release-assets.githubusercontent.com',
+          'objects.githubusercontent.com'
+        }.contains(uri.host)) return null;
+    final response =
+        await client.send(http.Request('GET', uri)..followRedirects = false);
+    if (response.statusCode != 200 ||
+        (response.contentLength ?? 0) > 256 * 1024) {
+      await response.stream.listen(null).cancel();
+      final loc = response.headers['location'];
+      if (!const {301, 302, 303, 307, 308}.contains(response.statusCode) ||
+          loc == null) return null;
+      uri = uri.resolve(loc);
+      continue;
+    }
+    final bytes = <int>[];
+    await for (final chunk
+        in response.stream.timeout(const Duration(seconds: 8))) {
+      if (DateTime.now().isAfter(deadline) ||
+          bytes.length + chunk.length > 256 * 1024) return null;
+      bytes.addAll(chunk);
+    }
+    return jsonDecode(utf8.decode(bytes));
   }
   return null;
 }
@@ -130,51 +210,26 @@ Future<UpdateInfo> _checkGithubApi(
   if (response.statusCode < 200 || response.statusCode >= 300) {
     throw Exception('HTTP ${response.statusCode}');
   }
-  final json = jsonDecode(response.body) as Map<String, dynamic>;
+  final json = jsonDecode(response.body);
+  if (json is! Map<String, dynamic>) {
+    throw const FormatException('Invalid GitHub release');
+  }
   final latest = (json['tag_name']?.toString() ?? '')
       .replaceFirst(RegExp(r'^v'), '')
       .trim();
-  if (latest.isEmpty) {
-    throw Exception('invalid GitHub release');
+  if (!_versionPattern.hasMatch(latest)) {
+    throw const FormatException('Invalid release version');
   }
-  final hasUpdate = compareVersions(latest, current) > 0;
-  final installerUrl =
-      isAndroid ? _assetUrl(json['assets'], 'app-release.apk') : null;
-  if (hasUpdate && isAndroid && installerUrl == null) {
-    throw Exception('GitHub release is missing app-release.apk');
-  }
-  final apk = (json['assets'] is List ? json['assets'] as List : const [])
-      .whereType<Map>()
-      .where((item) => item['name'] == 'app-release.apk')
-      .firstOrNull;
-  final digest = apk?['digest']?.toString();
-  final ipa = (json['assets'] is List ? json['assets'] as List : const [])
-      .whereType<Map>()
-      .where((item) => item['name'] == 'novelai-mobile-unsigned.ipa')
-      .firstOrNull;
-  final ipaDigest = ipa?['digest']?.toString();
-  final ipaUrl =
-      isIOS ? _assetUrl(json['assets'], 'novelai-mobile-unsigned.ipa') : null;
-  if (hasUpdate && isIOS && ipaUrl == null) {
-    throw const FormatException(
-        'GitHub release is missing novelai-mobile-unsigned.ipa');
+  final newer = compareVersions(latest, current) > 0;
+  if (newer && (isAndroid || isIOS)) {
+    return _platformAsset(latest, isIOS, json['assets'], verification: false) ??
+        await _recoverMetadata(client, latest, isIOS);
   }
   return UpdateInfo(
-    apkSha256: isAndroid && digest?.startsWith('sha256:') == true
-        ? digest!.substring(7).toLowerCase()
-        : null,
-    apkSize: isAndroid && apk?['size'] is int ? apk!['size'] as int : null,
-    ipaUrl: ipaUrl,
-    ipaSha256: isIOS && ipaDigest?.startsWith('sha256:') == true
-        ? ipaDigest!.substring(7).toLowerCase()
-        : null,
-    ipaSize: isIOS && ipa?['size'] is int ? ipa!['size'] as int : null,
-    hasUpdate: hasUpdate,
-    currentVersion: current,
-    latestVersion: latest,
-    releaseUrl:
-        installerUrl ?? json['html_url']?.toString() ?? _githubReleaseUrl,
-  );
+      hasUpdate: newer,
+      currentVersion: current,
+      latestVersion: latest,
+      releaseUrl: _githubReleaseUrl);
 }
 
 Future<UpdateInfo> _checkGithub(
@@ -191,7 +246,7 @@ Future<UpdateInfo> _checkGithub(
       throw Exception('HTTP ${response.statusCode}');
     }
     final latest = parseLatestYmlVersion(response.body);
-    if (latest == null || latest.isEmpty) {
+    if (latest == null || !_versionPattern.hasMatch(latest)) {
       throw Exception('invalid GitHub manifest');
     }
     manifestInfo = UpdateInfo(
@@ -204,7 +259,14 @@ Future<UpdateInfo> _checkGithub(
     return _checkGithubApi(client, isAndroid: isAndroid, isIOS: isIOS);
   }
   if ((isAndroid || isIOS) && manifestInfo.hasUpdate) {
-    return _checkGithubApi(client, isAndroid: isAndroid, isIOS: isIOS);
+    final version = manifestInfo.latestVersion!;
+    try {
+      final api =
+          await _checkGithubApi(client, isAndroid: isAndroid, isIOS: isIOS);
+      if (api.latestVersion != null &&
+          compareVersions(api.latestVersion!, version) >= 0) return api;
+    } on Exception {/* The version in the public manifest is still valid. */}
+    return _recoverMetadata(client, version, isIOS);
   }
   return manifestInfo;
 }

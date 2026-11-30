@@ -28,6 +28,14 @@ Future<void> _until(WidgetTester t, bool Function() done) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('browser-only iOS card keeps page and recheck, hides IPA download',(t)async{
+    final app=AppState()..updateInfo=const UpdateInfo(hasUpdate:true,browserOnly:true,currentVersion:'1.0.0',latestVersion:'99.0.0');
+    await t.pumpWidget(ChangeNotifierProvider.value(value:app,child:const MaterialApp(home:Scaffold(body:IosUpdateCard()))));
+    expect(find.byKey(const ValueKey('ios-update-download')),findsNothing);
+    expect(find.byKey(const ValueKey('ios-update-release-page')),findsOneWidget);
+    expect(find.byKey(const ValueKey('ios-update-check')),findsOneWidget);
+    await t.pumpWidget(const SizedBox.shrink());app.dispose();
+  });
   for (final cancel in [false, true]) {
     testWidgets(
         'actual iOS card ${cancel ? 'cancel and dispose' : 'verify and stale context'} boundary',

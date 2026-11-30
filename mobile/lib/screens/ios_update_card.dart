@@ -116,6 +116,7 @@ class _IosUpdateCardState extends State<IosUpdateCard> {
               Text(
                   '${text[11]} v$appVersion${info?.hasUpdate == true ? ' → v${info?.latestVersion}' : ''}'),
               Text(text[5], key: const ValueKey('ios-update-unsigned-notice')),
+              if (info?.browserOnly == true) Text(manualUpdateHint(app.settings.language)),
               if (info?.error != null)
                 Text(text[10], key: const ValueKey('ios-update-check-error')),
               if (_busy) LinearProgressIndicator(value: _progress),
@@ -135,10 +136,10 @@ class _IosUpdateCardState extends State<IosUpdateCard> {
                         ? null
                         : () => app.checkUpdate(manual: true),
                     child: Text(text[1])),
-                if (info?.hasUpdate == true)
+                if (info?.hasUpdate == true && !info!.browserOnly)
                   FilledButton(
                       key: const ValueKey('ios-update-download'),
-                      onPressed: _busy ? null : () => _download(app, info!),
+                      onPressed: _busy ? null : () => _download(app, info),
                       child: Text(text[2])),
                 if (_busy)
                   OutlinedButton(

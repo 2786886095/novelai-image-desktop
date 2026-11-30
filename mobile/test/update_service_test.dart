@@ -37,15 +37,15 @@ void main() {
                 'tag_name': 'v99.0.0',
                 'assets': [
                   {
-                    'name': 'app-release.apk',
+                    'digest': 'sha256:${'b' * 64}', 'size': 64, 'name': 'app-release.apk',
                     'browser_download_url':
-                        'https://github.com/example/app-release.apk'
+                        'https://github.com/2786886095/novelai-image-desktop/releases/download/v99.0.0/app-release.apk'
                   }
                 ]
               }),
               200);
     }), isAndroid: true, preferredSource: 'gitee');
-    expect(result.releaseUrl, 'https://github.com/example/app-release.apk');
+    expect(result.releaseUrl, 'https://github.com/2786886095/novelai-image-desktop/releases/download/v99.0.0/app-release.apk');
     expect(hosts, ['github.com', 'api.github.com']);
   });
   test('manifest failure retries GitHub API only', () async {
@@ -68,12 +68,13 @@ void main() {
     expect(result.error, 'network');
     expect(hosts, ['github.com', 'api.github.com']);
   });
-  test('missing Android APK is an error', () async {
+  test('missing Android APK retains a browser-only update notice', () async {
     final result = await checkAppUpdateWithClient(
         MockClient((r) async => r.url.host == 'github.com'
             ? http.Response('version: 99.0.0', 200)
             : http.Response('{"tag_name":"v99.0.0","assets":[]}', 200)),
         isAndroid: true);
-    expect(result.error, 'network');
+    expect(result.hasUpdate, isTrue); expect(result.browserOnly, isTrue);
+    expect(result.apkSha256,isNull);expect(result.error,isNull);
   });
 }

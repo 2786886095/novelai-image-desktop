@@ -43,11 +43,12 @@ class _StartupUpdatePromptState extends State<StartupUpdatePrompt> {
         key:const ValueKey('startup-update-dialog'), title:Text('${words[0]} v${info!.latestVersion}'),
         content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
           Text('v${info.currentVersion} → v${info.latestVersion}'),const SizedBox(height:12),Text(words[4]),
+          if(info.browserOnly) Text(manualUpdateHint(lang)),
           if(Theme.of(context).platform==TargetPlatform.iOS) Padding(padding:const EdgeInsets.only(top:12),child:Text(iosUpdateText(lang)[5])),
         ])), actions:[
           TextButton(key:const ValueKey('startup-update-cancel'),onPressed:()=>Navigator.pop(c,'cancel'),child:Text(words[3])),
           OutlinedButton(key:const ValueKey('startup-update-browser'),onPressed:()=>Navigator.pop(c,'browser'),child:Text(words[2])),
-          FilledButton(key:const ValueKey('startup-update-install'),onPressed:()=>Navigator.pop(c,'update'),child:Text(words[1])),
+          if(!info.browserOnly) FilledButton(key:const ValueKey('startup-update-install'),onPressed:()=>Navigator.pop(c,'update'),child:Text(words[1])),
         ]));
       if(!mounted)return;
       if(result=='browser') {
@@ -66,7 +67,7 @@ class _StartupUpdatePromptState extends State<StartupUpdatePrompt> {
           return;
         }
         // A later check must not silently replace the version the user accepted.
-        if(app.updateInfo?.latestVersion!=info?.latestVersion)return;
+        if(app.updateInfo?.latestVersion!=info?.latestVersion || app.updateInfo?.browserOnly==true)return;
         if(Theme.of(context).platform==TargetPlatform.android){await app.installAppUpdate();}
         else if(Theme.of(context).platform==TargetPlatform.iOS && mounted){await showDialog<void>(context:context,builder:(c)=>AlertDialog(content:const SingleChildScrollView(child:IosUpdateCard()),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:Text(words[3]))]));}
       }

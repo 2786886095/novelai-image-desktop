@@ -6,26 +6,27 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ install: '', temp: '', data: {} as any, get: vi.fn(), spawn: vi.fn(), quit: vi.fn(), send: vi.fn() }));
+const state = vi.hoisted(() => ({ install: '', temp: '', data: {} as any, release: vi.fn(), route: vi.fn(), get: vi.fn(), spawn: vi.fn(), quit: vi.fn(), send: vi.fn() }));
 vi.mock('electron', () => ({app: {getVersion:()=>'2.2.5',getPath: (key: string) => key === 'temp' ? state.temp : path.join(state.install, 'app.exe'), quit: state.quit}}));
-vi.mock('./store', () => ({readStore: () => state.data}));
-vi.mock('./proxy', () => ({proxyConfig: () => ({})}));
+vi.mock('./store', () => ({readStore: () => state.data, getSettings: () => state.data.settings}));
+vi.mock('./proxy', () => ({proxyConfig: () => ({}), proxyConfigForUrl: state.route}));
 vi.mock('axios', () => ({default: {get: state.get}}));
 vi.mock('child_process', () => ({spawn: state.spawn}));
 vi.mock('./update', async (original) => ({
   ...await original<typeof import('./update')>(),
   updateSourceOrder: () => ['github'],
-  latestGithubRelease: async () => ({ version: '2.2.6', assets: [
-    {name:'Langbai-NovelAI-Studio-Setup-2.2.6.exe', url:'https://github.com/test/setup.exe',size:4},
-    {name:'latest.yml', url:'https://github.com/test/latest.yml'},
-  ]}), latestGiteeRelease: vi.fn(),
+  latestGithubRelease: () => state.release(),
 }));
+const fixtureRelease = () => ({ version: '2.2.6', assets: [
+    {name:'Langbai-NovelAI-Studio-Setup-2.2.6.exe', url:'https://github.com/test/setup.exe',size:4,id:123},
+    {name:'latest.yml', url:'https://github.com/test/latest.yml',id:321},
+  ]});
 let root: string;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'nai-update-integration-'));
   state.install = path.join(root, 'installed'); state.temp = path.join(root, 'temp'); fs.mkdirSync(state.install); fs.mkdirSync(state.temp);
   state.data = {settings:{outputDir: path.join(root, 'Pictures')}, history:[]};
-  vi.resetModules(); vi.clearAllMocks();
+  vi.resetModules(); vi.clearAllMocks(); state.release.mockImplementation(fixtureRelease); state.route.mockResolvedValue({proxy:false});
   state.get.mockImplementation(async (url: string) => url.endsWith('.yml')
     ? {data:`version: 2.2.6\npath: Langbai-NovelAI-Studio-Setup-2.2.6.exe\nsha512: ${createHash('sha512').update('test').digest('base64')}`} : {data:Readable.from([Buffer.from('test')])});
   state.spawn.mockImplementation(() => Object.assign(new EventEmitter(), {unref:vi.fn()}));
@@ -159,4 +160,49 @@ it.skipIf(process.platform!=='win32')('actual HTTP approval hands the pinned upd
   expect(fs.readFileSync(path.join(state.temp,'langbai-novelai-update','2.2.6','Langbai-NovelAI-Studio-Setup-2.2.6.exe'),'utf8')).toBe('test');
   await vi.waitFor(()=>expect(state.quit).toHaveBeenCalledTimes(1));
  }finally{approvals.close();await bridge.close();await actions.cancel().catch(()=>{});await installing?.catch(()=>{});}
+});
+
+const forbidden = () => Object.assign(Error('Request failed with status code 403'), {response:{status:403}});
+const manifest = () => `version: 2.2.6\npath: Langbai-NovelAI-Studio-Setup-2.2.6.exe\nsha512: ${createHash('sha512').update('test').digest('base64')}`;
+const fullManifest = () => manifest() + `\nfiles:\n  - url: Langbai-NovelAI-Studio-Setup-2.2.6.exe\n    size: 4\n    sha512: ${createHash('sha512').update('test').digest('base64')}`;
+describe('update routes under proxy denial',()=>{
+ it('plans and downloads the pinned tag when the release API returns 403',async()=>{
+  state.release.mockRejectedValueOnce(forbidden());
+  state.get.mockResolvedValueOnce({data:fullManifest()}).mockResolvedValueOnce({data:Readable.from(['test'])});
+  const api=await updater(),adapter=api.desktopAppUpdateAdapter(()=>{}),signal=new AbortController().signal;
+  const plan=await api.planAppUpdate(signal);adapter.reserve();
+  try{await adapter.download(plan,signal,()=>{});}finally{adapter.release();}
+  expect(state.get.mock.calls.map(c=>c[0])).toEqual(['https://github.com/2786886095/novelai-image-desktop/releases/latest/download/latest.yml','https://github.com/2786886095/novelai-image-desktop/releases/download/v2.2.6/Langbai-NovelAI-Studio-Setup-2.2.6.exe']);
+  expect(state.spawn).not.toHaveBeenCalled();
+ });
+ it('uses the asset ID after 403 and resolves PAC for the CDN redirect',async()=>{
+  const cdn='https://release-assets.githubusercontent.com/file?private=signature';
+  state.get.mockRejectedValueOnce(forbidden()).mockResolvedValueOnce({status:302,headers:{location:cdn},data:''}).mockResolvedValueOnce({data:manifest()});
+  await (await updater()).planAppUpdate();
+  expect(state.get.mock.calls[1][0]).toMatch(/^https:\/\/api.github.com\/repos\/2786886095\/novelai-image-desktop\/releases\/assets\/321[?]/);
+  expect(state.get.mock.calls[1][1].headers.Accept).toBe('application/octet-stream');
+  expect(state.route.mock.calls.map(c=>c[1])).toContain(cdn.split('?')[0]);
+ });
+ it.each([['test',true],['evil',false]] as const)('checks executable bytes on the API fallback (%s)',async(bytes,valid)=>{
+  state.get.mockResolvedValueOnce({data:manifest()}).mockRejectedValueOnce(forbidden()).mockResolvedValueOnce({data:Readable.from([bytes])});
+  const api=await updater(),adapter=api.desktopAppUpdateAdapter(()=>{}),signal=new AbortController().signal;
+  const plan=await api.planAppUpdate(signal);adapter.reserve();
+  try {
+    const download=adapter.download(plan,signal,()=>{});
+    if(valid)await download;else await expect(download).rejects.toThrow('完整性校验失败');
+    expect(state.get.mock.calls[2][0]).toMatch(/releases\/assets\/123[?]/);
+    expect(state.spawn).not.toHaveBeenCalled();
+  }finally{adapter.release();}
+ });
+ it('refuses an off-site redirect without contacting it',async()=>{
+  state.get.mockResolvedValueOnce({status:302,headers:{location:'https://example.org/update'},data:''});
+  await expect((await updater()).planAppUpdate()).rejects.toThrow(/不受信任/);expect(state.get).toHaveBeenCalledTimes(1);
+ });
+ it('stops on a bad fallback manifest without fetching executable bytes',async()=>{
+  state.release.mockRejectedValueOnce(forbidden());state.get.mockResolvedValueOnce({data:fullManifest().replace('size: 4','size: -1')});
+  await expect((await updater()).planAppUpdate()).rejects.toThrow(/大小/);expect(state.get).toHaveBeenCalledTimes(1);
+ });
+ it('explains a persistent asset 403 without claiming the proxy is the cause',async()=>{
+  state.get.mockRejectedValue(forbidden());await expect((await updater()).planAppUpdate()).rejects.toThrow(/403.*代理.*手动/);expect(state.get).toHaveBeenCalledTimes(2);
+ });
 });

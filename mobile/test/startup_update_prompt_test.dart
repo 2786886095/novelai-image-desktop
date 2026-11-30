@@ -32,6 +32,17 @@ void main(){
     final gate=UpdatePromptGate();
     expect((await Future.wait([gate.claim(newer),gate.claim(newer)])).where((v)=>v).length,1);
   });
+  for(final platform in [TargetPlatform.android, TargetPlatform.iOS]){
+    testWidgets('$platform browser-only notice does not offer install',(t) async {
+      final app=FakeApp()..booted=true..updateInfo=const UpdateInfo(hasUpdate:true,browserOnly:true,currentVersion:'2.7.2',latestVersion:'2.7.3');app.settings.language='zh-CN';
+      await t.pumpWidget(ChangeNotifierProvider<AppState>.value(value:app,child:MaterialApp(theme:ThemeData(platform:platform),home:const StartupUpdatePrompt(child:Scaffold()))));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('startup-update-browser')),findsOneWidget);
+      expect(find.byKey(const ValueKey('startup-update-install')),findsNothing);
+      expect(find.textContaining('校验信息'),findsOneWidget);expect(app.installs,0);
+      await t.pumpWidget(const SizedBox.shrink());await t.pump();app.dispose();
+    });
+  }
   for(final action in ['cancel','install','browser']) {
     testWidgets('startup update $action is explicit and never repeats',(t) async {
       final app=FakeApp()..booted=true..updateInfo=newer;app.settings.language='zh-CN';

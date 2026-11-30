@@ -275,9 +275,14 @@ class AppUpdateActions {
       _owner = session;
       changed?.call();
       if (action == 'app.update.check') {
+        _plan=null; _checked=null; // A denied metadata refresh invalidates prior install authority.
         final info = await port.check();
         _checkCancelled();
         if (info.error != null) throw StateError('更新检查失败：${info.error}');
+        if (info.browserOnly) {
+          busy=false;
+          return _result({..._data(await port.status()),'browserOnly':true,'latestVersion':info.latestVersion,'releaseUrl':info.releaseUrl});
+        }
         if (info.hasUpdate) {
           validateApkUpdateInfo(info);
         }

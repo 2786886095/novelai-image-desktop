@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Windows can use an alternative official GitHub endpoint when an update download returns 403. Android and iOS verify their own package for the detected version. If verification metadata is unavailable, the update notice links to the release page instead of offering an unverified download.
+
 Desktop and mobile show the generation endpoint separately from read-only key verification. A relay route error pauses the remaining batch; a failed image download never triggers another generation.
 
 Native Langbai relay accounts show a server quote in points before generation. A confirmed non-submission can show a countdown; retry is manual, never automatic.
