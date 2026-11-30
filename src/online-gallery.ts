@@ -26,7 +26,7 @@ export interface OnlineGallerySourceInfo {
 
 export const ONLINE_GALLERY_SOURCES: readonly OnlineGallerySourceInfo[] = [
   {id:"nax", label:"NovelAI Tag Experiments", siteUrl:"https://nax.moe/", supportsPromptSearch:false, supportsCollections:true},
-  {id:"tags-gallery", label:"TAGs · V4.5", siteUrl:"https://tags.gallery/v4-5", supportsPromptSearch:false, supportsCollections:false},
+  {id:"tags-gallery", label:"TAGs · V5 / V4.5 / ILLUST", siteUrl:"https://tags.gallery/v5", supportsPromptSearch:false, supportsCollections:false},
   {
     id: "artist-ranking",
     label: "画师排行榜",
@@ -73,7 +73,7 @@ export const ONLINE_GALLERY_SOURCES: readonly OnlineGallerySourceInfo[] = [
 ] as const;
 
 export interface OnlineGallerySearchRequest {
-  sort?: "score" | "count" | "name";
+  sort?: "score" | "count" | "name" | "favs";
   source: Exclude<OnlineGallerySourceId, "aitag" | "artist-ranking" | "nax">;
   page?: number;
   pageSize?: number;

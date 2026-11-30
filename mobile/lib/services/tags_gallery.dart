@@ -41,6 +41,32 @@ String tagsGalleryCategory(String value) {
   return value;
 }
 
+String tagsOfflineLabel(String language) =>
+    const {
+      'zh-CN': '离线索引',
+      'zh-TW': '離線索引',
+      'ja-JP': 'オフライン',
+      'ko-KR': '오프라인'
+    }[language] ??
+    'Offline';
+const tagsModels = ['v5', 'v4-5', 'illust'];
+const tagsModelLabels = {'v5': 'V5', 'v4-5': 'V4.5', 'illust': 'ILLUST'};
+({String model, String category}) tagsRoute(String key) {
+  final parts = key.split(':');
+  final model = parts.length == 1 ? 'v4-5' : parts.first;
+  if (parts.length > 2 || !tagsModels.contains(model)) {
+    throw const FormatException('TAGS_GALLERY_INVALID_MODEL');
+  }
+  return (model: model, category: tagsGalleryCategory(parts.last));
+}
+
+String tagsSampleModel(String url) =>
+    const {
+      'v5': 'V5',
+      'v45': 'V4.5',
+      'illust': 'ILLUST'
+    }[RegExp(r'/images/(?:thumbs/)?(v5|v45|illust)_').firstMatch(url)?[1]] ??
+    '';
 String _decode(String value) => value.replaceAllMapped(
         RegExp(r'&(#x[\da-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);',
             caseSensitive: false), (m) {
@@ -103,8 +129,9 @@ OnlineGalleryMedia _media(String raw, String id) {
       height: int.tryParse(img['height'] ?? '') ?? 0);
 }
 
-OnlineGalleryItem _item(String id, String title, OnlineGalleryMedia cover) {
-  final c = tagsGalleryCategory(id.split('/').first);
+OnlineGalleryItem _item(String id, String title, OnlineGalleryMedia cover,
+    {int? mediaCount}) {
+  final c = tagsRoute(id.split('/').first).category;
   return OnlineGalleryItem(
       source: OnlineGallerySource.tagsGallery,
       id: id,
@@ -112,7 +139,7 @@ OnlineGalleryItem _item(String id, String title, OnlineGalleryMedia cover) {
       author: c == 'artist' ? title : '',
       description: title,
       rating: '',
-      mediaCount: cover.displayUrl.isEmpty ? 0 : 1,
+      mediaCount: mediaCount ?? (cover.displayUrl.isEmpty ? 0 : 1),
       prompt: title,
       tags: OnlineGalleryTagGroups(
           artists: c == 'artist' ? [title] : [],
@@ -121,11 +148,12 @@ OnlineGalleryItem _item(String id, String title, OnlineGalleryMedia cover) {
           general:
               !['artist', 'character', 'copyright'].contains(c) ? [title] : []),
       cover: cover,
-      sourceUrl: '$tagsGalleryOrigin/$id');
+      sourceUrl: '$tagsGalleryOrigin/$c/${id.split('/').last}');
 }
 
 ({int total, List<OnlineGalleryItem> items}) parseTagsGalleryPage(
-    String raw, String category) {
+    String raw, String key) {
+  final category = tagsRoute(key).category;
   final html = _body(raw),
       plain = _decode(_body(raw).replaceAll(RegExp(r'<[^>]*>'), ' '));
   final count = RegExp(r'hits=\s*([\d,]+)').firstMatch(plain)?[1];
@@ -136,11 +164,11 @@ OnlineGalleryItem _item(String id, String title, OnlineGalleryMedia cover) {
       .allMatches(html)) {
     final a = _attrs(m[1]!);
     if (!(a['aria-label'] ?? '').startsWith('Open detail: ')) continue;
-    final href = a['href'] ?? '';
+    final href = (a['href'] ?? '').replaceFirst(RegExp(r'^/en/'), '/');
     if (!href.startsWith('/$category/') ||
         href.contains('?') ||
         href.contains('#')) continue;
-    final id = href.substring(1);
+    final id = '$key/${href.substring(category.length + 2)}';
     items.add(_item(id, a['aria-label']!.substring(13), _media(m[2]!, id)));
   }
   if (total > 0 && items.isEmpty) {
@@ -149,53 +177,72 @@ OnlineGalleryItem _item(String id, String title, OnlineGalleryMedia cover) {
   return (total: total, items: items);
 }
 
-Uri tagsGalleryUrl(String category, int page, String query,
-        [String sort = 'score']) =>
-    Uri.parse(
-            '$tagsGalleryOrigin/v4-5${category == 'artist' ? '' : '/$category'}')
-        .replace(queryParameters: {
-      if (page > 1) 'p': '$page',
-      if (query.isNotEmpty) 'q': query,
-      if (sort != 'score') 's': sort
-    });
+Uri tagsGalleryUrl(String key, int page, String query, [String sort = 'favs']) {
+  final route = tagsRoute(key);
+  return Uri.parse(
+          '$tagsGalleryOrigin/en/${route.model}${route.category == 'artist' ? '' : '/${route.category}'}')
+      .replace(queryParameters: {
+    if (page > 1) 'p': '$page',
+    if (query.isNotEmpty) 'q': query,
+    if (sort != 'favs') 's': sort
+  });
+}
+
 Uri tagsGalleryDetailUrl(String id) {
   final parts = id.split('/');
   if (parts.length != 2 ||
       parts[1].isEmpty ||
       RegExp(r'[?#\\]').hasMatch(id) ||
-      Uri.decodeComponent(id).contains('..')) {
+      RegExp(r'^(?:\.|\.\.)$|[/\\]').hasMatch(Uri.decodeComponent(parts[1]))) {
     throw const FormatException('TAGS_GALLERY_INVALID_ID');
   }
-  tagsGalleryCategory(parts[0]);
-  return Uri.parse('$tagsGalleryOrigin/$id');
+  return Uri.parse(
+      '$tagsGalleryOrigin/en/${tagsRoute(parts[0]).category}/${parts[1]}');
 }
 
 OnlineGalleryDetail parseTagsGalleryDetail(String raw, String id) {
   tagsGalleryDetailUrl(id);
-  final html = _body(raw);
+  final html = _body(raw),
+      key = id.split('/').first,
+      model = tagsModelLabels[tagsRoute(key).model]!;
   final copies = RegExp(r'<button\b([^>]*)>', caseSensitive: false)
       .allMatches(html)
-      .map((m) => _attrs(m[1]!)['aria-label'] ?? '')
-      .where((s) => s.startsWith('Copy tag: '))
-      .map((s) => s.substring(10))
+      .map((m) => RegExp(r'^(?:COPY(?: TAG)? — )?Copy tag: (.+)$', dotAll: true)
+          .firstMatch(_attrs(m[1]!)['aria-label'] ?? '')?[1])
+      .whereType<String>()
       .toList();
   if (copies.isEmpty) {
     throw const FormatException('TAGS_GALLERY_LAYOUT_CHANGED');
   }
-  final cover = _media(html, id);
-  final item = _item(id, copies.first, cover);
+  final primaryCopy = RegExp(r'<button\b([^>]*)>', caseSensitive: false)
+      .allMatches(html)
+      .map((m) => _attrs(m[1]!)['aria-label'] ?? '')
+      .where((v) => v.startsWith('COPY — Copy tag: '))
+      .firstOrNull;
+  final seen = <String>{}, samples = <OnlineGalleryMedia>[];
+  for (final m
+      in RegExp(r'<img\b[^>]*>', caseSensitive: false).allMatches(html)) {
+    final alt = _attrs(m[0]!)['alt'] ?? '';
+    if (alt.isNotEmpty &&
+        !alt.endsWith('sample of the "${copies.first}" tag')) {
+      continue;
+    }
+    final im = _media(m[0]!, '$id-${samples.length + 1}');
+    if (im.displayUrl.isNotEmpty && seen.add(im.displayUrl)) samples.add(im);
+  }
+  final ordered = [
+    ...samples.where((im) => tagsSampleModel(im.displayUrl) == model),
+    ...samples.where((im) => tagsSampleModel(im.displayUrl) != model)
+  ];
+  final item = _item(id, copies.first, ordered.firstOrNull ?? _media('', id),
+      mediaCount: ordered.length);
   return OnlineGalleryDetail(
       item: item,
-      media: cover.displayUrl.isEmpty ? [] : [cover],
-      prompt: copies.last,
+      media: ordered,
+      prompt: primaryCopy?.substring('COPY — Copy tag: '.length) ?? copies.last,
       negativePrompt: '',
-      categoryPath: [
-        id.split('/').first
-      ],
-      metadata: {
-        'sourceUrl': item.sourceUrl,
-        'model': 'NAI Diffusion Anime V4.5 Full'
-      });
+      categoryPath: [key],
+      metadata: {'sourceUrl': item.sourceUrl, 'model': model});
 }
 
 class TagsGalleryClient {
@@ -236,18 +283,18 @@ class TagsGalleryClient {
   Future<OnlineGalleryPage> search(
       String category, int page, int pageSize, String query,
       [String sort = 'score']) async {
-    if (!['score', 'count', 'name'].contains(sort)) {
+    if (!['favs', 'score', 'count', 'name'].contains(sort)) {
       throw const FormatException('TAGS_GALLERY_INVALID_SORT');
     }
-    category = tagsGalleryCategory(category);
+    tagsRoute(category);
     if (page < 1 || page > 100000) {
       throw const FormatException('TAGS_GALLERY_INVALID_PAGE');
     }
     final size = [12, 24, 48, 60].contains(pageSize) ? pageSize : 12;
-    final offset = (page - 1) * size, first = offset ~/ 100 + 1;
+    final offset = (page - 1) * size, first = offset ~/ 60 + 1;
     final start = parseTagsGalleryPage(
         await _get(tagsGalleryUrl(category, first, query, sort)), category);
-    var items = start.items.skip(offset % 100).take(size).toList();
+    var items = start.items.skip(offset % 60).take(size).toList();
     if (items.length < size && offset + items.length < start.total) {
       final next = parseTagsGalleryPage(
           await _get(tagsGalleryUrl(category, first + 1, query, sort)),

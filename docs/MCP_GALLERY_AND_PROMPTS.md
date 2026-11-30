@@ -84,6 +84,9 @@ Windows 软件更新：桌面界面与已有的 `app.update.check` / `app.update
 | `set_style_cover` | 将该预设已有的示例图设为封面，不复制、不参与生图 | 新增 |
 | `mount_workbench_reference` | 必须明确选择氛围迁移或精准参考；不生图、不切换模型 | 新增 |
 | `unmount_workbench_reference` | 按用途和 ID 从工作台卸载，不删除图片 | 新增 |
+| `search_gallery_tags` | 按 V5、V4.5 或 ILLUST、九类标签及关键词查询原站当前目录；支持分页 | 只读联网 |
+| `read_gallery_tag` | 读取搜索结果 ID 对应的标签、示例提示词及原站现有样图 | 只读联网 |
+| `search_v5_artist_tags` | 离线查询 TAGs V5 画师标签（query、page、pageSize、sort）；仅返回原站 V5 样图链接，无图为 null，不生图 | 只读 |
 | `search_artist_styles` | 搜索本地画风与画师标签 | 新增 |
 | `related_offline_tags` | 按最多 12 个原 Tag 或唯一译名，查找本地共现候选，并用已启用的词包校验及翻译；不联网、不重复返回输入标签。 | 已有 |
 | `browse_nax_collection` | 只读访问 NAX 公共合集（`collectionId` 必填，可选 `chapter` 分册、`page` 界面页），返回每页最多 24 项对照图片及出处；只连接固定原站和图床，不启动浏览器。 | 已有 |

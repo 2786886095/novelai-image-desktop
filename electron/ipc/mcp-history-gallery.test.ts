@@ -11,6 +11,7 @@ vi.mock("electron", () => ({
   safeStorage: { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() },
   dialog: { showMessageBox: async () => ({ response: fixture.approve ? 1 : 0 }) },
 }));
+vi.mock("./gallery-network",()=>({galleryGet:async(url:string)=>({data:url.includes("/en/v5/character")?'<main>hits=1<a href="/en/character/miku" aria-label="Open detail: miku"></a></main>':'<button aria-label="COPY TAG — Copy tag: miku"></button><img src="/images/v5_character_miku.webp"><button aria-label="COPY — Copy tag: miku, solo"></button>'})}));
 vi.mock("./agent-tools", () => ({ executeAgentTool: vi.fn(), agentGenerationInput: vi.fn(), agentInpaintInput: vi.fn() }));
 vi.mock("./nai", () => ({ quoteAnlasCost: vi.fn(), refreshStoredAccount: vi.fn(), runComicPromptRequest: vi.fn(async r=>({ok:true,action:r.action,page:r.approvedPage})),cancelComicPromptRequest:vi.fn() }));
 
@@ -85,6 +86,12 @@ it("creates and moves groups, previews exact metadata rules, and finds character
     expect(documented.length, "MCP inventory table is missing or contains duplicate entries").toBe(new Set(documented).size);
     expect([...list].sort(), "Update the MCP inventory in the same change as tools/list").toEqual(documented.sort());
     console.log("MCP_DOCUMENTED_INVENTORY=" + documented.length + "/" + list.length);
+    const live = await data("search_gallery_tags",{model:"v5",category:"character",query:"miku"});
+    expect(live.items[0].id).toBe("v5:character/miku");
+    expect((await data("read_gallery_tag",{id:live.items[0].id})).prompt).toBe("miku, solo");
+    const v5 = await data("search_v5_artist_tags",{query:"twistedscarlett60"});
+    expect(v5.items[0]).toMatchObject({id:"v5_artist/twistedscarlett60",sampleUrl:null});
+    expect((await data("search_v5_artist_tags",{})).total).toBe(4183);
     const available = required.filter(name => list.includes(name));
     console.log("MCP_TOOL_COUNT=" + available.length + "/5");
     expect(available).toEqual(required);

@@ -484,7 +484,9 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   String error = '';
   String collectionId = '';
   List<String> categoryPath = [];
-  String tagsSort = 'score';
+  String tagsSort = 'favs';
+  String get activeTagKey => categoryPath.firstOrNull ?? 'v5:artist';
+  String get activeTagModel => activeTagKey=='v5_artist'?'v5':tagsRoute(activeTagKey).model;
   String collectionType = '';
   bool searchAll = false;
   int quickPageSize = 12;
@@ -633,7 +635,9 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
       error = '';
     });
     try {
-      final value = await service.search(
+      final autoCatalogue=source==OnlineGallerySource.tagsGallery && categoryPath.isEmpty;
+      var resolvedPath=autoCatalogue?<String>['v5:artist']:categoryPath;
+      Future<OnlineGalleryPage> readPage()=>service.search(
         source: source,
         page: page,
         query: source == OnlineGallerySource.tagsGallery
@@ -643,18 +647,25 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
         sort: tagsSort,
         collectionId: collectionId,
         safeOnly: safeOnly,
-        categoryPath: categoryPath,
+        categoryPath: resolvedPath,
         searchAll: searchAll,
         collectionType: collectionType,
         pageSize: quickPageSize,
       );
+      late final OnlineGalleryPage value;
+      try{value=await readPage();}catch(_){
+        if(!autoCatalogue || !mounted || sequence!=searchRevision)rethrow;
+        resolvedPath=['v5_artist'];value=await readPage();
+      }
       if (!mounted || sequence != searchRevision) return;
       setState(() {
         result = value;
         collectionType = value.navigation?['collectionType'] as String? ?? '';
         collectionId = value.collectionId;
         if (collectionId.isNotEmpty) searchAll = false;
-        if (source != OnlineGallerySource.tagsGallery) {
+        if (source == OnlineGallerySource.tagsGallery) {
+          categoryPath=resolvedPath;
+        } else {
           categoryPath =
               List<String>.from(value.navigation?['categoryPath'] ?? []);
         }
@@ -1128,6 +1139,7 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                                         .settings
                                         .language)['sort']),
                                 items: [
+                                  const DropdownMenuItem(value:'favs',child:Text('FAVS')),
                                   for (final e
                                       in ['score', 'count', 'name'].indexed)
                                     DropdownMenuItem(
@@ -1144,10 +1156,20 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                                   }
                                 }),
                           if (source == OnlineGallerySource.tagsGallery)
+                            StudioDropdownButtonFormField<String>(
+                              value:activeTagModel,
+                              items:[for(final model in tagsModels) DropdownMenuItem(value:model,child:Text(tagsModelLabels[model]!))],
+                              onChanged: loading ? null : (model){
+                                if(model==null)return;
+                                final cat=activeTagKey=='v5_artist'?'artist':tagsRoute(activeTagKey).category;
+                                setState(()=>categoryPath=[model=='v4-5'?cat:'$model:$cat']);
+                                _search(1);
+                              }),
+                          if (source == OnlineGallerySource.tagsGallery)
                             Padding(
                                 padding: const EdgeInsets.only(bottom: 12),
                                 child: StudioDropdownButtonFormField<String>(
-                                  value: categoryPath.firstOrNull ?? 'artist',
+                                  value: activeTagKey,
                                   decoration: InputDecoration(
                                       labelText: tagsGalleryUi(context
                                           .read<AppState>()
@@ -1155,14 +1177,10 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                                           .language)[0]),
                                   isExpanded: true,
                                   items: [
-                                    for (final (index, id)
-                                        in tagsGalleryCategories.indexed)
-                                      DropdownMenuItem(
-                                          value: id,
-                                          child: Text(tagsGalleryLabels(context
-                                              .read<AppState>()
-                                              .settings
-                                              .language)[index]))
+                                    if(activeTagModel=='v5') DropdownMenuItem(value:'v5_artist',child:Text('V5 · ${tagsGalleryLabels(context.read<AppState>().settings.language).first} · ${tagsOfflineLabel(context.read<AppState>().settings.language)}')),
+                                    for (final model in [activeTagModel])
+                                      for (final (index,id) in tagsGalleryCategories.indexed)
+                                        DropdownMenuItem(value:model=='v4-5'?id:'$model:$id',child:Text('${tagsModelLabels[model]} · ${tagsGalleryLabels(context.read<AppState>().settings.language)[index]}')),
                                   ],
                                   onChanged: loading
                                       ? null
@@ -1512,6 +1530,8 @@ class _GalleryCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleSmall),
+                  if (item.source==OnlineGallerySource.tagsGallery && tagsSampleModel(item.cover.displayUrl).isNotEmpty)
+                    Text(tagsSampleModel(item.cover.displayUrl),style:Theme.of(context).textTheme.labelSmall),
                   if (item.author.isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(item.author,
@@ -1865,6 +1885,8 @@ class _DetailMediaState extends State<_DetailMedia> {
           ),
         ),
       ),
+      if(widget.detail.item.source==OnlineGallerySource.tagsGallery && tagsSampleModel(current.displayUrl).isNotEmpty)
+        PositionedDirectional(top:10,start:10,child:Chip(label:Text(tagsSampleModel(current.displayUrl)))),
       if (media.length > 1)
         PositionedDirectional(
           top: 10,
@@ -1969,6 +1991,10 @@ class _DetailInfo extends StatelessWidget {
           Chip(label: Text(item.rating.toUpperCase())),
         ]),
         const Divider(height: 28),
+        if(item.source==OnlineGallerySource.tagsGallery && item.prompt.isNotEmpty && item.prompt!=detail.prompt)...[
+          _PromptBlock(title:'Tag',value:item.prompt,copy:text.copy,onCopy:()=>onCopy(item.prompt,text)),
+          OutlinedButton(onPressed:()=>onApply(OnlineGalleryDetail(item:item,media:detail.media,prompt:item.prompt,negativePrompt:''),text),child:Text(text.usePrompt)),
+        ],
         if (detail.prompt.isEmpty)
           Text(text.noPrompt)
         else ...[

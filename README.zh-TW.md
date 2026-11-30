@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+工作室原生畫廊支援 TAGs 三種模型、各九類標籤的搜尋、預覽與套用；手機 QuickTagCloud 重新整理後會讀取新版圖鑑及詳情。
+
 Windows 更新下載遇到 403 時可嘗試 GitHub 官方備用入口；Android 與 iOS 會依版本核對各自的安裝包。無法取得校驗資訊時仍提示新版並提供官方發行頁，不略過校驗。
 
 桌面與手機版顯示實際生圖路徑，區分驗證金鑰與生圖。中轉路徑異常會暫停剩餘批次；下載結果圖片失敗不會重新生圖。

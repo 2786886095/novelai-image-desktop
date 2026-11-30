@@ -1,4 +1,5 @@
-import {loadTagsGalleryPage, tagsGalleryCategory, tagsGalleryDetailUrl, parseTagsGalleryDetail} from "../../src/tags-gallery";
+import {searchV5Artists, detailV5Artist} from "./tags-gallery-v5";
+import {loadTagsGalleryPage, tagsGalleryDetailUrl, parseTagsGalleryDetail} from "../../src/tags-gallery";
 import { galleryImageHeaders, validateGalleryImage, MAX_GALLERY_IMAGE_BYTES } from "../../src/gallery-download";
 import { quickCatalogNavigation, quickResolveCollection, quickCollectionType, quickCategories, quickLink, quickMatch, quickSafe, quickSourceUrl } from "../../src/quicktag";
 import { type AxiosRequestConfig } from "axios";
@@ -160,7 +161,7 @@ function cached<T>(key: string, load: () => Promise<T>, ttl = JSON_CACHE_TTL_MS)
   if (existing && existing.expiresAt > Date.now()) return existing.promise;
   const value: TimedValue<T> = { expiresAt: Date.now() + ttl, promise: load() };
   requestCache.set(key, value as TimedValue<unknown>);
-  value.promise.catch(() => requestCache.delete(key));
+  value.promise.catch(() => {if(requestCache.get(key)===value)requestCache.delete(key);});
   return value.promise;
 }
 
@@ -410,7 +411,7 @@ async function loadQuickCatalog(): Promise<QuickTagCatalog> {
     };
   })();
   quickCatalogCache = { expiresAt: Date.now() + 30 * 60_000, promise };
-  promise.catch(() => { quickCatalogCache = null; });
+  promise.catch(() => { if(quickCatalogCache?.promise===promise)quickCatalogCache = null; });
   return promise;
 }
 
@@ -484,7 +485,7 @@ async function loadQuickCodex(catalog: QuickTagCatalog, id: string): Promise<Qui
     };
   })();
   quickCodexCache.set(cacheKey, { expiresAt: Date.now() + 30 * 60_000, promise });
-  promise.catch(() => quickCodexCache.delete(cacheKey));
+  promise.catch(() => {if(quickCodexCache.get(cacheKey)?.promise===promise)quickCodexCache.delete(cacheKey);});
   return promise;
 }
 
@@ -598,7 +599,7 @@ export async function searchOnlineGallery(raw: unknown): Promise<OnlineGalleryPa
     page: page(input.page),
     pageSize: pageSize(input.pageSize),
     query: query(input.query),
-    sort: input.sort === "count" || input.sort === "name" ? input.sort : "score",
+    sort: input.sort === "favs" || input.sort === "count" || input.sort === "name" ? input.sort : "score",
     collectionId: safeCollectionId(input.collectionId),
     categoryPath: list(input.categoryPath).filter((s): s is string => typeof s === "string").slice(0, 16),
     searchAll: input.searchAll === true,
@@ -609,7 +610,9 @@ export async function searchOnlineGallery(raw: unknown): Promise<OnlineGalleryPa
   };
   if (request.source === "danbooru" || request.source === "safebooru") return fetchDonmai(request);
   if (request.source === "gelbooru") return fetchGelbooru(request);
-  if (request.source === "tags-gallery") return loadTagsGalleryPage(fetchTagsHtml,tagsGalleryCategory(request.categoryPath?.[0]),request.page,request.pageSize,request.query,request.sort);
+  if (request.source === "tags-gallery" && (!request.categoryPath?.length || request.categoryPath[0] === "v5_artist"))
+    return searchV5Artists(request.page ?? 1, request.pageSize ?? 12, request.query ?? "", input.sort == null || input.sort === "favs" ? "favs" : request.sort);
+  if (request.source === "tags-gallery") return loadTagsGalleryPage(fetchTagsHtml,request.categoryPath?.[0] ?? "artist",request.page,request.pageSize,request.query,request.sort);
   return fetchQuickTag(request);
 }
 
@@ -679,6 +682,7 @@ export async function getOnlineGalleryDetail(raw: unknown): Promise<OnlineGaller
   if (!request.id) throw new Error("Online gallery item id is required");
   if (request.source === "danbooru" || request.source === "safebooru") return fetchDonmaiDetail(request);
   if (request.source === "gelbooru") return fetchGelbooruDetail(request);
+  if (request.source === "tags-gallery" && request.id.startsWith("v5_artist/")) return detailV5Artist(request.id);
   if (request.source === "tags-gallery") return parseTagsGalleryDetail(await fetchTagsHtml(tagsGalleryDetailUrl(request.id)),request.id);
   return fetchQuickDetail(request);
 }

@@ -27,37 +27,74 @@ function htmlBody(raw:string){if(raw.length>5_000_000)throw new Error('TAGS_GALL
 function imageUrl(raw:string){if(!raw)return '';const u=new URL(raw,TAGS_GALLERY_ORIGIN);return u.origin===TAGS_GALLERY_ORIGIN&&u.pathname.startsWith('/images/')?u.toString():'';}
 function media(raw:string,id:string){const img=attributes(raw.match(/<img\b([^>]*)>/i)?.[1]??'');const source=attributes(raw.match(/<source\b([^>]*)>/i)?.[1]??'');const url=imageUrl(img.src??'');return {id,previewUrl:imageUrl(source.srcset?.split(/\s|,/)[0]??'')||url,displayUrl:url,downloadUrl:url,width:Number(img.width)||0,height:Number(img.height)||0,extension:'webp'};}
 export function tagsGalleryItem(id:string,title:string,cover:ReturnType<typeof media>):OnlineGalleryItem{
- const category=tagsGalleryCategory(id.split('/')[0]);const tags=emptyOnlineGalleryTagGroups();
+ const {category}=tagsRoute(id.split('/')[0]);const tags=emptyOnlineGalleryTagGroups();
  if(category==='artist')tags.artists=[title];else if(category==='character')tags.characters=[title];else if(category==='copyright')tags.copyrights=[title];else tags.general=[title];
- return {source:'tags-gallery',id,kind:'work',title,author:category==='artist'?title:'',description:title,createdAt:'',rating:'',score:0,favoriteCount:0,viewCount:0,mediaCount:cover.displayUrl?1:0,prompt:title,negativePrompt:'',tags,cover,sourceUrl:`${TAGS_GALLERY_ORIGIN}/${id}`};
+ return {source:'tags-gallery',id,kind:'work',title,author:category==='artist'?title:'',description:title,createdAt:'',rating:'',score:0,favoriteCount:0,viewCount:0,mediaCount:cover.displayUrl?1:0,prompt:title,negativePrompt:'',tags,cover,sourceUrl:`${TAGS_GALLERY_ORIGIN}/${category}/${id.slice(id.indexOf("/")+1)}`};
 }
-export function parseTagsGalleryPage(raw:string,category:TagsGalleryCategory){
+export const TAGS_MODELS = ['v5','v4-5','illust'] as const;
+const modelNames = {v5:'V5','v4-5':'V4.5',illust:'ILLUST'};
+export function tagsRoute(key:string){
+ const parts=key.split(':');
+ const model=parts.length===1?'v4-5':parts[0];
+ if(parts.length>2 || !TAGS_MODELS.includes(model as typeof TAGS_MODELS[number]))throw Error('TAGS_GALLERY_INVALID_MODEL');
+ const category=tagsGalleryCategory(parts.at(-1));
+ return {model:model as typeof TAGS_MODELS[number],category};
+}
+export function tagsSampleModel(url:string){return ({v5:'V5',v45:'V4.5',illust:'ILLUST'} as Record<string,string>)[url.match(/\/images\/(?:thumbs\/)?(v5|v45|illust)_/)?.[1]??'']??'';}
+export function tagsGalleryOptions(language:unknown){
+ const labels=tagsGalleryLabels(language);
+ return [{value:'v5_artist',label:'V5 · '+labels[0].label+' · '+({ 'zh-CN':'离线索引','zh-TW':'離線索引','ja-JP':'オフライン','ko-KR':'오프라인'}[String(language)]??'Offline')},...TAGS_MODELS.flatMap(model=>labels.map(o=>({
+   value:model==='v4-5'?o.value:model+':'+o.value,label:modelNames[model]+' · '+o.label
+ })))];
+}
+export function parseTagsGalleryPage(raw:string,key:string){
+ const {category}=tagsRoute(key);
  const html=htmlBody(raw);const plain=decodeHtml(html.replace(/<[^>]*>/g,' '));
  const count=plain.match(/hits=\s*([\d,]+)/)?.[1];if(count==null)throw new Error('TAGS_GALLERY_LAYOUT_CHANGED');
  const total=Number(count.replaceAll(',',''));const items:OnlineGalleryItem[]=[];
  for(const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)){
   const attrs=attributes(m[1]);if(!attrs['aria-label']?.startsWith('Open detail: '))continue;
-  const href=attrs.href??'';if(!href.startsWith(`/${category}/`)||href.includes('?')||href.includes('#'))continue;
-  const id=href.slice(1);const title=attrs['aria-label'].slice('Open detail: '.length);items.push(tagsGalleryItem(id,title,media(m[2],id)));
+  const href=(attrs.href??'').replace(/^\/en\//,'/');if(!href.startsWith(`/${category}/`)||href.includes('?')||href.includes('#'))continue;
+  const id=key+'/'+href.slice(category.length+2);const title=attrs['aria-label'].slice('Open detail: '.length);items.push(tagsGalleryItem(id,title,media(m[2],id)));
  }
  if(total>0&&!items.length)throw new Error('TAGS_GALLERY_LAYOUT_CHANGED');
  return {total,items};
 }
-export function tagsGalleryUrl(category:TagsGalleryCategory,page:number,query:string,sort='score'){const u=new URL(category==='artist'?'/v4-5':`/v4-5/${category}`,TAGS_GALLERY_ORIGIN);if(page>1)u.searchParams.set('p',String(page));if(query)u.searchParams.set('q',query);if(!['score','count','name'].includes(sort))throw new Error('TAGS_GALLERY_INVALID_SORT');if(sort!=='score')u.searchParams.set('s',sort);return u.toString();}
-export async function loadTagsGalleryPage(fetchHtml:(url:string)=>Promise<string>,category:TagsGalleryCategory,page=1,pageSize=12,query='',sort='score'):Promise<OnlineGalleryPage>{
+export function tagsGalleryUrl(key:string,page:number,query:string,sort='favs'){
+ const {model,category}=tagsRoute(key);
+ const u=new URL('/en/'+model+(category==='artist'?'':'/'+category),TAGS_GALLERY_ORIGIN);
+ if(page>1)u.searchParams.set('p',String(page));if(query)u.searchParams.set('q',query);
+ if(!['favs','score','count','name'].includes(sort))throw Error('TAGS_GALLERY_INVALID_SORT');
+ if(sort!=='favs')u.searchParams.set('s',sort);
+ return u.toString();
+}
+export async function loadTagsGalleryPage(fetchHtml:(url:string)=>Promise<string>,category:string,page=1,pageSize=12,query='',sort='score'):Promise<OnlineGalleryPage>{
  if(!Number.isInteger(page)||page<1||page>100000)throw new Error('TAGS_GALLERY_INVALID_PAGE');
- const size=[12,24,48,60].includes(pageSize)?pageSize:12;const offset=(page-1)*size;const first=Math.floor(offset/100)+1;
+ const size=[12,24,48,60].includes(pageSize)?pageSize:12;const offset=(page-1)*size;const first=Math.floor(offset/60)+1;
  const raw=await fetchHtml(tagsGalleryUrl(category,first,query,sort));const start=parseTagsGalleryPage(raw,category);
- let items=start.items.slice(offset%100,offset%100+size);
+ let items=start.items.slice(offset%60,offset%60+size);
  if(items.length<size&&offset+items.length<start.total){const next=parseTagsGalleryPage(await fetchHtml(tagsGalleryUrl(category,first+1,query,sort)),category);items=items.concat(next.items.slice(0,size-items.length));}
  return {source:'tags-gallery',page,pageSize:size,total:start.total,items,hasMore:offset+items.length<start.total};
 }
-export function tagsGalleryDetailUrl(id:string){const slash=id.indexOf('/');tagsGalleryCategory(id.slice(0,slash));if(slash<1||!id.slice(slash+1)||id.slice(slash+1).includes('/')||/[?#\\]/.test(id)||decodeURIComponent(id).includes('..'))throw new Error('TAGS_GALLERY_INVALID_ID');return `${TAGS_GALLERY_ORIGIN}/${id}`;}
+export function tagsGalleryDetailUrl(id:string){
+ const [key,slug,...extra]=id.split('/');const {category}=tagsRoute(key);
+ if(!slug||extra.length||/[?#\\]/.test(id)||/^(?:\.|\.\.)$|[/\\]/.test(decodeURIComponent(slug)))throw Error('TAGS_GALLERY_INVALID_ID');
+ return TAGS_GALLERY_ORIGIN+'/en/'+category+'/'+slug;
+}
 export function parseTagsGalleryDetail(raw:string,id:string):OnlineGalleryDetail{
- tagsGalleryDetailUrl(id);const html=htmlBody(raw);const copies=[...html.matchAll(/<button\b([^>]*)>/gi)].map(m=>attributes(m[1])['aria-label']??'').filter(s=>s.startsWith('Copy tag: ')).map(s=>s.slice(10));
- if(!copies.length)throw new Error('TAGS_GALLERY_LAYOUT_CHANGED');
- const tag=copies[0];const cover=media(html,id);const item=tagsGalleryItem(id,tag,cover);
- return {item,media:cover.displayUrl?[cover]:[],prompt:copies.at(-1)??tag,negativePrompt:'',note:'',categoryPath:[id.split('/')[0]],metadata:{sourceUrl:item.sourceUrl,model:'NAI Diffusion Anime V4.5 Full'}};
+ tagsGalleryDetailUrl(id);
+ const html=htmlBody(raw),key=id.split('/')[0],model=modelNames[tagsRoute(key).model];
+ const copies=[...html.matchAll(/<button\b([^>]*)>/gi)].map(m=>(attributes(m[1])['aria-label']??'').match(/^(?:COPY(?: TAG)? — )?Copy tag: (.+)$/s)?.[1]).filter((v):v is string=>!!v);
+ if(!copies.length)throw Error('TAGS_GALLERY_LAYOUT_CHANGED');
+ const primaryCopy=[...html.matchAll(/<button\b([^>]*)>/gi)].map(m=>attributes(m[1])['aria-label']??'').find(v=>v.startsWith('COPY — Copy tag: '));
+ const seen=new Set<string>();
+ const samples=[...html.matchAll(/<img\b[^>]*>/gi)].filter(m=>{const alt=attributes(m[0]).alt;return !alt || alt.endsWith('sample of the "'+copies[0]+'" tag');}).map(m=>media(m[0],id)).filter(im=>{
+   if(!im.displayUrl||seen.has(im.displayUrl))return false;
+   seen.add(im.displayUrl); im.id=id+'-'+seen.size;return true;
+ }).sort((a,b)=>Number(tagsSampleModel(b.displayUrl)===model)-Number(tagsSampleModel(a.displayUrl)===model));
+ const cover=samples[0]??media('',id),item=tagsGalleryItem(id,copies[0],cover);
+ item.mediaCount=samples.length;
+ return {item,media:samples,prompt:primaryCopy?.slice('COPY — Copy tag: '.length)??copies.at(-1)!,negativePrompt:'',note:'',categoryPath:[key],metadata:{sourceUrl:item.sourceUrl,model}};
 }
 
 export function tagsGalleryUi(language:unknown){

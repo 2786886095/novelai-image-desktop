@@ -1,4 +1,5 @@
 import 'tags_gallery.dart';
+import 'tags_gallery_v5.dart';
 import 'dart:async';
 import 'dart:io';
 import 'quicktag.dart';
@@ -42,7 +43,7 @@ extension OnlineGallerySourceInfo on OnlineGallerySource {
         OnlineGallerySource.danbooru => 'Danbooru',
         OnlineGallerySource.gelbooru => 'Gelbooru',
         OnlineGallerySource.quicktag => 'QuickTagCloud',
-        OnlineGallerySource.tagsGallery => 'TAGs · V4.5',
+        OnlineGallerySource.tagsGallery => 'TAGs · V5 / V4.5 / ILLUST',
       };
 
   String get siteUrl => switch (this) {
@@ -53,7 +54,7 @@ extension OnlineGallerySourceInfo on OnlineGallerySource {
         OnlineGallerySource.danbooru => 'https://danbooru.donmai.us',
         OnlineGallerySource.gelbooru => 'https://gelbooru.com',
         OnlineGallerySource.quicktag => 'https://novelai.quicktagcloud.com',
-        OnlineGallerySource.tagsGallery => 'https://tags.gallery/v4-5',
+        OnlineGallerySource.tagsGallery => 'https://tags.gallery/v5',
       };
 }
 
@@ -340,13 +341,17 @@ class OnlineGalleryService {
   final Duration globalSearchTimeout;
   late final TagsGalleryClient _tagsGallery = TagsGalleryClient(_client);
   _QuickCatalog? _quickCatalog;
+  Future<_QuickCatalog>? _quickPending;
+  DateTime? _quickExpires;
+  int _cacheEpoch = 0;
+  final DateTime Function() clock;
   final Map<String, _QuickCodex> _quickCodexes = {};
-  final Map<String, Future<OnlineGalleryDetail>> _detailCache = {};
+  final Map<String, ({DateTime expires, Future<OnlineGalleryDetail> future})> _detailCache = {};
 
-  OnlineGalleryService({http.Client? client,
+  OnlineGalleryService({http.Client? client, DateTime Function()? clock,
     this.requestTimeout = const Duration(seconds: 30),
     this.globalSearchTimeout = const Duration(seconds: 20),
-  }) : _client = client ?? http.Client();
+  }) : clock=clock??DateTime.now, _client = client ?? http.Client();
 
   Map<String, String> _headers(String referer) => {
         'Accept': 'application/json',
@@ -389,7 +394,7 @@ class OnlineGalleryService {
 
   Future<OnlineGalleryPage> search({
     required OnlineGallerySource source,
-    String sort = 'score',
+    String sort = 'favs',
     int page = 1,
     String query = '',
     String collectionId = '',
@@ -407,6 +412,7 @@ class OnlineGalleryService {
         _searchDonmai(source, targetPage, safeQuery, safeOnly),
       OnlineGallerySource.gelbooru =>
         _searchGelbooru(targetPage, safeQuery, safeOnly),
+      OnlineGallerySource.tagsGallery when categoryPath.isEmpty || categoryPath.first == 'v5_artist' => searchV5Artists(targetPage,pageSize,safeQuery,sort),
       OnlineGallerySource.tagsGallery => _tagsGallery.search(
           categoryPath.firstOrNull ?? 'artist',
           targetPage,
@@ -577,7 +583,23 @@ class OnlineGalleryService {
   }
 
   Future<_QuickCatalog> _loadQuickCatalog() async {
-    if (_quickCatalog != null) return _quickCatalog!;
+    if (_quickCatalog != null && _quickExpires!.isAfter(clock())) return _quickCatalog!;
+    if (_quickPending != null) return _quickPending!;
+    final epoch=_cacheEpoch;
+    final pending=_readQuickCatalog();
+    _quickPending=pending;
+    try {
+      final latest=await pending;
+      if(epoch==_cacheEpoch){
+        if(_quickCatalog?.releaseBaseUrl!=latest.releaseBaseUrl) _quickCodexes.clear();
+        _quickCatalog=latest;
+        _quickExpires=clock().add(const Duration(minutes:30));
+      }
+      return latest;
+    } finally { if(identical(_quickPending,pending)) _quickPending=null; }
+  }
+
+  Future<_QuickCatalog> _readQuickCatalog() async {
     final source = _map(await _getJson(
         Uri.parse(_quickTagSource), OnlineGallerySource.quicktag.siteUrl));
     final baseUrl = _https(source['baseUrl']);
@@ -628,7 +650,6 @@ class OnlineGalleryService {
           .where((item) => item.id.isNotEmpty)
           .toList(),
     );
-    _quickCatalog = catalog;
     return catalog;
   }
 
@@ -678,7 +699,9 @@ class OnlineGalleryService {
   }
 
   Future<_QuickCodex> _loadQuickCodex(_QuickCatalog catalog, String id) async {
-    if (_quickCodexes.containsKey(id)) return _quickCodexes[id]!;
+    final epoch=_cacheEpoch;
+    final cacheKey='${catalog.releaseBaseUrl}:$id';
+    if (_quickCodexes.containsKey(cacheKey)) return _quickCodexes[cacheKey]!;
     final meta = catalog.codexes.where((item) => item.id == id).firstOrNull;
     if (meta == null) throw StateError('QuickTagCloud collection not found');
     final canonicalName = '$id.json';
@@ -713,7 +736,7 @@ class OnlineGalleryService {
       raw: {...meta.raw, ...parsed},
       entries: _list(parsed['entries']).map(_map).toList(),
     );
-    _quickCodexes[id] = codex;
+    if(epoch==_cacheEpoch && _quickCatalog?.releaseBaseUrl==catalog.releaseBaseUrl) _quickCodexes[cacheKey] = codex;
     return codex;
   }
 
@@ -945,27 +968,30 @@ class OnlineGalleryService {
     return slice(filtered, codex.title);
   }
 
-  Future<OnlineGalleryDetail> detail(OnlineGalleryItem item) {
-    final key = '${item.source.id}:${item.collectionId}:${item.id}';
-    return _detailCache.putIfAbsent(key, () async {
-      try {
-        return switch (item.source) {
+  Future<OnlineGalleryDetail> detail(OnlineGalleryItem item) async {
+    final catalog=item.source==OnlineGallerySource.quicktag?await _loadQuickCatalog():null;
+    final key='${catalog?.releaseBaseUrl??""}:${item.source.id}:${item.collectionId}:${item.id}';
+    final prior=_detailCache[key];
+    if(prior!=null && prior.expires.isAfter(clock())) return prior.future;
+    final Future<OnlineGalleryDetail> pending=switch (item.source) {
           OnlineGallerySource.danbooru ||
           OnlineGallerySource.safebooru =>
             _donmaiDetail(item),
           OnlineGallerySource.gelbooru => _gelbooruDetail(item),
-          OnlineGallerySource.quicktag => _quickDetail(item),
+          OnlineGallerySource.quicktag => _quickDetail(item,catalog!),
+          OnlineGallerySource.tagsGallery when item.id.startsWith('v5_artist/') => detailV5Artist(item.id),
           OnlineGallerySource.tagsGallery => _tagsGallery.detail(item.id),
           OnlineGallerySource.aitag =>
             Future.error(ArgumentError('AITag uses its own detail service')),
           OnlineGallerySource.artistRanking =>
             Future.error(ArgumentError('Artist ranking has no gallery detail')),
         };
-      } catch (_) {
-        _detailCache.remove(key);
-        rethrow;
-      }
-    });
+    if(_detailCache.length>=256)_detailCache.remove(_detailCache.keys.first);
+    _detailCache[key]=(expires:clock().add(const Duration(minutes:10)),future:pending);
+    try{return await pending;} catch(_){
+      if(identical(_detailCache[key]?.future,pending))_detailCache.remove(key);
+      rethrow;
+    }
   }
 
   Future<OnlineGalleryDetail> _donmaiDetail(OnlineGalleryItem item) async {
@@ -1009,8 +1035,7 @@ class OnlineGalleryService {
     );
   }
 
-  Future<OnlineGalleryDetail> _quickDetail(OnlineGalleryItem item) async {
-    final catalog = await _loadQuickCatalog();
+  Future<OnlineGalleryDetail> _quickDetail(OnlineGalleryItem item,_QuickCatalog catalog) async {
     final codex = await _loadQuickCodex(catalog, item.collectionId);
     final indexed = codex.entries.indexed.where((entry) {
       final id =
@@ -1039,15 +1064,13 @@ class OnlineGalleryService {
     );
   }
 
-  void clearCache() {
-    _quickCatalog = null;
-    _quickCodexes.clear();
-    _detailCache.clear();
-    _tagsGallery.clear();
-  }
+  void clearCache() => clearDataCache();
 
   void clearDataCache() {
-    _quickCatalog = null;
+    _cacheEpoch++;
+    _quickPending=null;
+    _quickExpires=null;
+    _quickCatalog=null;
     _quickCodexes.clear();
     _detailCache.clear();
     _tagsGallery.clear();

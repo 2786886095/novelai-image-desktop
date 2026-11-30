@@ -4,7 +4,7 @@ import { useGalleryReturn } from "./use-gallery-return";
 import {GalleryFavoriteButton,GalleryFavoritesButton} from './components/GalleryFavorites';
 import {favoriteFromGallery,type GalleryFavorite} from './gallery-favorites';
 import {galleryLibraryText,localizedGalleryTag,galleryTagQuery} from './gallery-labels';
-import {tagsGalleryLabels,tagsGalleryUi} from "./tags-gallery";
+import {tagsGalleryOptions,tagsGalleryUi,tagsSampleModel} from "./tags-gallery";
 import {PreviewImageViewer} from './components/PreviewImageViewer';
 import {Icon} from './components/icons';
 import { formatAitagFailure } from "./aitag-error";
@@ -882,7 +882,7 @@ export function ExternalWorkCard({ item, onOpen, text }: { item: OnlineGalleryIt
                 if (naturalWidth > 0 && naturalHeight > 0) setLoadedSize({url: item.cover.previewUrl, ratio: naturalWidth / naturalHeight});
               }} />
             : <span>{onlineGallerySourceInfo(item.source).label}</span>}
-          <small>{item.kind === "collection" ? formatText(text.imageCount, { count: item.mediaCount }) : item.rating.toUpperCase()}</small>
+          <small>{item.kind === "collection" ? formatText(text.imageCount, { count: item.mediaCount }) : item.source==="tags-gallery" ? tagsSampleModel(item.cover.displayUrl) : item.rating.toUpperCase()}</small>
         </div>
         <div className="aitag-card-copy">
           <b>{item.source==="tags-gallery"?localizedGalleryTag(item.title,language):item.title || `#${item.id}`}</b>
@@ -920,12 +920,14 @@ function ExternalGallery({
   const pageRef = useRef<HTMLElement>(null);
   const applyParams = useAppStore((state) => state.applyParams);
   const setActiveTab = useAppStore((state) => state.setActiveTab);
-  const [tagsSort,setTagsSort]=useState('score');
+  const [tagsSort,setTagsSort]=useState('favs');
   const [queryValue, setQueryValue] = useState("");
   const [safeOnly, setSafeOnly] = useState(true);
   const [collectionId, setCollectionId] = useState("");
   const language = useAppStore((state) => state.settings?.language);
   const [categoryPath, setCategoryPath] = useState<string[]>([]);
+  const tagKey=categoryPath[0] || 'v5:artist';
+  const tagModel=tagKey==='v5_artist'?'v5':tagKey.includes(':')?tagKey.split(':')[0]:'v4-5';
   const [collectionType, setCollectionType] = useState("");
   const [searchAll, setSearchAll] = useState(false);
   const [collectionTitle, setCollectionTitle] = useState("");
@@ -967,24 +969,31 @@ function ExternalGallery({
     setLoading(true);
     setError("");
     try {
-      const pageResult = await window.naiDesktop.onlineGallerySearch({
+      const autoCatalogue=source==="tags-gallery" && targetPath.length===0;
+      let resolvedPath=autoCatalogue?["v5:artist"]:targetPath;
+      const readPage=()=>window.naiDesktop.onlineGallerySearch({
         source,
         page: targetPage,
         pageSize: targetPageSize,
         query: source === "tags-gallery" ? galleryTagQuery(targetQuery,language) : targetQuery,
-        sort: targetSort as "score"|"count"|"name",
+        sort: targetSort as "score"|"count"|"name"|"favs",
         collectionId: targetCollection || undefined,
-        categoryPath: targetPath, searchAll: targetAll, collectionType: targetType,
+        categoryPath: resolvedPath, searchAll: targetAll, collectionType: targetType,
         safeOnly: targetSafeOnly,
         gelbooruApiKey,
         gelbooruUserId,
+      });
+      const pageResult=await readPage().catch(reason=>{
+        if(!autoCatalogue || sequence!==requestSequence.current)throw reason;
+        resolvedPath=["v5_artist"];
+        return readPage();
       });
       if (sequence !== requestSequence.current) return;
       // Commit metadata immediately; one stalled thumbnail must not block pagination.
       setResult(pageResult);
       setCollectionId(pageResult.collectionId ?? "");
       if (pageResult.collectionId) setSearchAll(false);
-      setCategoryPath(source === "tags-gallery" ? targetPath : pageResult.navigation?.categoryPath ?? []);
+      setCategoryPath(source === "tags-gallery" ? resolvedPath : pageResult.navigation?.categoryPath ?? []);
       setCollectionType(pageResult.navigation?.collectionType ?? "");
       setCollectionTitle(pageResult.collectionTitle ?? "");
       if (scrollAfterSwap) window.requestAnimationFrame(() => scrollGalleryPageToTop(pageRef.current));
@@ -1108,6 +1117,7 @@ function ExternalGallery({
         </section>
         <section className="aitag-detail-grid">
           <div className="aitag-detail-visual">
+            {source === "tags-gallery" && tagsSampleModel(media.displayUrl) && <b>{tagsSampleModel(media.displayUrl)}</b>}
             {source === "tags-gallery" && !media.displayUrl && <div className="aitag-state">{tagsGalleryUi(language).pending}</div>}
             {media.displayUrl ? <button type="button" className="aitag-detail-preview-trigger" title={text.previewHint} aria-label={`${selected.item.title} · ${text.previewHint}`} onDoubleClick={() => setDetailPreviewOpen(true)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setDetailPreviewOpen(true); } }}><OnlineCachedImage source={source} text={text} src={media.displayUrl} alt={selected.item.title} /></button> : null}
             {selected.media.length > 1 ? (
@@ -1123,6 +1133,7 @@ function ExternalGallery({
             {downloadStatus ? <p className="online-gallery-download-status" aria-live="polite">{downloadStatus}</p> : null}
           </div>
           <div className="aitag-metadata-panel online-gallery-detail-info">
+            {source==="tags-gallery" && selected.item.prompt && selected.prompt!==selected.item.prompt && <article className="aitag-data-block"><header><b>Tag</b><CopyButton value={selected.item.prompt} text={text}/><button className="btn primary compact" onClick={()=>{applyParams({positivePrompt:selected.item.prompt});setActiveTab("generate");}}>{text.use}</button></header><pre>{selected.item.prompt}</pre></article>}
             {selected.prompt ? (
               <article className="aitag-data-block">
                 <header>
@@ -1198,8 +1209,12 @@ function ExternalGallery({
       </header>
       <section className="aitag-search-panel">
         {source === "tags-gallery" && <div className="online-gallery-type-filters">
-          <SelectMenu label={galleryLibraryText(language).sort} ariaLabel={galleryLibraryText(language).sort} value={tagsSort} options={galleryLibraryText(language).tagSorts.map((label,i)=>({label,value:['score','count','name'][i]}))} onChange={value=>{setTagsSort(value);void search(1,collectionId,queryValue,safeOnly,pageSize,categoryPath,searchAll,collectionType,value);}}/>
-          <SelectMenu className="tags-gallery-category" label={tagsGalleryUi(language).category} ariaLabel={tagsGalleryUi(language).category} value={categoryPath[0]||"artist"} options={tagsGalleryLabels(language)} onChange={value=>void search(1,"",queryValue,safeOnly,pageSize,[value],false,"")} />
+          <SelectMenu label={galleryLibraryText(language).sort} ariaLabel={galleryLibraryText(language).sort} value={tagsSort} options={[{label:'FAVS',value:'favs'}, ...galleryLibraryText(language).tagSorts.map((label,i)=>({label,value:['score','count','name'][i]}))]} onChange={value=>{setTagsSort(value);void search(1,collectionId,queryValue,safeOnly,pageSize,categoryPath,searchAll,collectionType,value);}}/>
+          <SelectMenu label={text.model} ariaLabel={text.model} value={tagModel} options={[{value:'v5',label:'V5'},{value:'v4-5',label:'V4.5'},{value:'illust',label:'ILLUST'}]} onChange={model=>{
+            const cat=tagKey==='v5_artist'?'artist':tagKey.split(':').at(-1)!;
+            void search(1,'',queryValue,safeOnly,pageSize,[model==='v4-5'?cat:model+':'+cat],false,'');
+          }}/>
+          <SelectMenu className="tags-gallery-category" label={tagsGalleryUi(language).category} ariaLabel={tagsGalleryUi(language).category} value={tagKey} options={tagsGalleryOptions(language).filter(o=>tagModel==='v5'?o.value==='v5_artist'||o.value.startsWith('v5:'):tagModel==='illust'?o.value.startsWith('illust:'):!o.value.includes(':')&&o.value!=='v5_artist')} onChange={value=>void search(1,"",queryValue,safeOnly,pageSize,[value],false,"")} />
         </div>}
         {source === "quicktag" && <QuickTagNavigation navigation={result.navigation} collectionId={collectionId} searchAll={searchAll} loading={loading} language={language}
           onGroup={(type)=>{setQueryValue("");setSearchAll(false);void search(1,"","",safeOnly,pageSize,[],false,type);}}

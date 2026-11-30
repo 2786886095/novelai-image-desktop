@@ -42,21 +42,21 @@ void main() {
     final httpClient = MockClient((r) async {
       calls++;
       return http.Response(
-          r.url.queryParameters['p'] == '2' ? html(100, 52) : html(0, 100),
+          r.url.queryParameters['p'] == '2' ? html(60, 60) : html(0, 60),
           200);
     });
     addTearDown(httpClient.close);
     final client = TagsGalleryClient(httpClient);
-    final p = await client.search('hair', 9, 12, '');
+    final p = await client.search('hair', 3, 24, '');
     expect(p.items.map((i) => i.id),
-        List.generate(12, (i) => 'hair/tag_${96 + i}'));
+        List.generate(24, (i) => 'hair/tag_${48 + i}'));
     expect(p.total, 152);
     expect(p.hasMore, isTrue);
     expect(calls, 2);
-    await client.search('hair', 10, 12, '');
+    await client.search('hair', 4, 24, '');
     expect(calls, 2);
     client.clear();
-    await client.search('hair', 10, 12, '');
+    await client.search('hair', 4, 24, '');
     expect(calls, 3);
   });
   test('failed responses are not cached and retry can recover', () async {
