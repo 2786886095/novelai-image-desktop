@@ -2,6 +2,8 @@
 
 The native TAGs gallery supports search, previews and prompt reuse across nine categories for each of three models. Refreshing QuickTagCloud on mobile also refreshes updated books and entries.
 
+Find text within the current prompt with Ctrl+F (⌘F on macOS) or the magnifier in the mobile full-screen editor. Jump between matches and resume editing at the selected text.
+
 Windows can use an alternative official GitHub endpoint when an update download returns 403. Android and iOS verify their own package for the detected version. If verification metadata is unavailable, the update notice links to the release page instead of offering an unverified download.
 
 Desktop and mobile show the generation endpoint separately from read-only key verification. A relay route error pauses the remaining batch; a failed image download never triggers another generation.
