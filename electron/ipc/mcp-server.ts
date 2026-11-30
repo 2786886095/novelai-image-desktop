@@ -1,5 +1,5 @@
-import {TAGS_MODELS,TAGS_GALLERY_CATEGORIES,tagsGalleryDetailUrl} from "../../src/tags-gallery";
-import {searchV5Artists} from "./tags-gallery-v5";
+import {TAGS_MODELS,TAGS_GALLERY_CATEGORIES} from "../../src/tags-gallery-catalog";
+
 import { naiEnhancePreset, NAI_ENHANCE_PRESETS } from "../../src/nai-enhance";
 import { PRECISE_REFERENCE_TYPES, preciseReferenceType } from "../../src/types";
 import {NAX_ATTRIBUTION,searchNaxCollections} from "../../src/nax-gallery";
@@ -499,6 +499,7 @@ function createTools(options: McpServerOptions): ToolDef[] {
       name:"read_gallery_tag", title:"Read a TAGs tag and its previews",
       description:"Read a TAGs result ID, sample prompt and available comparison images without generating.",
       inputSchema:schema({id:{type:"string",minLength:1,maxLength:256}},["id"]),annotations:READ,run:async args=>{
+        const {tagsGalleryDetailUrl}=await import("../../src/tags-gallery.js");
         const id=String(args.id);tagsGalleryDetailUrl(id);
         const {getOnlineGalleryDetail}=await import("./online-gallery.js");
         const d=await getOnlineGalleryDetail({source:"tags-gallery",id});
@@ -510,6 +511,7 @@ function createTools(options: McpServerOptions): ToolDef[] {
       description: "Search the bundled V5 artist snapshot. Returns tag, source and V5 sample link when available. No generation or network access.",
       inputSchema: schema({query, sort:{type:"string",enum:["favs","score","count","name"]}, page:limit(100000), pageSize:{type:"integer",enum:[12,24,48,60]}}),
       annotations: READ, run: async args => {
+        const {searchV5Artists}=await import("./tags-gallery-v5.js");
         const p=searchV5Artists(Math.max(1,Math.min(100000,Math.trunc(Number(args.page)||1))),
           [12,24,48,60].includes(Number(args.pageSize))?Number(args.pageSize):12,
           String(args.query??"").slice(0,300),String(args.sort??"favs"));

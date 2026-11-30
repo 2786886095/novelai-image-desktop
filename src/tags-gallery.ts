@@ -2,7 +2,8 @@ import type {OnlineGalleryItem,OnlineGalleryPage,OnlineGalleryDetail} from './on
 import {emptyOnlineGalleryTagGroups} from './online-gallery';
 
 export const TAGS_GALLERY_ORIGIN='https://tags.gallery';
-export const TAGS_GALLERY_CATEGORIES=['artist','character','copyright','fashion_style','face','face_parts','hair','accessories','composition'] as const;
+import {TAGS_MODELS,TAGS_GALLERY_CATEGORIES} from './tags-gallery-catalog';
+export {TAGS_MODELS,TAGS_GALLERY_CATEGORIES} from './tags-gallery-catalog';
 export type TagsGalleryCategory=typeof TAGS_GALLERY_CATEGORIES[number];
 export function tagsGalleryLabels(language:unknown){
  const labels:Record<string,string[]>={
@@ -31,7 +32,7 @@ export function tagsGalleryItem(id:string,title:string,cover:ReturnType<typeof m
  if(category==='artist')tags.artists=[title];else if(category==='character')tags.characters=[title];else if(category==='copyright')tags.copyrights=[title];else tags.general=[title];
  return {source:'tags-gallery',id,kind:'work',title,author:category==='artist'?title:'',description:title,createdAt:'',rating:'',score:0,favoriteCount:0,viewCount:0,mediaCount:cover.displayUrl?1:0,prompt:title,negativePrompt:'',tags,cover,sourceUrl:`${TAGS_GALLERY_ORIGIN}/${category}/${id.slice(id.indexOf("/")+1)}`};
 }
-export const TAGS_MODELS = ['v5','v4-5','illust'] as const;
+
 const modelNames = {v5:'V5','v4-5':'V4.5',illust:'ILLUST'};
 export function tagsRoute(key:string){
  const parts=key.split(':');
