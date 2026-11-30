@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../ui/android/android_tokens.dart';
 import 'android_prompt_text.dart';
 import 'prompt_chip_tokenizer.dart';
+import 'prompt_find_page.dart';
 
 class PromptToolAction {
   final String label;
@@ -224,6 +225,23 @@ class _AndroidPromptEditorPageState extends State<AndroidPromptEditorPage> {
               ])))) ==
       true;
 
+  Future<void> _findInPrompt() async {
+    final snapshot = widget.controller.text;
+    final selected = widget.controller.selection;
+    final result = await _routes.wait(Navigator.push<TextSelection>(context,
+      MaterialPageRoute(builder: (c) => _routes.registerTool(c, PromptFindPage(
+        value: snapshot, language: widget.language,
+        seed: selected.isValid && selected.end <= snapshot.length ? selected.textInside(snapshot) : '',
+      )))));
+    if (!mounted || !widget.ownerAlive() || result == null || widget.controller.text != snapshot) return;
+    setState(() => _tags = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.ownerAlive() || widget.controller.text != snapshot) return;
+      _focus.requestFocus();
+      widget.controller.selection = result;
+    });
+  }
+
   Future<void> _menu(String action) async {
     if (!widget.ownerAlive()) return;
     if (action == 'copy') {
@@ -330,6 +348,8 @@ class _AndroidPromptEditorPageState extends State<AndroidPromptEditorPage> {
       // controls left ~128dp and cut "Positive prompt" to "Posit…".
       appBar: AppBar(
           actions: [
+            IconButton(tooltip: findPromptLabels(widget.language).first,
+                onPressed: _findInPrompt, icon: const Icon(Icons.search)),
             IconButton(
                 tooltip: t('undo'),
                 onPressed: _undo.isEmpty ? null : _undoOnce,

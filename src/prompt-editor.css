@@ -117,3 +117,11 @@
 .prompt-editor .prompt-toolbar-dock button.compact-icon-button:focus-visible {
   outline-offset: -3px !important;
 }
+.prompt-find-toggle {position:absolute;left:7px;bottom:6px;z-index:2;cursor:pointer;}
+.prompt-editor:has(.prompt-finder) .prompt-toolbar-dock,.prompt-ac-wrap[data-finding=true] > textarea {display:none!important;}
+.prompt-find-bar {display:flex;align-items:center;gap:3px;padding:5px;border-bottom:1px solid var(--border);}
+.prompt-find-bar input {flex:1;min-width:0;}
+.prompt-find-bar button {cursor:pointer;color:var(--text-primary);background:var(--bg-subtle);border:1px solid var(--border);border-radius:4px;min-width:26px;}
+.prompt-find-bar button:disabled {opacity:.45;cursor:default;}
+.prompt-find-preview {max-height:var(--prompt-editor-height,180px);min-height:96px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px;}
+.prompt-find-preview mark {color:#231600;background:#ffd363;border-radius:2px;}

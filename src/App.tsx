@@ -51,6 +51,7 @@ import {InpaintPromptSource} from './components/InpaintPromptSource';
 import {PromptWeightPanel} from './components/PromptWeightPanel';
 import {takeRequestedSettingsSection} from './prompt-ui-settings';
 import {PromptToolbarArrangement,promptAction,promptToolExtraLabel,type PromptToolbarAction} from './components/PromptToolbarArrangement';
+import {FindInPrompt,PromptFindButton} from './components/FindInPrompt';
 import {SlidingPromptToolbar,PromptResizeHandle} from './components/PromptEditorChrome';
 import {PromptAssistant} from './components/PromptAssistant';
 import {PromptSkillControls} from './components/PromptSkillControls';
@@ -363,6 +364,7 @@ function PromptTextarea({
 }) {
   const language = useAppStore((state) => state.settings?.language);
   const activeTab = useAppStore((state) => state.activeTab);
+  const [findSeed,setFindSeed]=useState<string|null>(null);
   const tagCopy=tagLookupCopy[normalizeAppLanguage(language)];
   const [relevanceLabel,pageLabel,jumpLabel]=tagPageCopy[normalizeAppLanguage(language)];
   const revision=useTagPackRevision();
@@ -541,8 +543,13 @@ function PromptTextarea({
     requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(pos, pos); });
   }
 
+  function openFinder(){
+    const ta=taRef.current;
+    clearSuggestions();setFindSeed(ta?ta.value.slice(ta.selectionStart,ta.selectionEnd):'');
+  }
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || composingRef.current) return;
+    if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==="f"){e.preventDefault();e.stopPropagation();openFinder();return;}
     if(result&&e.key==="Escape"){e.preventDefault();e.stopPropagation();clearSuggestions();return;}
     if(!suggestions.length)return;
     if(e.altKey&&e.code==="KeyG"&&pageInputRef.current){
@@ -556,7 +563,10 @@ function PromptTextarea({
   }
 
   return (
-    <div className="prompt-ac-wrap">
+    <div className="prompt-ac-wrap" data-finding={findSeed!==null}>
+      {findSeed===null?<PromptFindButton language={normalizeAppLanguage(language)} onClick={openFinder}/>:<FindInPrompt value={value} seed={findSeed} language={normalizeAppLanguage(language)} onClose={range=>{
+        setFindSeed(null);requestAnimationFrame(()=>{const ta=taRef.current;if(!ta)return;ta.focus({preventScroll:true});if(range)ta.setSelectionRange(...range);});
+      }}/>}
       <textarea readOnly={readOnly}
         ref={taRef}
         className={clsx("prompt-box", className)}
@@ -2416,7 +2426,7 @@ export function PromptAndParams({
         const key=e.key.toLowerCase();
         if(key==='z'||key==='y'){e.preventDefault();e.stopPropagation();if(key==='y'||e.shiftKey)promptHistory.redo();else promptHistory.undo();}
       }}>
-      <PromptTextarea
+      <PromptTextarea key={promptTab}
         value={promptValue}
         readOnly={promptTab === "negative" && mediumEffort}
         onChange={(v) => { if (promptTab !== "negative" || !mediumEffort) promptHistory.commit(v,true); }}
