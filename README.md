@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+安卓全屏输入长提示词时，文字立即更新，停笔后合并保存；文本模式不再反复解析整段标签。
+
 工作室原生画廊支持 TAGs 三种模型、各九类标签的搜索、预览和应用；手机 QuickTagCloud 刷新后会读取新版图鉴与详情。
 
 在当前提示词中查找：桌面按 Ctrl+F（macOS 为 ⌘F），手机在全屏编辑器点放大镜，按匹配项跳转后可继续编辑。

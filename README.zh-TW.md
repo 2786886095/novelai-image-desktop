@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Android 全螢幕輸入長提示詞時，文字立即更新，停頓後再合併儲存；文字模式不再重複解析整段標籤。
+
 工作室原生畫廊支援 TAGs 三種模型、各九類標籤的搜尋、預覽與套用；手機 QuickTagCloud 重新整理後會讀取新版圖鑑及詳情。
 
 在目前提示詞中尋找：桌面按 Ctrl+F（macOS 為 ⌘F），手機在全螢幕編輯器點放大鏡，可跳到符合的文字後繼續編輯。
