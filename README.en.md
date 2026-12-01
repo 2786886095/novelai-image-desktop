@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+In image-to-image mode, choose custom character positioning to drag each marker over a translucent view of the source image.
+
 In the Android full-screen prompt editor, text updates immediately. Saving is coalesced after a pause, and text mode no longer reparses the entire tag list on each edit.
 
 The native TAGs gallery supports search, previews and prompt reuse across nine categories for each of three models. Refreshing QuickTagCloud on mobile also refreshes updated books and entries.

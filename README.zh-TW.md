@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+圖生圖匯入原圖後，在角色提示詞中選擇自訂拖曳，即可對照半透明原圖放置角色位置標記。
+
 Android 全螢幕輸入長提示詞時，文字立即更新，停頓後再合併儲存；文字模式不再重複解析整段標籤。
 
 工作室原生畫廊支援 TAGs 三種模型、各九類標籤的搜尋、預覽與套用；手機 QuickTagCloud 重新整理後會讀取新版圖鑑及詳情。
