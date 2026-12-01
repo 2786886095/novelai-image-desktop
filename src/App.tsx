@@ -79,7 +79,7 @@ import {useDisclosurePresence, disclosureAttributes} from "./components/disclosu
 import {AutomaticComparisonControl} from './components/AutomaticComparisonControl';
 import {normalizeAutomaticComparison} from './automatic-comparison';
 import {normalizeCharacterCaptions} from "./character-presets";
-import {AnimatedCollapse, CharacterPositionMarker, CharacterEnabledToggle, characterEnabledLabels, characterEditLabels, useCharacterReorder} from './components/CharacterEditing';
+import {AnimatedCollapse, CharacterPositionBackdrop, CharacterPositionMarker, CharacterEnabledToggle, characterEnabledLabels, characterEditLabels, useCharacterReorder} from './components/CharacterEditing';
 import {PreviewImageViewer, type PreviewImage} from './components/PreviewImageViewer';
 import {ImagePreviewDialog} from './components/ImagePreviewDialog';
 import {HistoryImagePicker, historyPickerText} from './components/HistoryImagePicker';
@@ -1304,7 +1304,7 @@ function CharacterPromptEditor({id, field, model, placeholder, label, onAutoComp
 }
 
 // ── Character Captions modal ──────────────────────────────────────────────────
-export function CharCaptionsModal({ onClose, closing = false }: { onClose: () => void; closing?: boolean }) {
+export function CharCaptionsModal({ onClose, closing = false, backdrop }: { onClose: () => void; closing?: boolean; backdrop?: {src: string; width: number; height: number} }) {
   const language = useAppStore((state) => state.settings?.language);
   const settings = useAppStore((state) => state.settings);
   const charCaptions = useAppStore((state) => state.charCaptions);
@@ -1328,6 +1328,7 @@ export function CharCaptionsModal({ onClose, closing = false }: { onClose: () =>
   const characterMediumEffort = isNAIMediumEffort({...params,model:activeTab==="inpaint"?inpaintModel:params.model});
   const editText = characterEditLabels(language);
   const enabledText = characterEnabledLabels(language);
+  const stageRatio = Math.max(1, backdrop?.width ?? params.width) / Math.max(1, backdrop?.height ?? params.height);
   const customPositions = charCaptions.some((caption) => caption.useCoords);
   const [collapsedCharacters, setCollapsedCharacters] = useState<Set<string>>(() => new Set());
   const toggleCharacterAutoComplete = useCallback(async () => {
@@ -1396,11 +1397,12 @@ export function CharCaptionsModal({ onClose, closing = false }: { onClose: () =>
                   <div
                     className="char-position-stage"
                     style={{
-                      aspectRatio: `${Math.max(1, params.width)} / ${Math.max(1, params.height)}`,
-                      width: `min(100%, ${Math.min(560, 390 * (Math.max(1, params.width) / Math.max(1, params.height)))}px)`,
+                      aspectRatio: stageRatio,
+                      width: `min(100%, ${Math.min(560, 390 * stageRatio)}px)`,
                     }}
                     aria-label={t("character.positionCanvas")}
                   >
+                    <CharacterPositionBackdrop src={customPositions ? backdrop?.src : undefined}/>
                     <div className="char-position-grid" aria-hidden="true" />
                     {charCaptions.map((caption,index)=>caption.enabled !== false && <CharacterPositionMarker key={caption.id} caption={caption} index={index} label={caption.name?.trim() || f("character.markerLabel",{index:index+1})} onCommit={updateCharCaption}/>)}
                   </div>
@@ -2603,7 +2605,9 @@ export function PromptAndParams({
       </Button>}
       {renderAdvanced && <AdvancedParamsModal closing={!showAdvanced} onClose={() => setShowAdvanced(false)} />}
       {renderVibeModal && <VibeTransferModal closing={!showVibeModal} focusSection={redesign ? vibeSection : undefined} onClose={() => setShowVibeModal(false)} />}
-      {renderCharModal && <CharCaptionsModal closing={!showCharModal} onClose={() => setShowCharModal(false)} />}
+      {renderCharModal && <CharCaptionsModal backdrop={imageToImage && workbenchImage ? {
+        src: workbenchImage.fileUrl, ...(i2iSizeMode === "adaptive" ? adaptiveI2ISize : {width:params.width,height:params.height})
+      } : undefined} closing={!showCharModal} onClose={() => setShowCharModal(false)} />}
       {showNormalize && (
         <PromptNormalizeModal
           value={promptValue}

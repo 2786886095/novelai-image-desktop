@@ -157,6 +157,13 @@ export function useCharacterReorder(items:CharCaption[],commit:(items:CharCaptio
  return {dragId,overId,handle,slots,keep:()=>setSlots(null),sync:()=>{if(slots)commit(syncCharacterSlots(items,slots));setSlots(null);}};
 }
 
+/** Match the img2img input resize. Only the source layer is dimmed. */
+export function CharacterPositionBackdrop({src}:{src?:string}) {
+ return src ? <img key={src} src={src} alt="" aria-hidden="true" draggable={false}
+   style={{position:'absolute', inset:0, width:'100%', height:'100%', objectFit:'fill', opacity:0.55, pointerEvents:'none'}}
+   onError={e=>{e.currentTarget.hidden=true;}}/> : null;
+}
+
 export const CharacterPositionMarker=memo(function CharacterPositionMarker({caption,index,label,onCommit}:{caption:CharCaption;index:number;label:string;onCommit:(id:string,patch:Partial<CharCaption>)=>void}) {
  const drag=useRef<{rect:DOMRect;dx:number;dy:number;x:number;y:number}|null>(null);
  const reset=(button:HTMLButtonElement)=>{button.style.left=`${caption.x*100}%`;button.style.top=`${caption.y*100}%`;drag.current=null;};

@@ -411,7 +411,7 @@ class GenerateScreen extends StatelessWidget {
       const SizedBox(height: 16),
       _ParamControls(),
       const SizedBox(height: 16),
-      _CharacterPrompts(),
+      const _CharacterPrompts(),
       const SizedBox(height: 16),
       _ReferenceControls(),
       if (state.workbenchImage != null) ...[
@@ -661,7 +661,7 @@ class _AndroidGenerateLayout extends StatelessWidget {
     final controls = <Widget>[
       promptCard,
       _AndroidCreateDisclosure(title: t('charactersTitle'), icon: Icons.people_outline,
-        initiallyExpanded: state.extras.charCaptions.isNotEmpty, child: _CharacterPrompts()),
+        initiallyExpanded: state.extras.charCaptions.isNotEmpty, child: const _CharacterPrompts()),
       _AndroidCreateDisclosure(title: t('references'), icon: Icons.auto_awesome_mosaic_outlined,
         child: _ReferenceControls()),
       _AndroidCreateDisclosure(title: t('imageInput'), icon: Icons.add_photo_alternate_outlined,
@@ -3393,10 +3393,12 @@ class _SyncedNumberFieldState extends State<_SyncedNumberField> {
 class WorkbenchCharacterEditor extends StatelessWidget {
   const WorkbenchCharacterEditor({super.key});
   @override
-  Widget build(BuildContext context) => _CharacterPrompts();
+  Widget build(BuildContext context) => const _CharacterPrompts(useGenerationInput: false);
 }
 
 class _CharacterPrompts extends StatefulWidget {
+  const _CharacterPrompts({this.useGenerationInput=true});
+  final bool useGenerationInput;
   @override
   State<_CharacterPrompts> createState() => _CharacterPromptsState();
 }
@@ -3438,7 +3440,7 @@ class _CharacterPromptsState extends State<_CharacterPrompts> {
             ),
             if (s.extras.charCaptions.isNotEmpty) ...[
               const SizedBox(height: 8),
-              const _CharacterPositionEditor(),
+              _CharacterPositionEditor(source: widget.useGenerationInput ? s.i2iInputImage : null),
             ],
             Align(alignment: AlignmentDirectional.centerStart, child: TextButton.icon(
               key: const ValueKey('mobile-role-bulk'), icon: const Icon(Icons.playlist_add),
@@ -3497,7 +3499,8 @@ class _CharacterPromptsState extends State<_CharacterPrompts> {
 }
 
 class _CharacterPositionEditor extends StatefulWidget {
-  const _CharacterPositionEditor();
+  const _CharacterPositionEditor({required this.source});
+  final WorkingImage? source;
   @override
   State<_CharacterPositionEditor> createState() =>
       _CharacterPositionEditorState();
@@ -3513,7 +3516,9 @@ class _CharacterPositionEditorState extends State<_CharacterPositionEditor> {
     String t(String key) => mobileUiTextFor(language, key);
     final captions = state.extras.charCaptions;
     final custom = captions.any((caption) => caption.useCoords);
-    final ratio = max(0.2, state.params.width / max(1, state.params.height));
+    final source = widget.source;
+    final size = source == null ? (state.params.width, state.params.height) : state.i2iOutputSize;
+    final ratio = max(1, size.$1) / max(1, size.$2);
 
     void setMode(bool enabled) {
       for (final caption in captions) {
@@ -3582,11 +3587,24 @@ class _CharacterPositionEditorState extends State<_CharacterPositionEditor> {
                           decoration: BoxDecoration(
                             color: const Color(0xFF090B18),
                             borderRadius: BorderRadius.circular(8),
+                          ),
+                          foregroundDecoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(8),
                             border: Border.all(color: Colors.white24),
                           ),
                           child: Stack(
                             clipBehavior: Clip.none,
                             children: [
+                              if (custom && source != null)
+                                Positioned.fill(child: IgnorePointer(child: ExcludeSemantics(child: Opacity(
+                                  opacity: 0.55,
+                                  child: imageFile(File(source.filePath),
+                                    key: ValueKey('character-source:${source.filePath}'),
+                                    fit: BoxFit.fill,
+                                    cacheWidth: (canvasWidth * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(1, 2048).toInt(),
+                                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                                  ),
+                                )))),
                               const Positioned.fill(
                                 child: IgnorePointer(
                                   child: CustomPaint(

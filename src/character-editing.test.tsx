@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {AnimatedCollapse,reorderCharacters,syncCharacterSlots,characterEditLabels,CharacterPositionMarker} from './components/CharacterEditing';
+import {AnimatedCollapse,reorderCharacters,syncCharacterSlots,characterEditLabels,CharacterPositionMarker,CharacterPositionBackdrop} from './components/CharacterEditing';
 const cast=[{id:'a',prompt:'blue coat',negativePrompt:'',x:0,y:1,useCoords:true},{id:'b',prompt:'red dress',negativePrompt:'hat',x:.8,y:.2,useCoords:false},{id:'c',prompt:'',negativePrompt:'',x:.5,y:.5,useCoords:true}];
 it('reorders whole characters without changing text, IDs, or their positions',()=>{
  const result=reorderCharacters(cast,0,2);expect(result.map(c=>c.id)).toEqual(['b','c','a']);expect(result[2]).toBe(cast[0]);expect(cast[0].id).toBe('a');
@@ -24,4 +24,11 @@ it('marker honors exact zero coordinates and new ordinal',()=>{
 });
 it('provides both choices for every supported language',()=>{
  for(const language of ['zh-CN','zh-TW','en-US','ja-JP','ko-KR']){const l=characterEditLabels(language);expect(l.sync).not.toBe(l.keep);expect(l.select).toBeTruthy();}
+});
+it('draws the input below the opaque character marker, never intercepting drags',()=>{
+ expect(renderToStaticMarkup(<CharacterPositionBackdrop/>)).toBe('');
+ const html=renderToStaticMarkup(<div><CharacterPositionBackdrop src="app-local://source.png"/><CharacterPositionMarker caption={cast[0]} index={0} label="Role 1" onCommit={()=>{}}/></div>);
+ expect(html.indexOf('<img')).toBeLessThan(html.indexOf('<button'));
+ expect(html).toMatch(/<img[^>]*opacity:0\.55[^>]*pointer-events:none/);
+ expect(html).toContain('object-fit:fill');expect(html).toContain('src="app-local://source.png"');expect(html).toContain('left:0%;top:100%');
 });
