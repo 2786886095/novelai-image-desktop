@@ -857,7 +857,29 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Timer? _promptTypingTimer;
+
+  // Keep the model synchronous for generation, tools and input method editors.
+  // Only the expensive observers, storage write and quote refresh wait for idle.
+  void setTypingParam(void Function(GenerateParams p) update) {
+    update(params);
+    _promptTypingTimer?.cancel();
+    _promptTypingTimer = Timer(const Duration(milliseconds: 400), flushPromptTyping);
+  }
+
+  void flushPromptTyping() {
+    if (_promptTypingTimer == null) return;
+    _promptTypingTimer!.cancel();
+    _promptTypingTimer = null;
+    if (_compatibleDisposed) return;
+    notifyListeners();
+    storage.setParams(params);
+    _scheduleGenerationQuote();
+  }
+
   void setParam(void Function(GenerateParams p) update) {
+    _promptTypingTimer?.cancel();
+    _promptTypingTimer = null;
     final previousQualityPreset = params.qualityPreset;
     final previousQualityToggle = params.qualityToggle;
     update(params);
@@ -3875,6 +3897,7 @@ class AppState extends ChangeNotifier {
       merge(await api.searchTags(settings, raw, 12,
           apiKey: key, fallbackLocal: false));
     }
+    if (results.length >= 12) return results;
     // 1) Full SQLite catalog shared with the desktop app. It becomes the local
     //    primary source only after the user explicitly installs it.
     merge(
@@ -3884,6 +3907,7 @@ class AppState extends ChangeNotifier {
                   count: item.count,
                   description: item.description,
                 )));
+    if (results.length >= 12) return results;
     // 2) Legacy Chinese-alias CSV remains a compatible secondary source.
     merge(
         (await offlineTags.search(raw, limit: 12)).map((item) => TagSuggestion(
@@ -4684,6 +4708,11 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_promptTypingTimer != null) {
+      _promptTypingTimer!.cancel();
+      _promptTypingTimer = null;
+      storage.setParams(params);
+    }
     externalMcp.dispose();
     multilingualTags.dispose();
     _comic?.dispose();

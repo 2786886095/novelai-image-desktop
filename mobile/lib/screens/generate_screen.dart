@@ -626,15 +626,21 @@ class _AndroidGenerateLayout extends StatelessWidget {
               builder: (_) => _CapsuleLoader(onPick: insertWorkbenchTag)),
           )),
         PromptEditor(label: text.stylePrompt, value: p.stylePrompt, lockKind: 'style',
+          onTyping: (value) => state.setTypingParam((x) => x.stylePrompt = value),
+          flushTyping: state.flushPromptTyping,
           onChanged: (value) => state.setParam((x) => x.stylePrompt = value)),
         const SizedBox(height: 10),
         PromptEditor(label: text.positivePrompt, value: p.positivePrompt,
           maxLines: 5, showRelatedTags: true, showTextTools: true,
+          onTyping: (value) => state.setTypingParam((x) => x.positivePrompt = value),
+          flushTyping: state.flushPromptTyping,
           onChanged: (value) => state.setParam((x) => x.positivePrompt = value)),
         if (!p.isMediumEffort) ...[
           const SizedBox(height: 10),
           PromptEditor(label: text.negativePrompt, value: p.negativePrompt,
             lockKind: 'negative', maxLines: 3,
+            onTyping: (value) => state.setTypingParam((x) => x.negativePrompt = value),
+            flushTyping: state.flushPromptTyping,
             onChanged: (value) => state.setParam((x) => x.negativePrompt = value)),
         ],
         const SizedBox(height: 8),
@@ -805,6 +811,9 @@ class PromptEditor extends StatefulWidget {
   final bool showTextTools;
   final ValueChanged<String> onChanged;
 
+  final ValueChanged<String>? onTyping;
+  final VoidCallback? flushTyping;
+
   const PromptEditor({
     super.key,
     required this.label,
@@ -816,6 +825,8 @@ class PromptEditor extends StatefulWidget {
     this.lockKind,
     this.negativeLibrary=false,
     this.showTextTools = false,
+    this.onTyping,
+    this.flushTyping,
   });
 
   @override
@@ -855,6 +866,8 @@ class PromptEditorState extends State<PromptEditor> {
     final snapshot = controller.text;
     final language = context.read<AppState>().settings.language;
     final routes = _fullscreenRoutes = PromptEditorRouteScope();
+    final flush = widget.flushTyping;
+    final lifecycle = flush == null ? null : AppLifecycleListener(onInactive: flush);
     try {
       final route = MaterialPageRoute<void>(
         // The owner can disappear between push and this route's first build.
@@ -867,7 +880,7 @@ class PromptEditorState extends State<PromptEditor> {
           onChanged: (value) {
             if (!mounted) return;
             _lastFullscreenWrite = value;
-            widget.onChanged(value);
+            (widget.onTyping ?? widget.onChanged)(value);
             _scheduleSuggestions(value);
           },
           onRevert: (value) {
@@ -899,6 +912,8 @@ class PromptEditorState extends State<PromptEditor> {
       routes.registerEditor(route);
       await routes.wait(Navigator.of(context).push<void>(route));
     } finally {
+      lifecycle?.dispose();
+      flush?.call();
       _fullscreenOpen = false;
       if (identical(_fullscreenRoutes, routes)) _fullscreenRoutes = null;
       if (!mounted) _androidRevision.dispose();
@@ -1012,6 +1027,7 @@ class PromptEditorState extends State<PromptEditor> {
 
   void _scheduleSuggestions(String value) {
     suggestionTimer?.cancel();
+    final request = ++suggestionRequest;
     final state = context.read<AppState>();
     if (!state.settings.autoComplete) {
       if (suggestions.isNotEmpty && mounted) _setEditorState(() => suggestions = []);
@@ -1022,7 +1038,6 @@ class PromptEditorState extends State<PromptEditor> {
       if (suggestions.isNotEmpty && mounted) _setEditorState(() => suggestions = []);
       return;
     }
-    final request = ++suggestionRequest;
     suggestionTimer = Timer(const Duration(milliseconds: 320), () async {
       final result = await state.suggestTags(token);
       if (!mounted || request != suggestionRequest) return;

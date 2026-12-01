@@ -137,6 +137,15 @@ class _AndroidPromptEditorPageState extends State<AndroidPromptEditorPage> {
   bool _undoing = false;
   bool _tags = false;
   int? _selected;
+  String? _chipSource;
+  List<PromptChipToken>? _cachedChips;
+  List<PromptChipToken>? _chipsFor(String value) {
+    if (_chipSource != value) {
+      _chipSource = value;
+      _cachedChips = tokenizePromptChips(value);
+    }
+    return _cachedChips;
+  }
   late final PromptEditorRouteScope _routes;
 
   String t(String key) => androidPromptText(widget.language, key);
@@ -174,14 +183,13 @@ class _AndroidPromptEditorPageState extends State<AndroidPromptEditorPage> {
       return;
     }
     final value = widget.controller.text;
-    if (value != _lastValue) {
-      if (!_undoing && (_undo.isEmpty || _undo.last != _lastValue)) {
-        _undo.add(_lastValue);
-        if (_undo.length > 100) _undo.removeAt(0);
-      }
-      _lastValue = value;
-      _selected = null;
+    if (value == _lastValue) return; // Caret and IME selection updates do not change the toolbar.
+    if (!_undoing && (_undo.isEmpty || _undo.last != _lastValue)) {
+      _undo.add(_lastValue);
+      if (_undo.length > 100) _undo.removeAt(0);
     }
+    _lastValue = value;
+    _selected = null;
     _refresh();
   }
 
@@ -281,7 +289,7 @@ class _AndroidPromptEditorPageState extends State<AndroidPromptEditorPage> {
     if (!widget.ownerAlive()) return const Scaffold(body: SizedBox.shrink());
     final tokens = LangbaiAndroidTokens.of(context);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final chips = tokenizePromptChips(widget.controller.text);
+    final chips = _tags ? _chipsFor(widget.controller.text) : null;
     final chipItems = chips ?? const <PromptChipToken>[];
     final displayTags = _tags && chips != null;
     final actions = widget.tools();
@@ -305,7 +313,7 @@ class _AndroidPromptEditorPageState extends State<AndroidPromptEditorPage> {
           padding: const EdgeInsets.only(right: 6),
           child: OutlinedButton.icon(
             onPressed: () {
-              if (!displayTags && chips == null) {
+              if (!displayTags && _chipsFor(widget.controller.text) == null) {
                 ScaffoldMessenger.of(context)
                     .showSnackBar(SnackBar(content: Text(t('fallback'))));
                 return;
@@ -415,7 +423,7 @@ class _AndroidPromptEditorPageState extends State<AndroidPromptEditorPage> {
                         displayTags
                       },
                       onSelectionChanged: (values) {
-                        if (values.first && chips == null) {
+                        if (values.first && _chipsFor(widget.controller.text) == null) {
                           ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(content: Text(t('fallback'))));
                           return;
