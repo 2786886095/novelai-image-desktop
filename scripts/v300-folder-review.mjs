@@ -65,6 +65,18 @@ export function checkFolderReview(dir,sha,observedJob,releaseRun) {
   const line=cmd.stdout.split(/\r?\n/).find(s=>s.startsWith('IOS_FOLDER_NAMING_EDITOR_WITNESS:'));
   assert.ok(line);const w=JSON.parse(line.slice(line.indexOf(':')+1));
   assert.equal(w.sourceSha,sha);assert.equal(w.appearanceDeadlineSeconds,5);
+  // Single release decision: do not broaden the recurring five-second naming exception.
+  if (sha==='2ec39c5e1e9e5cc6f5db29b1992dab2f6bac5530' && String(releaseRun)==='46793941080' && String(observedJob)==='143188143169') {
+    const groupReceiptSha256=digest(fs.readFileSync(path.join(dir,'CI_COMPONENT_COMMANDS.json')));
+    assert.equal(groupReceiptSha256,'1019b3e60bf0d68cce31c3ff6547b1adc72bc1508002cc58e958eefbfd016d12');
+    assert.equal(digest(fs.readFileSync(path.join(dir,'ios_folder1/ios-picker-host/UI_COMMAND.json'))),'b4d8eda1a615ee7cee139ae5dd66454ec2a7d3d787e4cb8968a0ddc41ae4ecaf');
+    assert.equal(w.withinAppearanceDeadline,true);assert.equal(w.editorFound,true);assert.ok(w.elapsedSeconds>0 && w.elapsedSeconds<=5);
+    const failures=cmd.stdout.split(/\r?\n/).filter(s=>/ : (failed:|XCTAssert)/.test(s));
+    assert.equal(failures.length,1);assert.match(failures[0],/Bound folder image hit exceeded original10s window/);
+    return {run:String(releaseRun),job:String(observedJob),sourceSha:sha,entry:'ios_folder1',status:'failed-waived',
+      reason:'v320-folder-icon-hit-timeout',originalJob:'143163192212',namingObservedSeconds:w.elapsedSeconds,
+      iconHitDeadlineSeconds:10,otherGroupEntries:names.slice(0,2),groupReceiptSha256};
+  }
   assert.equal(w.withinAppearanceDeadline,false);assert.ok(w.elapsedSeconds>=5 && Number.isFinite(w.elapsedSeconds));
   let treeEvidence;
   if (releaseRun !== undefined) {

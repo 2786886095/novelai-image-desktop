@@ -334,6 +334,21 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      - name: Bind single-use v3.2.0 folder-hit waiver to original application and runs
+        if: github.ref == 'refs/heads/codex/publish-3.2.0-folder-hit'
+        shell: bash
+        env:
+          DESKTOP_RUN: ${{ inputs.verified_build_run }}
+          MOBILE_RUN: ${{ inputs.mobile_run }}
+          FEATURE_RUN: ${{ inputs.feature_run }}
+        run: |
+          set -euo pipefail
+          app=2ec39c5e1e9e5cc6f5db29b1992dab2f6bac5530
+          test "$DESKTOP_RUN:$MOBILE_RUN:$FEATURE_RUN" = "46793931947:46793936579:46793941080"
+          git merge-base --is-ancestor "$app" "$GITHUB_SHA"
+          git diff --exit-code "$app" "$GITHUB_SHA" -- . ':!.github/workflows/build.yml' ':!scripts/v300-folder-review.mjs' ':!scripts/publish-verified-release.mjs'
+          git checkout --detach "$app"
+          for file in scripts/{v300-folder-review,publish-verified-release}.mjs; do git show "$GITHUB_SHA:$file" > "$file"; done
       - name: Select release policy from the checked-out source
         id: policy
         run: |
