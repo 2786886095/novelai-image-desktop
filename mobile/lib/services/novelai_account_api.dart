@@ -14,6 +14,7 @@ import 'nai_api.dart';
 import 'nai_stream.dart';
 import 'novelai_accounts.dart';
 import 'novelai_bounded_http.dart';
+import 'station_vibe.dart';
 import 'proxy_http_client.dart';
 
 /// Only this exact upstream contract certifies that no chargeable submission occurred.
@@ -45,6 +46,25 @@ class NovelAiAccountApi extends NaiApi {
   final NovelAiAccounts accounts;
   final FutureOr<http.Client> Function(AppSettings, Uri) clientFactory;
   final Set<http.Client> _clients = {};
+  final _stationEncoder=StationVibeEncoder();
+
+  Future<http.Response> _stationEncodeTransport(NovelAiCredentialSnapshot snapshot,AppSettings frozen,http.Request req,Duration timeout) async {
+    _checkCancelled();
+    snapshot.profile.validate(snapshot.token);
+    GenerationScope.current?.credentials(snapshot.token,frozen);
+    if(!snapshot.profile.stationPoints||req.url.origin!='https://nai.langbai.cc')throw StateError('本站编码接口不匹配');
+    req.headers.addAll({'Authorization':'Bearer ${snapshot.token}','Accept-Encoding':'identity'});
+    void Function()? detach;
+    try {
+      return await novelAiBoundedRequest(
+        openClient:()=>clientFactory(frozen,req.url), request:req, timeout:timeout,
+        maxResponseBytes:stationEncodingLimit,bodyStatuses:const {200,202},
+        statusByteLimits:const {200:stationEncodingLimit,202:8192},
+        onOpened:(client){_checkCancelled();_clients.add(client);detach=GenerationScope.current?.attach(client.close);},
+        onClosed:_clients.remove,
+      );
+    } finally {detach?.call();}
+  }
   int _operations = 0;
   int _cancelEpoch = 0;
   static final _epochZone = Object();
@@ -318,11 +338,14 @@ class NovelAiAccountApi extends NaiApi {
           }
           final bytes = await processingImageBytes(
               base64Decode(vibe.base64.split(',').last));
-          final response = await _post(snapshot, frozen, '/ai/encode-vibe', {
+          final encodedBytes = snapshot.profile.stationPoints
+              ? await _stationEncoder.encode(snapshot.token,referenceModel,bytes,vibe.infoExtracted,
+                  (req,timeout)=>_stationEncodeTransport(snapshot,frozen,req,timeout),_checkCancelled)
+              : (await _post(snapshot, frozen, '/ai/encode-vibe', {
             'image': base64Encode(bytes),
             'information_extracted': vibe.infoExtracted,
             'model': referenceModel
-          });
+          })).bodyBytes;
           encoded.add(VibeTransferItem(
               base64: vibe.base64,
               infoExtracted: vibe.infoExtracted,
@@ -331,7 +354,7 @@ class NovelAiAccountApi extends NaiApi {
                 VibeEncoding(
                     model: referenceModel,
                     infoExtracted: vibe.infoExtracted,
-                    encoding: base64Encode(response.bodyBytes))
+                    encoding: base64Encode(encodedBytes))
               ]));
         }
         copy.vibeImages = encoded;

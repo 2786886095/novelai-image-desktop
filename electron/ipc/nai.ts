@@ -17,6 +17,7 @@ import {FOCUSED_INPAINT_WORK_MAX_PIXELS} from '../../src/focused-inpaint';
 import {parseNaiAccountSummary} from './nai-account-summary';
 import {validateNaiAccountReadOnly,requireNaiAccountValidation} from './nai-accounts-validation';
 import { isLangbaiRelay, preSubmissionDelay } from "./langbai-relay";
+import {encodeStationVibe,stationVibeScope} from './station-vibe';
 import { currentNaiAccount, getNaiAccountSummary } from './nai-accounts-runtime';
 import {preparePromptAssistance,isSparsePromptEditSource,type PromptEditRequest} from "../../src/prompt-assistant.js";
 import {authorizeAgentBatchRequest} from './batch-run-authorization';
@@ -1048,18 +1049,24 @@ export async function prepareExtras(
   // Keep the account-bound host guard intact for references that actually need encoding.
   const imageBaseUrl = needsEncoding ? tokenSafeBaseUrl(settings!.imageBaseUrl, "https://image.novelai.net") : "";
 
-  const encoded = await Promise.all(
-    extras.vibeImages.map(async (vibe) => {
+  const station=needsEncoding && isLangbaiRelay(currentNaiAccount(),imageBaseUrl);
+  const prepareOne=async (vibe: NonNullable<GenerateExtras['vibeImages']>[number]) => {
       const imported = matchingVibeEncoding(vibe, params.model);
       if (imported) return {...vibe, base64: imported};
       const rawBase64 = stripBase64Prefix(vibe.base64);
-      const cacheKey = vibeCacheKey(
+      if(station&&!token)throw Error("本站参考图编码需要先设置本站账号密钥");
+      const cacheKey = (station ? stationVibeScope(token!) : '')+vibeCacheKey(
         rawBase64,
         params.model,
         vibe.infoExtracted,
       );
       const cached = vibeEncodeCache.get(cacheKey);
       if (cached) return { ...vibe, base64: cached };
+      if(station){
+        const base64=await encodeStationVibe({image:rawBase64,model:params.model,information_extracted:vibe.infoExtracted},token!,signal,beforeSubmit);
+        vibeEncodeCache.set(cacheKey,base64);
+        return {...vibe,base64};
+      }
       try {
         const res = await requestWithRetry(
           async () => {
@@ -1099,9 +1106,10 @@ export async function prepareExtras(
         // a wrong (or reference-less) image.
         throw new Error(`参考图编码失败（encode-vibe）：${detail}`);
       }
-    }),
-  );
-
+    };
+  const encoded=[];
+  if(station){for(const vibe of extras.vibeImages)encoded.push(await prepareOne(vibe));}
+  else encoded.push(...await Promise.all(extras.vibeImages.map(prepareOne)));
   return { ...extras, vibeImages: encoded, preciseReferences };
 }
 

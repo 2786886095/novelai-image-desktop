@@ -259,4 +259,23 @@ void main() {
             vibeImages: [VibeTransferItem(base64: base64Encode(png))]));
     expect(routes, ['/novelai/ai/encode-vibe', '/novelai/ai/generate-image']);
   });
+  test('station recovers before generation without replay', () async {
+    final v=await memoryVault(legacy:'official-A');
+    final a=await v.add(label:'station',method:'relay',token:'relay-B',apiBaseUrl:'https://nai.langbai.cc',imageBaseUrl:'https://nai.langbai.cc');
+    await v.activate(a.id);
+    final routes=<String>[];
+    final api=NovelAiAccountApi(v,clientFactory:(_,__)=>MockClient((r)async{
+      routes.add('${r.method} ${r.url.path}');expect(r.url.origin,'https://nai.langbai.cc');expect(r.headers['Authorization'],'Bearer relay-B');
+      if(r.url.path.endsWith('/encode-vibe'))return http.Response('',502);
+      if(r.url.path.endsWith('/result')){
+        expect(r.url.queryParameters['key'],matches(RegExp(r'^[0-9a-f]{64}$')));
+        if(routes.length==2)return http.Response('{"status":"dispatched"}',202,headers:{'content-type':'application/json','retry-after':'0'});
+        return http.Response.bytes([1,2,3],200,headers:{'content-type':'application/binary'});
+      }
+      expect(jsonDecode(r.body)['parameters']['reference_image_multiple'],['AQID']);
+      return http.Response.bytes(png,200);
+    }));
+    await api.generate('relay-B',AppSettings(),GenerateParams(model:'nai-diffusion-4-5-full'),GenerateExtras(vibeImages:[VibeTransferItem(base64:base64Encode(png))]));
+    expect(routes,['POST /ai/encode-vibe','GET /ai/encode-vibe/result','GET /ai/encode-vibe/result','POST /ai/generate-image']);
+  });
 }

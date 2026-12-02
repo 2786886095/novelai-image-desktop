@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+For the Langbai relay, the studio recovers timed-out Vibe encodings without resubmitting the paid request. You can cancel the wait.
+
 The desktop prompt editor has a labeled Find button below the text. In narrow panels, the search field and match navigation use separate rows.
 
 In image-to-image mode, choose custom character positioning to drag each marker over a translucent view of the source image.
