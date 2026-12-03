@@ -10,7 +10,7 @@ void main() {
       final modes = {'watercolor': mode};
       final batches = [
         drawArtistRecipes(
-            pool: [ArtistTagRecord(1, 'fixture', 100)],
+            pool: const [ArtistTagRecord(1, 'fixture', 100)],
             count: 4,
             drawSeed: 4,
             customTagPool: pool,
