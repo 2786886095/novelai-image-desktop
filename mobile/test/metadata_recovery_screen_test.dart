@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,6 +41,7 @@ void main() {
     final image = File('${Directory.current.parent.path}/shared/official-image-metadata-fixtures/rgba-8-plain.png');
     final state = AppState(storage: _SnapshotStorage(image));
     addTearDown(state.dispose);
+    SharedPreferences.setMockInitialValues({});
     final reader = _SelectionReader();
     await tester.pumpWidget(ChangeNotifierProvider.value(value: state,
         child: MaterialApp(home: MetadataInspectorScreen(onBack: () {}, onOpenGenerate: () {}, recoveryReader: reader))));
