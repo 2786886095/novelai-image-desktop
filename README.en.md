@@ -1,6 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
 Mobile remembers which image metadata fields you confirmed. On desktop and mobile, applying the model without Effort preserves the current tier.
+On mobile, switch selected style tags to random or always included without losing their custom weights.
 
 For the Langbai relay, the studio recovers timed-out Vibe encodings without resubmitting the paid request. You can cancel the wait.
 
