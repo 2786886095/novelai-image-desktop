@@ -118,7 +118,7 @@
   outline-offset: -3px !important;
 }
 .prompt-find-toggle {position:absolute;left:7px;bottom:6px;z-index:2;cursor:pointer;}
-.prompt-editor:has(.prompt-finder) .prompt-toolbar-dock,.prompt-ac-wrap[data-finding=true] > textarea {display:none!important;}
+.prompt-editor:has(.prompt-finder) .prompt-toolbar-dock {display:none!important;}
 /* The editable text and its tools own separate rows. Keep the user's saved editor height. */
 html .prompt-editor {
   --prompt-footer-height: 42px;
@@ -153,15 +153,11 @@ html .prompt-editor .prompt-toolbar-dock[data-open=true] {
 }
 @container(max-width:280px){html .prompt-editor .prompt-toolbar-dock[data-open=true]{min-height:80px;}}
 @media(pointer:coarse){html .prompt-editor .prompt-toolbar-dock[data-open=true]{min-height:88px;}}
-html .prompt-editor:has(.prompt-finder) {padding-bottom:0;}
-html .prompt-editor:has(.prompt-finder) .prompt-resize-handle {display:none;}
-.prompt-finder {
-  box-sizing:border-box;display:flex;flex-direction:column;
-  height:max(172px,calc(var(--prompt-body-height,180px) + var(--prompt-footer-height,42px) + 14px));
-}
+.prompt-ac-wrap[data-finding=true] {display:flex;flex-direction:column;}
+.prompt-finder {order:1;min-width:0;}
 .prompt-find-bar {
-  display:flex;align-items:center;gap:8px;flex:none;padding:8px;
-  border-bottom:1px solid var(--border);background:var(--bg-subtle);
+  display:flex;align-items:center;gap:6px;flex:none;padding:4px 8px;
+  border-top:1px solid var(--border);background:var(--bg-subtle);
   border-radius:var(--radius-md) var(--radius-md) 0 0;
 }
 .prompt-find-field {
@@ -186,9 +182,12 @@ html .prompt-find-bar .prompt-find-field input {
 .prompt-find-actions button:focus-visible,.prompt-find-toggle:focus-visible {outline:2px solid var(--accent);outline-offset:-2px;}
 .prompt-find-actions button:disabled {color:var(--text-muted);opacity:.5;cursor:default;}
 .prompt-find-previous {transform:rotate(180deg);}
-.prompt-find-preview {flex:1;min-height:0;max-height:none;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:10px 12px;line-height:1.6;}
-.prompt-find-preview mark {color:#321f00;background:#ffda81;border-radius:3px;}
-@container(max-width:385px) {
+.prompt-find-preview {
+  position:absolute;box-sizing:border-box;overflow:hidden;pointer-events:none;user-select:none;
+  color:transparent;z-index:1;margin:0;border:0;
+}
+html .prompt-find-preview mark {color:transparent;background:rgba(255,170,0,.36);padding:0;font:inherit;}
+@container(max-width:245px) {
   .prompt-find-bar {display:grid;grid-template-columns:minmax(0,1fr);gap:3px;padding-bottom:4px;}
   .prompt-find-actions small {margin-inline-end:auto;}
 }

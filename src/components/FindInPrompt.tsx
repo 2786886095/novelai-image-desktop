@@ -14,29 +14,53 @@ export function promptMatches(value:string,q:string){
  const literal=q.replace(/[.*+?^\${}()|[\]\\]/g,'\\$&');
  return Array.from(value.matchAll(new RegExp(literal,'giu')),m=>[m.index!,m.index!+m[0].length] as const);
 }
-export function FindInPrompt({value,language,seed,onClose}:{value:string;language:string;seed:string;onClose:(range?:readonly [number,number])=>void}){
+type FindProps={value:string;language:string;seed:string;editor:React.RefObject<HTMLTextAreaElement|null>;onClose:()=>void};
+export function FindInPrompt({value,language,seed,onClose,editor}:FindProps){
  const t=labels[language]??labels['en-US'];
- const [q,setQ]=useState(seed),[cursor,setCursor]=useState(0);
+ const [q,setQ]=useState(seed);
  const matches=useMemo(()=>promptMatches(value,q),[value,q]);
+ const [cursor,setCursor]=useState(()=>Math.max(0,matches.findIndex(([a,b])=>a===editor.current?.selectionStart&&b===editor.current?.selectionEnd)));
  const i=Math.min(cursor,Math.max(0,matches.length-1)),range=matches[i];
  const box=useRef<HTMLDivElement>(null),mark=useRef<HTMLElement>(null);
- useLayoutEffect(()=>{if(box.current&&mark.current){
-   const a=box.current.getBoundingClientRect(),b=mark.current.getBoundingClientRect();
-   if(b.top<a.top||b.bottom>a.bottom)box.current.scrollTop+=b.top-a.top-a.height/3;
- }},[i,q,value]);
- function move(d:number){if(matches.length)setCursor((i+d+matches.length)%matches.length);}
+ const reveal=useRef(true);
+ // The real textarea owns the caret, IME, undo and scroll. The mirror only paints ink.
+ useLayoutEffect(()=>{
+   const ta=editor.current, layer=box.current;
+   if(!ta||!layer)return;
+   const scroll=()=>{layer.scrollTop=ta.scrollTop;layer.scrollLeft=ta.scrollLeft;};
+   const layout=()=>{
+     const cs=getComputedStyle(ta);
+     for(const prop of ['font-family','font-size','font-weight','font-style','line-height','letter-spacing','word-spacing','text-indent','text-transform','tab-size','direction','text-align','white-space','overflow-wrap','word-break','padding-top','padding-right','padding-bottom','padding-left'])
+       layer.style.setProperty(prop,cs.getPropertyValue(prop));
+     Object.assign(layer.style,{top:ta.offsetTop+ta.clientTop+'px',left:ta.offsetLeft+ta.clientLeft+'px',width:ta.clientWidth+'px',height:ta.clientHeight+'px'});
+     scroll();
+   };
+   layout();const ro=new ResizeObserver(layout);ro.observe(ta);
+   ta.addEventListener('scroll',scroll);return ()=>{ro.disconnect();ta.removeEventListener('scroll',scroll);};
+ },[editor]);
+ useLayoutEffect(()=>{
+   if(!reveal.current)return;
+   reveal.current=false;
+   const ta=editor.current,layer=box.current,hit=mark.current;
+   if(!ta||!layer||!range||!hit)return;
+   ta.setSelectionRange(...range);
+   const a=layer.getBoundingClientRect(),b=hit.getBoundingClientRect();
+   if(b.top<a.top||b.bottom>a.bottom)ta.scrollTop+=b.top-a.top-a.height/3;
+   layer.scrollTop=ta.scrollTop;
+ });
+ function move(d:number){if(matches.length){reveal.current=true;setCursor((i+d+matches.length)%matches.length);}}
  return <div className="prompt-finder" onKeyDown={e=>{
    if(e.nativeEvent.isComposing)return;
-   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onClose(range);}
+   if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onClose();}
  }}>
  <div className="prompt-find-bar" role="search" aria-label={t[0]}>
  <div className="prompt-find-field"><Icon name="search"/>
- <input autoFocus aria-label={t[0]} placeholder={t[0]} value={q} onFocus={e=>e.target.select()} onChange={e=>{setQ(e.target.value);setCursor(0);}} onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==='Enter'){e.preventDefault();e.stopPropagation();move(e.shiftKey?-1:1);}}}/>
+ <input autoFocus aria-label={t[0]} placeholder={t[0]} value={q} onFocus={e=>e.target.select()} onChange={e=>{reveal.current=true;setQ(e.target.value);setCursor(0);}} onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==='Enter'){e.preventDefault();e.stopPropagation();move(e.shiftKey?-1:1);}}}/>
  </div>
  <div className="prompt-find-actions"><small role="status" aria-atomic="true">{q?(range?(i+1)+'/'+matches.length:t[4]):''}</small>
  {[-1,1].map((d,k)=><button type="button" key={d} title={t[k+1]} aria-label={t[k+1]} disabled={matches.length<2} onClick={()=>move(d)}><Icon name="chevronDown" className={k?undefined:"prompt-find-previous"}/></button>)}
- <button type="button" aria-label={t[3]} title={t[3]} onClick={()=>onClose(range)}><Icon name="close"/></button></div></div>
- <div ref={box} className="prompt-find-preview">{range?<>{value.slice(0,range[0])}<mark ref={mark}>{value.slice(...range)}</mark>{value.slice(range[1])}</>:value}</div></div>;
+ <button type="button" aria-label={t[3]} title={t[3]} onClick={()=>onClose()}><Icon name="close"/></button></div></div>
+ <div ref={box} aria-hidden="true" className="prompt-find-preview">{range?<>{value.slice(0,range[0])}<mark ref={mark}>{value.slice(...range)}</mark>{value.slice(range[1])}</>:value}{'\u200b'}</div></div>;
 }
 export function PromptFindButton({language,onClick}:{language:string;onClick:()=>void}){
  const label=(labels[language]??labels['en-US'])[0];

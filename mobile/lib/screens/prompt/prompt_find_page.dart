@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 
 const _labels = {
   'zh-CN': ['在当前提示词中查找', '上一处', '下一处', '返回编辑', '没有匹配项'],
@@ -17,84 +16,144 @@ const _labels = {
 List<String> findPromptLabels(String language) =>
     _labels[language] ?? _labels['en-US']!;
 
+// Paint the active hit without replacing EditableText or moving the IME caret.
+class _HighlightController extends TextEditingController {
+  TextRange? hit;
+  @override
+  TextSpan buildTextSpan(
+      {required BuildContext context,
+      TextStyle? style,
+      required bool withComposing}) {
+    final h = hit;
+    if (h == null ||
+        h.end > text.length ||
+        (withComposing &&
+            value.isComposingRangeValid &&
+            !value.composing.isCollapsed)) {
+      return super.buildTextSpan(
+          context: context, style: style, withComposing: withComposing);
+    }
+    final colors = Theme.of(context).colorScheme;
+    return TextSpan(style: style, children: [
+      TextSpan(text: text.substring(0, h.start)),
+      TextSpan(
+          text: h.textInside(text),
+          style: TextStyle(
+              backgroundColor: colors.tertiaryContainer,
+              color: colors.onTertiaryContainer)),
+      TextSpan(text: text.substring(h.end)),
+    ]);
+  }
+
+  void highlight(TextRange? next) {
+    if (next != hit) {
+      hit = next;
+      notifyListeners();
+    }
+  }
+}
+
 class PromptFindPage extends StatefulWidget {
-  final String value, language, seed;
+  final String language, seed;
+  final TextEditingController owner;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<TextSelection> onSelection;
   const PromptFindPage(
-      {super.key, required this.value, required this.language, this.seed = ''});
+      {super.key,
+      required this.owner,
+      required this.onSelection,
+      required this.language,
+      required this.onChanged,
+      this.seed = ''});
   @override
   State<PromptFindPage> createState() => _PromptFindState();
 }
 
 class _PromptFindState extends State<PromptFindPage> {
   late final _query = TextEditingController(text: widget.seed);
-  final _scroll = ScrollController();
-  final _paragraph = GlobalKey();
+  late final _body = _HighlightController()..value = widget.owner.value;
+  final _field = GlobalKey();
   List<RegExpMatch> _matches = [];
   int _i = 0;
-  void _find(String q) {
+  void _refresh({bool navigate = false, TextSelection? initial}) {
+    final q = _query.text;
     _matches = q.isEmpty
         ? []
         : RegExp(RegExp.escape(q), caseSensitive: false, unicode: true)
-            .allMatches(widget.value)
+            .allMatches(_body.text)
             .toList();
-    _i = 0;
-    _reveal();
+    if (initial != null) {
+      _i = _matches
+          .indexWhere((m) => m.start == initial.start && m.end == initial.end);
+    }
+    _i = _matches.isEmpty ? 0 : _i.clamp(0, _matches.length - 1);
+    _highlight(navigate);
+  }
+
+  void _highlight(bool navigate) {
+    final m = _matches.isEmpty ? null : _matches[_i];
+    final hit = m == null
+        ? null
+        : TextSelection(baseOffset: m.start, extentOffset: m.end);
+    _body.highlight(hit);
+    if (navigate && hit != null) {
+      _body.selection = hit;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _body.selection != hit) return;
+        void reveal(Element e) {
+          if (e is StatefulElement && e.state is EditableTextState) {
+            (e.state as EditableTextState).bringIntoView(hit.extent);
+          } else {
+            e.visitChildren(reveal);
+          }
+        }
+
+        _field.currentContext?.visitChildElements(reveal);
+      });
+    }
+  }
+
+  void _rememberCaret() => widget.onSelection(_body.selection);
+
+  void _externalChange() {
+    if (widget.owner.text == _body.text) return;
+    _body.value = widget.owner.value;
+    setState(() => _refresh());
   }
 
   @override
   void initState() {
     super.initState();
-    _find(widget.seed);
-  }
-
-  void _reveal() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _matches.isEmpty || !_scroll.hasClients) return;
-      final p = _paragraph.currentContext?.findRenderObject();
-      if (p is! RenderParagraph) return;
-      final m = _matches[_i];
-      final boxes = p.getBoxesForSelection(
-          TextSelection(baseOffset: m.start, extentOffset: m.end));
-      if (boxes.isEmpty) return;
-      final pos = _scroll.position;
-      if (boxes.first.top < pos.pixels ||
-          boxes.last.bottom > pos.pixels + pos.viewportDimension) {
-        _scroll.jumpTo((boxes.first.top - pos.viewportDimension / 3)
-            .clamp(0.0, pos.maxScrollExtent)
-            .toDouble());
-      }
-    });
-  }
-
-  void _move(int d) {
-    if (_matches.isEmpty) return;
-    setState(() => _i = (_i + d) % _matches.length);
-    _reveal();
+    _body.addListener(_rememberCaret);
+    widget.owner.addListener(_externalChange);
+    _refresh(navigate: true, initial: widget.owner.selection);
   }
 
   @override
   void dispose() {
+    widget.owner.removeListener(_externalChange);
+    _body.dispose();
     _query.dispose();
-    _scroll.dispose();
     super.dispose();
+  }
+
+  void _move(int delta) {
+    if (_matches.isEmpty) return;
+    setState(() {
+      _i = (_i + delta) % _matches.length;
+      _highlight(true);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final t = findPromptLabels(widget.language),
-        m = _matches.isEmpty ? null : _matches[_i];
-    final colors = Theme.of(context).colorScheme;
+    final t = findPromptLabels(widget.language);
     return Scaffold(
         appBar: AppBar(title: Text(t[0]), actions: [
           IconButton(
               tooltip: t[3],
               icon: const Icon(Icons.check),
-              onPressed: () => Navigator.pop(
-                  context,
-                  m == null
-                      ? null
-                      : TextSelection(
-                          baseOffset: m.start, extentOffset: m.end)))
+              onPressed: () => Navigator.pop(context, _body.selection)),
         ]),
         body: SafeArea(
             child: Padding(
@@ -108,56 +167,41 @@ class _PromptFindState extends State<PromptFindPage> {
                           labelText: t[0]),
                       textInputAction: TextInputAction.next,
                       onEditingComplete: () => _move(1),
-                      onChanged: (q) => setState(() => _find(q))),
-                  Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      onChanged: (_) => setState(() {
+                            _i = 0;
+                            _refresh(navigate: true);
+                          })),
+                  Row(children: [
                     Expanded(
                         child: Semantics(
                             liveRegion: true,
                             child: Text(_query.text.isEmpty
                                 ? ''
-                                : m == null
+                                : _matches.isEmpty
                                     ? t[4]
                                     : '${_i + 1}/${_matches.length}'))),
                     IconButton(
                         tooltip: t[1],
-                        onPressed: m == null ? null : () => _move(-1),
+                        onPressed: _matches.length < 2 ? null : () => _move(-1),
                         icon: const Icon(Icons.keyboard_arrow_up)),
                     IconButton(
                         tooltip: t[2],
-                        onPressed: m == null ? null : () => _move(1),
-                        icon: const Icon(Icons.keyboard_arrow_down)),
+                        onPressed: _matches.length < 2 ? null : () => _move(1),
+                        icon: const Icon(Icons.keyboard_arrow_down))
                   ]),
                   Expanded(
-                      child: SingleChildScrollView(
-                          controller: _scroll,
-                          child: Align(
-                              alignment: Alignment.topLeft,
-                              child: RichText(
-                                  key: _paragraph,
-                                  textScaler: MediaQuery.textScalerOf(context),
-                                  text: TextSpan(
-                                      style:
-                                          Theme.of(context).textTheme.bodyLarge,
-                                      children: m == null
-                                          ? [TextSpan(text: widget.value)]
-                                          : [
-                                              TextSpan(
-                                                  text: widget.value
-                                                      .substring(0, m.start)),
-                                              TextSpan(
-                                                  text: widget.value.substring(
-                                                      m.start, m.end),
-                                                  style: TextStyle(
-                                                      color: colors
-                                                          .onTertiaryContainer,
-                                                      backgroundColor: colors
-                                                          .tertiaryContainer,
-                                                      fontWeight:
-                                                          FontWeight.bold)),
-                                              TextSpan(
-                                                  text: widget.value
-                                                      .substring(m.end)),
-                                            ]))))),
+                      child: TextField(
+                          key: _field,
+                          controller: _body,
+                          expands: true,
+                          minLines: null,
+                          maxLines: null,
+                          textAlignVertical: TextAlignVertical.top,
+                          onChanged: (v) {
+                            widget.owner.value = _body.value;
+                            widget.onChanged(v);
+                            setState(() => _refresh());
+                          }))
                 ]))));
   }
 }

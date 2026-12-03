@@ -236,17 +236,22 @@ class _AndroidPromptEditorPageState extends State<AndroidPromptEditorPage> {
   Future<void> _findInPrompt() async {
     final snapshot = widget.controller.text;
     final selected = widget.controller.selection;
+    var lastSelection = selected;
     final result = await _routes.wait(Navigator.push<TextSelection>(context,
       MaterialPageRoute(builder: (c) => _routes.registerTool(c, PromptFindPage(
-        value: snapshot, language: widget.language,
+        owner: widget.controller, onChanged: widget.onChanged, language: widget.language,
+        onSelection: (s) => lastSelection = s,
         seed: selected.isValid && selected.end <= snapshot.length ? selected.textInside(snapshot) : '',
       )))));
-    if (!mounted || !widget.ownerAlive() || result == null || widget.controller.text != snapshot) return;
+    if (!mounted || _routes.isClosed || !widget.ownerAlive()) return;
+    final caret = result ?? lastSelection;
+    final edited = widget.controller.text;
+    if(!caret.isValid || caret.end > edited.length) return;
     setState(() => _tags = false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.ownerAlive() || widget.controller.text != snapshot) return;
+      if (!mounted || !widget.ownerAlive() || widget.controller.text != edited) return;
       _focus.requestFocus();
-      widget.controller.selection = result;
+      widget.controller.selection = caret;
     });
   }
 

@@ -503,7 +503,7 @@ function PromptTextarea({
   function handleChange(e: React.ChangeEvent<HTMLTextAreaElement>) {
     const text=e.target.value,cursor=e.target.selectionStart??text.length;
     onChange(text);clearSuggestions();setActiveIdx(0);
-    if(!enabled||readOnly||composingRef.current)return;
+    if(!enabled||readOnly||composingRef.current||findSeed!==null)return;
     const {word}=wordAtCursor(text,cursor);
     if(!word)return;
     queryRef.current={text,cursor,word};
@@ -543,13 +543,18 @@ function PromptTextarea({
     requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(pos, pos); });
   }
 
+  function closeFinder(){
+    setFindSeed(null);taRef.current?.focus({preventScroll:true});
+  }
   function openFinder(){
+    if(findSeed!==null){taRef.current?.parentElement?.querySelector<HTMLInputElement>('.prompt-find-field input')?.focus();return;}
     const ta=taRef.current;
     clearSuggestions();setFindSeed(ta?ta.value.slice(ta.selectionStart,ta.selectionEnd):'');
   }
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || composingRef.current) return;
     if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==="f"){e.preventDefault();e.stopPropagation();openFinder();return;}
+    if(findSeed!==null&&e.key==="Escape"){e.preventDefault();e.stopPropagation();closeFinder();return;}
     if(result&&e.key==="Escape"){e.preventDefault();e.stopPropagation();clearSuggestions();return;}
     if(!suggestions.length)return;
     if(e.altKey&&e.code==="KeyG"&&pageInputRef.current){
@@ -564,9 +569,7 @@ function PromptTextarea({
 
   return (
     <div className="prompt-ac-wrap" data-finding={findSeed!==null}>
-      {findSeed===null?<PromptFindButton language={normalizeAppLanguage(language)} onClick={openFinder}/>:<FindInPrompt value={value} seed={findSeed} language={normalizeAppLanguage(language)} onClose={range=>{
-        setFindSeed(null);requestAnimationFrame(()=>{const ta=taRef.current;if(!ta)return;ta.focus({preventScroll:true});if(range)ta.setSelectionRange(...range);});
-      }}/>}
+      {findSeed===null?<PromptFindButton language={normalizeAppLanguage(language)} onClick={openFinder}/>:<FindInPrompt value={value} seed={findSeed} language={normalizeAppLanguage(language)} editor={taRef} onClose={closeFinder}/>}
       <textarea readOnly={readOnly}
         ref={taRef}
         className={clsx("prompt-box", className)}
