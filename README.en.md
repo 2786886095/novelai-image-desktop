@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Edit the prompt while Find is open on desktop and mobile. Match counts update as you type, and closing Find keeps your editing position.
+
 Mobile remembers which image metadata fields you confirmed. On desktop and mobile, applying the model without Effort preserves the current tier.
 On mobile, switch selected style tags to random or always included without losing their custom weights.
 
