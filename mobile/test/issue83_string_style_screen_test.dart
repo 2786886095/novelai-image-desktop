@@ -36,6 +36,19 @@ void main() {
    await reveal(tester,library);await tester.tap(find.descendant(of:library,matching:find.byType(ListTile)).first);await tester.pumpAndSettle();
   }
   await mount();await expand();
+  final prefsBefore=await SharedPreferences.getInstance();
+  for(final mode in ['random','always']){
+   final button=find.byKey(ValueKey('artist-string-bulk-$mode'));
+   await reveal(tester,button);await tester.tap(button);await tester.pumpAndSettle();
+   expect(jsonDecode(prefsBefore.getString('v5_artist_draw_v1_styleTagModes')!)['watercolor'],mode);
+  }
+  final edit=find.byTooltip('固定权重（留空则随机）');await reveal(tester,edit);
+  await tester.tap(edit);await tester.pumpAndSettle();
+  final dialog=find.byType(AlertDialog);
+  await tester.enterText(find.descendant(of:dialog,matching:find.byType(TextFormField)),'1.65');
+  await tester.pumpAndSettle();
+  await tester.tap(find.descendant(of:dialog,matching:find.byType(FilledButton)));await tester.pumpAndSettle();
+  expect(jsonDecode(prefsBefore.getString('v5_artist_draw_v1_styleWeights')!)['watercolor'],1.65);
   final minField=find.byKey(const ValueKey('artist-string-style-min')),maxField=find.byKey(const ValueKey('artist-string-style-max'));
   expect(tester.widget<TextField>(minField).enabled,false);
   final random=find.widgetWithText(ChoiceChip,'随机加入');await reveal(tester,random);await tester.tap(random);await tester.pumpAndSettle();
@@ -53,6 +66,7 @@ void main() {
   }); }
   await tester.pumpWidget(const SizedBox());await mount();await expand();
   expect(tester.widget<TextField>(minField).controller!.text,'0');expect(tester.widget<TextField>(maxField).controller!.text,'0');
+  expect(find.text('1.65::watercolor ::'),findsOneWidget);
   expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip,'随机加入')).selected,true);
   expect(find.text('每串随机抽取数量'),findsOneWidget);expect(tester.takeException(),isNull);
   // Only local reroll. No generation button or network endpoint is called.

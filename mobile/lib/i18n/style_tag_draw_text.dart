@@ -1,6 +1,9 @@
 import 'app_locales.dart';
 String styleTagDrawText(String language,String key) {
  const values=<String,List<String>>{
+  "allRandom": ["全部随机","全部隨機","Set all to random","すべてランダム","모두 무작위"],
+  "allAlways": ["全部固定（每串必加）","全部固定（每串必加）","Always include all","すべて毎回追加","모두 항상 추가"],
+  "weight": ["固定权重（留空则随机）","固定權重（留空則隨機）","Fixed weight (blank for random)","固定の重み（空欄でランダム）","고정 가중치 (비우면 무작위)"],
   "range": [
     "每串随机抽取数量",
     "每串隨機抽取數量",

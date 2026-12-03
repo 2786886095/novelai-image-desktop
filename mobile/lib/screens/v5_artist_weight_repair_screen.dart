@@ -562,6 +562,23 @@ class _V5ArtistWeightRepairScreenState
   final _minRandomStyleTags=TextEditingController(text:'1');
   final _maxRandomStyleTags=TextEditingController(text:'3');
   final Map<String,String> _drawStyleTagModes={};
+  final Map<String,double> _drawStyleWeights={};
+  Future<void> _editStyleWeight(String tag) async {
+    final key=tag.toLowerCase();var draft=_drawStyleWeights[key]?.toString()??'';
+    final value=await showDialog<String>(context:context,builder:(dialog)=>StatefulBuilder(builder:(context,refresh){
+      final t=MaterialLocalizations.of(context);
+      return AlertDialog(title:Text(tag),content:TextFormField(initialValue:draft,autofocus:true,
+        keyboardType:const TextInputType.numberWithOptions(decimal:true,signed:true),
+        decoration:InputDecoration(labelText:_styleText('weight')),onChanged:(v)=>refresh(()=>draft=v.trim())),
+        actions:[TextButton(onPressed:()=>Navigator.pop(dialog),child:Text(t.cancelButtonLabel)),
+          FilledButton(onPressed:draft.isEmpty||double.tryParse(draft)?.isFinite==true?()=>Navigator.pop(dialog,draft):null,child:Text(t.okButtonLabel))]);
+    }));
+    if(value==null||!mounted||_running||!_drawStyleTags.contains(tag))return;
+    setState((){
+      if(value.isEmpty){_drawStyleWeights.remove(key);}else{_drawStyleWeights[key]=double.parse(value);}
+      _batchReady=false;
+    });_saveDrawState();
+  }
   String _styleText(String key)=>styleTagDrawText(context.read<AppState>().settings.language,key);
   void _commitStyleTagCounts() {
     setState(() {
@@ -722,6 +739,10 @@ class _V5ArtistWeightRepairScreenState
     _minRandomStyleTags.text='${normalizeRandomCustomTagCount(prefs.getInt('${prefix}minRandomStyleTags'),fallback:1)}';
     _maxRandomStyleTags.text='${normalizeRandomCustomTagCount(prefs.getInt('${prefix}maxRandomStyleTags'),fallback:3)}';
     try {
+      final weights=jsonDecode(prefs.getString('${prefix}styleWeights')??'{}');
+      if(weights is Map){for(final tag in _drawStyleTags){final n=weights[tag.toLowerCase()];if(n is num&&n.isFinite)_drawStyleWeights[tag.toLowerCase()]=n.toDouble();}}
+    } catch (_) { /* No saved explicit weights. */ }
+    try {
       final modes=jsonDecode(prefs.getString('${prefix}styleTagModes')??'{}');
       if(modes is Map) {
         for(final tag in _drawStyleTags) {
@@ -819,6 +840,7 @@ class _V5ArtistWeightRepairScreenState
     await prefs.setInt('${prefix}minRandomStyleTags',normalizeRandomCustomTagCount(_minRandomStyleTags.text,fallback:1));
     await prefs.setInt('${prefix}maxRandomStyleTags',normalizeRandomCustomTagCount(_maxRandomStyleTags.text,fallback:3));
     await prefs.setString('${prefix}styleTagModes',jsonEncode(_drawStyleTagModes));
+    await prefs.setString('${prefix}styleWeights',jsonEncode(_drawStyleWeights));
     _generationParams.negativePrompt = _negativePrompt.text;
     await prefs.setString(
         '${prefix}generationParams', jsonEncode(_generationParams.toJson()));
@@ -974,7 +996,7 @@ class _V5ArtistWeightRepairScreenState
       minWeight: double.tryParse(_minWeight.text) ?? .2,
       maxWeight: double.tryParse(_maxWeight.text) ?? 1.2,
       drawSeed: _freshSeed(),
-      customTagPool:_drawStyleTags.join(', '), customTagModes:_drawStyleTagModes,
+      customTagPool:_drawStyleTags.map((tag){final w=_drawStyleWeights[tag.toLowerCase()];return w==null?tag:'$w::$tag ::';}).join(', '), customTagModes:_drawStyleTagModes,
       minRandomCustomTags:normalizeRandomCustomTagCount(_minRandomStyleTags.text,fallback:1),
       maxRandomCustomTags:normalizeRandomCustomTagCount(_maxRandomStyleTags.text,fallback:3),
       weightDistribution: _weightControlMode == WeightControlMode.advanced
@@ -1017,9 +1039,20 @@ class _V5ArtistWeightRepairScreenState
         subtitle: Text(_styleText('selected').replaceAll('{count}','${_drawStyleTags.length}')),
         childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
         children: [
+          if(_drawStyleTags.isNotEmpty) Wrap(spacing:8,children:[
+            for(final mode in ['random','always']) OutlinedButton(
+              key:ValueKey('artist-string-bulk-$mode'),
+              onPressed:_running?null:(){setState((){
+                for(final tag in _drawStyleTags){_drawStyleTagModes[tag.toLowerCase()]=mode;}
+                _batchReady=false;
+              });_saveDrawState();},child:Text(_styleText(mode=='random'?'allRandom':'allAlways'))),
+          ]),
           if(_drawStyleTags.isNotEmpty) SizedBox(height:min(176.0,_drawStyleTags.length*96.0),child:ListView(
             primary:false,children:_drawStyleTags.map((tag)=>Padding(padding:const EdgeInsets.only(bottom:6),child:Column(
-              crossAxisAlignment:CrossAxisAlignment.start,children:[Text(tag,maxLines:1,overflow:TextOverflow.ellipsis),
+              crossAxisAlignment:CrossAxisAlignment.start,children:[Row(children:[
+                Expanded(child:Text(_drawStyleWeights.containsKey(tag.toLowerCase())?'${_drawStyleWeights[tag.toLowerCase()]}::$tag ::':tag,maxLines:1,overflow:TextOverflow.ellipsis)),
+                IconButton(tooltip:_styleText('weight'),onPressed:_running?null:()=>_editStyleWeight(tag),icon:const Icon(Icons.edit_outlined,size:18)),
+              ]),
               Wrap(spacing:8,children:[
                 ChoiceChip(label:Text(_styleText('always')),selected:_drawStyleTagModes[tag.toLowerCase()]!='random',onSelected:_running?null:(_){setState((){_drawStyleTagModes[tag.toLowerCase()]='always';_batchReady=false;});_saveDrawState();}),
                 ChoiceChip(label:Text(_styleText('random')),selected:_drawStyleTagModes[tag.toLowerCase()]=='random',onSelected:_running?null:(_){setState((){_drawStyleTagModes[tag.toLowerCase()]='random';_batchReady=false;});_saveDrawState();}),
@@ -1104,6 +1137,7 @@ class _V5ArtistWeightRepairScreenState
                             if (selected) {
                               _drawStyleTags.remove(entry.tag);
                               _drawStyleTagModes.remove(entry.tag.toLowerCase());
+                              _drawStyleWeights.remove(entry.tag.toLowerCase());
                             } else {
                               _drawStyleTags.add(entry.tag);
                             }

@@ -61,7 +61,7 @@ void main() {
    'artist_lab_random_v1_poolSource':'online', 'artist_lab_random_v1_wholePool':true,
    'artist_lab_random_v1_fixedArtistCount':true,'artist_lab_random_v1_minArtists':4,
    'artist_lab_random_v1_maxArtists':7,'artist_lab_random_v1_count':3,
-   'artist_lab_random_v1_customTags':'tag_a, tag_b, tag_c',
+   'artist_lab_random_v1_customTags':'1.65::tag_a ::, tag_b, tag_c',
    'artist_lab_random_v1_customTagModes':jsonEncode({'tag_a':'random','tag_b':'random','tag_c':'random'}),
    'artist_lab_random_v1_minRandomCustomTags':0,'artist_lab_random_v1_maxRandomCustomTags':0,
   });
@@ -90,6 +90,14 @@ void main() {
   // Expand the selected-style library and exercise the actual commit path.
   final library=find.byWidgetPredicate((w)=>w is ExpansionTile && w.key.toString().contains('random-artist-style-tag-library')).first;
   await reveal(tester,library);await tester.tap(find.descendant(of:library,matching:find.byType(ListTile)).first);await tester.pumpAndSettle();
+  for(final mode in ['always','random']){
+   final button=find.widgetWithText(OutlinedButton,mode=='always'?'全部固定（每串必加）':'全部随机');
+   await reveal(tester,button);await tester.tap(button);await tester.pumpAndSettle();
+   final prefs=await SharedPreferences.getInstance();
+   expect(jsonDecode(prefs.getString('artist_lab_random_v1_customTagModes')!),{'tag_a':mode,'tag_b':mode,'tag_c':mode});
+   expect(prefs.getString('artist_lab_random_v1_customTags'),contains('1.65::tag_a ::'));
+   expect(find.widgetWithText(InputChip,'1.65::tag_a ::'),findsOneWidget);
+  }
   final minField=find.byKey(const PageStorageKey<String>('artist-text-minRandomCustomTags'));
   final maxField=find.byKey(const PageStorageKey<String>('artist-text-maxRandomCustomTags'));
   await reveal(tester,minField);expect(tester.widget<TextField>(minField).controller!.text,'0');

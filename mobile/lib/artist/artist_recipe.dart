@@ -357,38 +357,29 @@ String fullArtistRecipePrompt(ArtistRecipe recipe, String basePrompt) {
       .join(', ');
 }
 
-List<String> parseCustomTagPoolValues(String input) {
-  final seen = <String>{};
-  return input
-      .replaceAll(RegExp(r'[\r\n；;、，]+'), ',')
-      .split(',')
-      .map((item) {
-        var value = item.trim();
-        final numeric = RegExp(
-          r'^[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*::\s*([\s\S]*?)\s*::\s*$',
-        ).firstMatch(value);
-        if (numeric != null) value = numeric.group(1)!.trim();
-        while (value.startsWith('::')) {
-          value = value.substring(2).trimLeft();
-        }
-        while (value.endsWith('::')) {
-          value = value.substring(0, value.length - 2).trimRight();
-        }
-        return value;
-      })
-      .where((item) => item.isNotEmpty)
-      .where((item) => seen.add(item.toLowerCase()))
-      .toList();
+/// Tag identity is the unweighted name. Preserve the original token separately
+/// so selecting another library entry cannot discard an explicit NAI weight.
+typedef CustomPoolTag = ({String name, String token, double? weight});
+final _customWeight = RegExp(r'^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*::\s*([\s\S]*?)\s*::\s*$');
+Map<String,CustomPoolTag> customPoolEntries(String input) {
+  final entries=<String,CustomPoolTag>{};
+  for(final raw in input.split(RegExp(r'[,\r\n；;、，]+'))){
+    final token=raw.trim(), m=_customWeight.firstMatch(token);
+    final tag=(m?.group(2)??token).replaceAll(RegExp(r'^(?:::\s*)+|(?:\s*::)+$'),'').trim();
+    if(tag.isEmpty)continue;
+    final weight=double.tryParse(m?.group(1)??'');
+    entries.putIfAbsent(tag.toLowerCase(),()=> (name:tag,token:token,weight:weight?.isFinite==true?weight:null));
+  }
+  return entries;
 }
-
+List<String> parseCustomTagPoolValues(String input) =>
+    [for(final e in customPoolEntries(input).values)e.name];
 String toggleCustomTagInPool(String input, String tag) {
-  final values = parseCustomTagPoolValues(input);
-  final target = tag.trim().toLowerCase();
-  final selected = values.any((value) => value.toLowerCase() == target);
-  final next = selected
-      ? values.where((value) => value.toLowerCase() != target).toList()
-      : [...values, tag.trim()];
-  return next.join(', ');
+  final entries=customPoolEntries(input), added=customPoolEntries(tag);
+  if(added.length!=1)return input;
+  final key=added.keys.single;
+  if(entries.remove(key)==null)entries[key]=added[key]!;
+  return entries.values.map((e)=>e.token).join(', ');
 }
 
 /// Match the desktop numeric editor: zero is valid, fractions round down and
@@ -476,7 +467,8 @@ List<ArtistRecipe> randomizeArtistWeights({
   if (source.isEmpty || count < 1) return const [];
   final random = Random(drawSeed);
   final ratio = variationPercent.clamp(0, 100) / 100;
-  final availableCustomTags = parseCustomTagPoolValues(customTagPool);
+  final entries = customPoolEntries(customTagPool);
+  final availableCustomTags = entries.values.map((e)=>e.name);
   final alwaysCustomTags = availableCustomTags
       .where((value) =>
           customTagModes[value.toLowerCase()]?.toLowerCase() != 'random')
@@ -507,7 +499,7 @@ List<ArtistRecipe> randomizeArtistWeights({
         .map((value) => StyleMutationTerm(
               'custom',
               value,
-              _randomWeight(random, customTagWeightBounds),
+              entries[value.toLowerCase()]?.weight ?? _randomWeight(random, customTagWeightBounds),
             ))
         .toList();
     tokens.addAll(
@@ -597,7 +589,8 @@ List<ArtistRecipe> drawArtistRecipes({
   final franchiseUpper = max(firstFranchiseCount, secondFranchiseCount);
   final franchiseWeightBounds =
       _normalizedWeightBounds(minFranchiseWeight, maxFranchiseWeight);
-  final availableCustomTags = parseCustomTagPoolValues(customTagPool);
+  final entries = customPoolEntries(customTagPool);
+  final availableCustomTags = entries.values.map((e)=>e.name);
   final alwaysCustomTags = availableCustomTags
       .where((value) =>
           customTagModes[value.toLowerCase()]?.toLowerCase() != 'random')
@@ -664,7 +657,7 @@ List<ArtistRecipe> drawArtistRecipes({
     }
     if (selectedCustomTags.isNotEmpty) {
       tokens.addAll(selectedCustomTags.map((value) =>
-          '${_number(_randomWeight(random, customTagWeightBounds))}::$value ::'));
+          '${_number(entries[value.toLowerCase()]?.weight ?? _randomWeight(random, customTagWeightBounds))}::$value ::'));
     }
     final auxiliaryTokens = auxiliary
         .split(RegExp(r'[,，]'))
