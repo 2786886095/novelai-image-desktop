@@ -12,6 +12,7 @@ import '../i18n/local_favorites_text.dart';
 import '../i18n/app_locales.dart';
 import '../services/local_favorites.dart';
 import '../state/app_state.dart';
+import '../widgets/image_import_sheet.dart';
 import '../ui/zoomable_image.dart';
 import '../ui/studio_dropdown.dart';
 import 'gallery_favorites_screen.dart';
@@ -163,9 +164,10 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
             icon: const Icon(Icons.auto_awesome),
             label: Text(localFavoritesText(language, 'apply')),
             onPressed: ImageFiles.keepVisible(files[current].path) ? () async {
-              await _run(() => this.context.read<AppState>()
-                  .importGenerationImage(files[current].path));
-              if (context.mounted && error == null) Navigator.pop(context);
+              final owner = this.context.read<AppState>();
+              final applied = await chooseImageImport(context, files[current].path,
+                  fixedUse: ImageImportUse.image, owner: owner);
+              if (applied && context.mounted) Navigator.pop(context);
             } : null),
         actionsBuilder: (context, current) => IconButton(
             tooltip: mobileUiTextFor(language, 'gallery.share'),
@@ -357,8 +359,7 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             IconButton(
                 tooltip: localFavoritesText(language, 'apply'),
-                onPressed: busy || !exists ? null : () => _run(() =>
-                    context.read<AppState>().importGenerationImage(file.path)),
+                onPressed: busy || !exists ? null : () => chooseImageImport(context, file.path, fixedUse: ImageImportUse.image),
                 icon: const Icon(Icons.auto_awesome)),
             IconButton(
                 tooltip: localFavoritesText(language, 'rename'),

@@ -266,6 +266,7 @@ _MetadataText _metadataTextFor(Object? language) {
 }
 
 const _importedEnglish = <String, String>{
+  'effort': 'Effort',
   'positivePrompt': 'Positive prompt',
   'negativePrompt': 'Negative prompt',
   'model': 'Model',
@@ -356,6 +357,7 @@ const _zhCnParameters = <String, String>{
   'Scheduler': '调度器',
   'Schedule type': '调度类型',
   'Noise schedule': '噪声调度',
+  'Effort': '生成档位',
   'Seed': '种子',
   'Seed mode': '种子模式',
   'Width': '宽度',
@@ -650,14 +652,16 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
       setState(() => _filePath = sourcePath ?? file!.path);
       final report = await _reader.read(bytes, mode: mode);
       if (!mounted || revision != _readRevision) return;
+      final selected = await app.storage.selectedMetadataFields({
+        ...report.imported.compatibleValuesByKey.keys,
+        if (report.characterCaptions.isNotEmpty) 'characters',
+      });
+      if (!mounted || revision != _readRevision) return;
       setState(() {
         _report = report;
         _selectedKeys
           ..clear()
-          ..addAll(report.imported.compatibleValuesByKey.keys);
-        if (report.characterCaptions.isNotEmpty) {
-          _selectedKeys.add('characters');
-        }
+          ..addAll(selected);
       });
     } catch (error) {
       if (mounted && revision == _readRevision) {
@@ -1041,7 +1045,7 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
                         const SizedBox(height: 14),
                         FilledButton.icon(
                           key: const ValueKey('metadata-apply-selected'),
-                          onPressed: _selectedKeys.isEmpty
+                          onPressed: state.busy || _selectedKeys.isEmpty
                               ? null
                               : () async {
                                   final revision = _readRevision, source = _sourcePath;
@@ -1053,8 +1057,10 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
                                     }
                                     if (!mounted || revision != _readRevision || source != _sourcePath || !identical(report, _report)) return;
                                   }
+                                  if (state.busy) return;
+                                  final keys = {..._selectedKeys};
                                   state.applyImportedMetadata(
-                                    report.imported.selecting(_selectedKeys),
+                                    report.imported.selecting(keys),
                                     characterCaptions:
                                         _selectedKeys.contains('characters')
                                             ? report.characterCaptions
@@ -1062,6 +1068,12 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
                                     exact: true,
                                     preserveMissing: true,
                                   );
+                                  try {
+                                    await state.storage.rememberMetadataFields(selectionKeys.toSet(), keys);
+                                  } catch (error) {
+                                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+                                    return;
+                                  }
                                   if (!context.mounted) return;
                                   ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(content: Text(text.applied)));

@@ -73,7 +73,8 @@ class PendingImageImport {
   final ImageMetadataReport metadata;
   final int revision;
   final Set<String> remembered;
-  PendingImageImport._(this.path, this.bytes, this.size, this.metadata, this.revision, this.remembered);
+  final bool explicitApply;
+  PendingImageImport._(this.path, this.bytes, this.size, this.metadata, this.revision, this.remembered, this.explicitApply);
 
   Map<String, Object> get fields => {
     ...metadata.imported.compatibleValuesByKey,
@@ -1496,22 +1497,25 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<PendingImageImport> previewImageImport(String path) async {
+  Future<PendingImageImport> previewImageImport(String path, {bool explicitApply = false}) async {
     if (busy) throw StateError('Cannot import during generation.');
     final revision = ++_workbenchLoadRevision;
     final bytes = await storage.readImage(path);
     final size = readImageDimensions(bytes);
     final report = inspectImageMetadata(await compute(parseImageTextMetadata, bytes));
-    final remembered = await storage.getImageImportFields();
+    final remembered = explicitApply
+        ? await storage.selectedMetadataFields({...report.imported.compatibleValuesByKey.keys,
+            if (report.characterCaptions.isNotEmpty) 'characters'})
+        : await storage.getImageImportFields();
     if (revision != _workbenchLoadRevision || busy) throw StateError('Image selection changed.');
-    return PendingImageImport._(path, bytes, size, report, revision, remembered);
+    return PendingImageImport._(path, bytes, size, report, revision, remembered, explicitApply);
   }
 
   bool canUseImportedImage(PendingImageImport image, ImageImportUse use, Set<String> selected) {
     if (busy || image.revision != _workbenchLoadRevision) return false;
     final keys = selected.intersection(image.fields.keys.toSet());
     final candidate = params.copy();
-    image.metadata.imported.selecting(keys, coupleModelEffort: false).applyTo(candidate);
+    image.metadata.imported.selecting(keys).applyTo(candidate);
     final model = candidate.normalized();
     final native = settings.imageProvider != 'openai-images' && settings.relayImageProtocol != 'openai-images';
     return switch(use) {
@@ -1553,14 +1557,16 @@ class AppState extends ChangeNotifier {
         break;
     }
     if (keys.isNotEmpty) {
-      applyImportedMetadata(report.imported.selecting(keys, coupleModelEffort: false),
+      applyImportedMetadata(report.imported.selecting(keys),
         characterCaptions: keys.contains('characters') ? report.characterCaptions : null,
         exact: true, preserveMissing: true);
     } else {
       notifyListeners();
       _scheduleGenerationQuote();
     }
-    if (available.isNotEmpty && !setEquals(saved, image.remembered)) {
+    if (image.explicitApply) {
+      await storage.rememberMetadataFields(available, keys);
+    } else if (available.isNotEmpty && !setEquals(saved, image.remembered)) {
       await storage.setImageImportFields(saved);
     }
   }

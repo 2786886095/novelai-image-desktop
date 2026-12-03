@@ -45,7 +45,8 @@ function objectValue(value: unknown): Record<string, unknown> | undefined {
 
 function modelToNai(value: unknown): NAIModel | undefined {
   if (typeof value !== "string") return undefined;
-  if (NAI_MODELS.some((item) => item.value === value)) return value as NAIModel;
+  const base = value.replace(/-medium(?=-inpainting$|$)/, "");
+  if (NAI_MODELS.some((item) => item.value === base)) return base as NAIModel;
   const name = value.toLowerCase();
   if (name.includes("furry") && name.includes("v3")) return "nai-diffusion-furry-3";
   if (name.includes("v5")) {

@@ -1,7 +1,7 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import sample from '../shared/fixtures/metadata-replay-v5.json';
 import {inspectImageMetadata} from './png-meta';
-import {metadataApplyKeys,selectedMetadata} from './metadata-selection';
+import {initialMetadataSelection,rememberMetadataSelection,metadataApplyKeys,selectedMetadata} from './metadata-selection';
 import {useAppStore} from './store';
 import {normalizeGenerateParams,seedForBatch} from './types';
 import {normalizeMetadataReplay} from './metadata-replay';
@@ -71,4 +71,25 @@ it('drops unknown replay fields and rejects invalid sampler flag values',()=>{
  const result=normalizeMetadataReplay({model:'nai-diffusion-5-full',parameters:{straight_alpha:true,uncond_scale:0,controlnet_strength:999,seed:1,image:'x',url:'https://example.com',dynamic_thresholding:'yes',cfg_sched_eligibility:'unknown'}});
  expect(result?.parameters).toEqual({straight_alpha:true,uncond_scale:0});
  expect(normalizeMetadataReplay({model:'unknown'})).toBeUndefined();
+});
+it.each(['high','medium'] as const)('selecting model and steps without Effort keeps current %s, even with a wire model alias', current=>{
+ const imageTier=current==='medium'?'high':'medium';
+ const source={...report,imported:{...report.imported,model:(imageTier==='medium'?'nai-diffusion-5-full-medium':'nai-diffusion-5-full') as typeof report.imported.model,effort:imageTier as 'high'|'medium',steps:14,seed:42}};
+ useAppStore.setState({params:{...useAppStore.getState().params,model:'nai-diffusion-5-full',effort:current,seed:777,seedMode:'fixed'}});
+ for(const include of [false,true]){
+   const fields=new Set(metadataApplyKeys(source));fields.delete('seed');if(!include)fields.delete('effort');
+   const s=selectedMetadata(source,fields);useAppStore.getState().restoreImportedMetadata(s.patch,s.captions,s.options);
+   expect(useAppStore.getState().params).toMatchObject({model:'nai-diffusion-5-full',steps:14,seed:777,effort:include?imageTier:current});
+ }
+});
+
+it('remembers confirmed exclusions even when an intermediate image lacks those keys',()=>{
+ const data=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>data.set(k,v)});
+ const fields=['effort','seed','model'] as const;
+ expect(initialMetadataSelection([...fields])).toEqual(new Set(fields));
+ rememberMetadataSelection([...fields],new Set(['model']));
+ rememberMetadataSelection(['model'],new Set(['model']));
+ expect(initialMetadataSelection([...fields])).toEqual(new Set(['model']));
+ rememberMetadataSelection([...fields],new Set(['model','effort']));
+ expect(initialMetadataSelection([...fields])).toEqual(new Set(['model','effort']));
 });

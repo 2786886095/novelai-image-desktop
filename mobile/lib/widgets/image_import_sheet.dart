@@ -83,19 +83,21 @@ const _labels = {
   ],
 };
 
-Future<void> chooseImageImport(BuildContext context, String path) async {
-  final app = context.read<AppState>();
+Future<bool> chooseImageImport(BuildContext context, String path,
+    {ImageImportUse? fixedUse, AppState? owner}) async {
+  final app = owner ?? context.read<AppState>();
   try {
-    final image = await app.previewImageImport(path);
-    if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return;
+    final image = await app.previewImageImport(path, explicitApply: fixedUse != null);
+    if (!context.mounted || ModalRoute.of(context)?.isCurrent == false) return false;
     final result = await showModalBottomSheet<(ImageImportUse, Set<String>)>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => ImageImportSheet(app: app, image: image),
+      builder: (_) => ImageImportSheet(app: app, image: image, fixedUse: fixedUse),
     );
     if (result != null && context.mounted) {
       await app.confirmImageImport(image, result.$1, result.$2);
+      return true;
     }
   } catch (error) {
     if (context.mounted) {
@@ -103,12 +105,14 @@ Future<void> chooseImageImport(BuildContext context, String path) async {
           .showSnackBar(SnackBar(content: Text('$error')));
     }
   }
+  return false;
 }
 
 class ImageImportSheet extends StatefulWidget {
   final AppState app;
   final PendingImageImport image;
-  const ImageImportSheet({super.key, required this.app, required this.image});
+  final ImageImportUse? fixedUse;
+  const ImageImportSheet({super.key, required this.app, required this.image, this.fixedUse});
   @override
   State<ImageImportSheet> createState() => _ImageImportSheetState();
 }
@@ -117,7 +121,7 @@ class _ImageImportSheetState extends State<ImageImportSheet> {
   late final fields = widget.image.fields;
   late final selected =
       widget.image.remembered.intersection(fields.keys.toSet());
-  ImageImportUse? use;
+  late ImageImportUse? use = widget.fixedUse;
 
   @override
   Widget build(BuildContext context) {
@@ -136,7 +140,7 @@ class _ImageImportSheetState extends State<ImageImportSheet> {
             child: Column(children: [
               ListTile(
                   title:
-                      Text(t[0], style: Theme.of(context).textTheme.titleLarge),
+                      Text(t[widget.fixedUse == null ? 0 : 5], style: Theme.of(context).textTheme.titleLarge),
                   trailing:
                       CloseButton(onPressed: () => Navigator.pop(context))),
               Expanded(
@@ -151,7 +155,7 @@ class _ImageImportSheetState extends State<ImageImportSheet> {
                             errorBuilder: (_, __, ___) => const Icon(
                                 Icons.image_not_supported_outlined))),
                     const SizedBox(height: 12),
-                    Wrap(spacing: 8, runSpacing: 4, children: [
+                    if (widget.fixedUse == null) Wrap(spacing: 8, runSpacing: 4, children: [
                       for (final item in ImageImportUse.values)
                         if (item != ImageImportUse.parameters ||
                             fields.isNotEmpty)
@@ -163,8 +167,8 @@ class _ImageImportSheetState extends State<ImageImportSheet> {
                                   ? (_) => setState(() => use = item)
                                   : null)
                     ]),
-                    if (!allowed(ImageImportUse.vibe) ||
-                        !allowed(ImageImportUse.precise))
+                    if (widget.fixedUse == null && (!allowed(ImageImportUse.vibe) ||
+                        !allowed(ImageImportUse.precise)))
                       Padding(
                           padding: const EdgeInsets.only(top: 6),
                           child: Text(t[12],
@@ -173,7 +177,7 @@ class _ImageImportSheetState extends State<ImageImportSheet> {
                     if (fields.isEmpty)
                       Text(t[7])
                     else ...[
-                      Text(t[5],
+                      if (widget.fixedUse == null) Text(t[5],
                           style: Theme.of(context).textTheme.titleMedium),
                       Text(t[6]),
                       Wrap(children: [

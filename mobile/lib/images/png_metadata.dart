@@ -159,9 +159,9 @@ class ImportedGenerateParams {
         if (skipCfgBelowSigma != null) 'skipCfgBelowSigma': skipCfgBelowSigma!,
       };
 
-  ImportedGenerateParams selecting(Set<String> keys, {bool coupleModelEffort = true}) => ImportedGenerateParams(
+  ImportedGenerateParams selecting(Set<String> keys) => ImportedGenerateParams(
         model: keys.contains('model') ? model : null,
-        effort: (coupleModelEffort && keys.contains('model')) || keys.contains('effort') ? effort : null,
+        effort: keys.contains('effort') ? effort : null,
         positivePrompt: keys.contains('positivePrompt') ? positivePrompt : null,
         negativePrompt: keys.contains('negativePrompt') ? negativePrompt : null,
         stylePrompt: keys.contains('stylePrompt') ? stylePrompt : null,
@@ -187,6 +187,7 @@ class ImportedGenerateParams {
 
 const importedGenerateParamKeys = <String>{
   'model',
+  'effort',
   'positivePrompt',
   'negativePrompt',
   'stylePrompt',
@@ -941,7 +942,8 @@ Map<String, dynamic>? _mapValue(Object? value) =>
 
 String? _naiModel(Object? value) {
   if (value is! String) return null;
-  if (naiModels.any((item) => item.value == value)) return value;
+  final base = value.replaceFirst(RegExp(r'-medium(?=-inpainting$|$)'), '');
+  if (naiModels.any((item) => item.value == base)) return base;
   final name = value.toLowerCase();
   if (name.contains('furry') && name.contains('v3')) {
     return 'nai-diffusion-furry-3';

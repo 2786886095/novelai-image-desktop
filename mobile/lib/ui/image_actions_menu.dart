@@ -6,6 +6,7 @@ import '../i18n/local_favorites_text.dart';
 import '../services/image_clipboard.dart';
 import '../services/local_favorites.dart';
 import '../state/app_state.dart';
+import '../widgets/image_import_sheet.dart';
 
 /// Shared by the generation preview and history thumbnails. Opening the menu
 /// is read-only; only the explicitly selected action is executed.
@@ -38,7 +39,7 @@ Future<void> showLocalImageActions(BuildContext context, String path) async {
       await MobileLocalFavorites.instance.add(item);
       messenger?.showSnackBar(SnackBar(content: Text(localFavoritesText(language, 'added'))));
     } else if (action == 'apply' && !state.busy) {
-      await state.importGenerationImage(path);
+      await chooseImageImport(context, path, fixedUse: ImageImportUse.image);
     }
   } catch (error) {
     messenger?.showSnackBar(SnackBar(content: Text('${localFavoritesText(language, 'error')}: $error')));

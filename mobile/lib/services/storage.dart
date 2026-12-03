@@ -830,6 +830,23 @@ class Storage {
     return ReferencePresetImport(groups: groups, presets: imported);
   }
 
+  // Explicit "Apply to generation" and the metadata inspector share this mask.
+  // Store exclusions, not values: first use selects everything, and an image
+  // missing a field cannot erase that field's previously confirmed preference.
+  static const _excludedMetadataFields = 'metadata_apply_excluded_fields_v1';
+  Future<Set<String>> selectedMetadataFields(Set<String> available) async =>
+      available.difference((await _prefs).getStringList(_excludedMetadataFields)?.toSet() ?? {});
+  Future<void> rememberMetadataFields(Set<String> available, Set<String> selected) async {
+    if (available.isEmpty) return;
+    final prefs = await _prefs;
+    final excluded = (prefs.getStringList(_excludedMetadataFields) ?? []).toSet()
+      ..removeAll(available)
+      ..addAll(available.difference(selected));
+    if (!await prefs.setStringList(_excludedMetadataFields, excluded.toList()..sort())) {
+      throw StateError('Could not save metadata field selection.');
+    }
+  }
+
   // Separate from online-gallery filters. Only stable field IDs, never values.
   static const _importFields = 'workbench_image_import_fields_v1';
   Future<Set<String>> getImageImportFields() async =>

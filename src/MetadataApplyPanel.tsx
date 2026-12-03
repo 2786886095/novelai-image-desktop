@@ -3,7 +3,7 @@ import { Button } from './components/ui';
 import { Icon } from './components/icons';
 import type { ImageMetadataReport } from './png-meta';
 import type { AppLanguage } from './types';
-import { metadataApplyKeys, selectedMetadata, type MetadataApplyKey } from './metadata-selection';
+import { initialMetadataSelection, rememberMetadataSelection, metadataApplyKeys, selectedMetadata, type MetadataApplyKey } from './metadata-selection';
 import { useAppStore } from './store';
 
 const TEXT = {
@@ -15,7 +15,7 @@ const TEXT = {
 } satisfies Record<AppLanguage, string[]>;
 const LABELS: Record<string, [string,string]> = {
   positivePrompt:['正面提示词','Positive prompt'], negativePrompt:['负面提示词','Negative prompt'],stylePrompt:['风格提示词','Style prompt'],
-  model:['模型','Model'],steps:['步数','Steps'],cfgScale:['CFG 强度','CFG scale'],cfgRescale:['CFG 重缩放','CFG rescale'],sampler:['采样器','Sampler'],noiseSchedule:['噪声调度','Noise schedule'],seed:['种子（固定）','Seed (fixed)'],seedMode:['种子模式','Seed mode'],width:['宽度','Width'],height:['高度','Height'],smea:['SMEA','SMEA'],smeaDyn:['动态 SMEA','SMEA Dyn'],ucPreset:['负面预设','UC preset'],qualityPreset:['质量预设','Quality preset'],qualityToggle:['质量增强','Quality toggle'],transparentBackground:['透明背景','Transparent background'],variety:['多样化','Variety+'],preservePromptText:['保留提示词原文与重复 Tag','Preserve exact prompt text'],metadataReplay:['原图高级采样参数','Original sampling flags'],characterCaptions:['独立角色提示词与位置','Character prompts and positions'],referenceImages:['清空当前参考图','Clear current reference images'],modelMode:['动漫 / Furry 模式','Anime / Furry mode'],
+  effort:['生成档位（Effort）','Effort'],model:['模型','Model'],steps:['步数','Steps'],cfgScale:['CFG 强度','CFG scale'],cfgRescale:['CFG 重缩放','CFG rescale'],sampler:['采样器','Sampler'],noiseSchedule:['噪声调度','Noise schedule'],seed:['种子（固定）','Seed (fixed)'],seedMode:['种子模式','Seed mode'],width:['宽度','Width'],height:['高度','Height'],smea:['SMEA','SMEA'],smeaDyn:['动态 SMEA','SMEA Dyn'],ucPreset:['负面预设','UC preset'],qualityPreset:['质量预设','Quality preset'],qualityToggle:['质量增强','Quality toggle'],transparentBackground:['透明背景','Transparent background'],variety:['多样化','Variety+'],preservePromptText:['保留提示词原文与重复 Tag','Preserve exact prompt text'],metadataReplay:['原图高级采样参数','Original sampling flags'],characterCaptions:['独立角色提示词与位置','Character prompts and positions'],referenceImages:['清空当前参考图','Clear current reference images'],modelMode:['动漫 / Furry 模式','Anime / Furry mode'],
 };
 export function MetadataApplyPanel({report,language}: {report:ImageMetadataReport;language:AppLanguage}) {
   // Remount on a new report; returning to the same image preserves the user's selection.
@@ -23,7 +23,7 @@ export function MetadataApplyPanel({report,language}: {report:ImageMetadataRepor
 }
 function MetadataApplyPanelInner({report,language}: {report:ImageMetadataReport;language:AppLanguage}) {
   const keys=metadataApplyKeys(report);
-  const [selected,setSelected]=useState<Set<MetadataApplyKey>>(()=>new Set(keys));
+  const [selected,setSelected]=useState<Set<MetadataApplyKey>>(()=>initialMetadataSelection(keys));
   const restore=useAppStore(state=>state.restoreImportedMetadata);
   const setTab=useAppStore(state=>state.setActiveTab);
   const toast=useAppStore(state=>state.setToast);
@@ -55,6 +55,7 @@ function MetadataApplyPanelInner({report,language}: {report:ImageMetadataReport;
     </details>
     <Button variant="primary" disabled={selected.size===0} onClick={()=>{
       const result=selectedMetadata(report,selected);restore(result.patch,result.captions,result.options);
+      rememberMetadataSelection(keys,selected);
       setTab('generate');toast(text[5]);
     }}>{text[3]}</Button>
   </section>;

@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Mobile remembers which image metadata fields you confirmed. On desktop and mobile, applying the model without Effort preserves the current tier.
+
 For the Langbai relay, the studio recovers timed-out Vibe encodings without resubmitting the paid request. You can cancel the wait.
 
 The desktop prompt editor has a labeled Find button below the text. In narrow panels, the search field and match navigation use separate rows.

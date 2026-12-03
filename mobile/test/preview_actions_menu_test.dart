@@ -8,10 +8,12 @@ import 'package:novelai_mobile/state/app_state.dart';
 import 'package:novelai_mobile/ui/image_actions_menu.dart';
 import 'package:novelai_mobile/ui/zoomable_image.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 class MenuState extends AppState {
   final applied = <String>[];
   @override
-  Future<void> importGenerationImage(String path) async { applied.add(path); }
+  Future<void> confirmImageImport(PendingImageImport image, ImageImportUse use, Set<String> selected) async { applied.add(image.path); }
 }
 
 Future<ui.Image> fixtureBitmap(WidgetTester tester) async {
@@ -26,6 +28,7 @@ void main() {
   late Directory temp;
   late File file;
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
     temp = await Directory.systemTemp.createTemp('preview-actions-');
     file = File('${temp.path}/fixture.png');
     await file.writeAsBytes(image.encodePng(image.Image(width: 128, height: 64)));
@@ -49,6 +52,13 @@ void main() {
     expect(find.text('复制图片'), findsOneWidget);expect(find.text('应用到生成'), findsOneWidget);
     expect(state.applied, isEmpty);expect(identical(state.params,before), isTrue);
     await tester.tap(find.text('应用到生成'));await tester.pumpAndSettle();
+    final confirm=find.byKey(const ValueKey('confirm-image-import'));
+    for(var i=0;i<60 && confirm.evaluate().isEmpty;i++){
+      await tester.runAsync(()=>Future<void>.delayed(const Duration(milliseconds:10)));
+      await tester.pump(const Duration(milliseconds:50));
+    }
+    await tester.pumpAndSettle();expect(state.applied,isEmpty);
+    await tester.tap(confirm);await tester.pumpAndSettle();
     expect(state.applied, [file.path]);await tester.pumpWidget(const SizedBox.shrink());bitmap.dispose();state.dispose();
   });
   testWidgets('missing original disables actions, cancel never applies', (tester) async {

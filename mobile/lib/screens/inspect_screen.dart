@@ -17,6 +17,7 @@ import '../models/nai_models.dart';
 import '../i18n/app_locales.dart';
 import '../prompts/prompt_mode.dart';
 import '../state/app_state.dart';
+import '../widgets/image_import_sheet.dart';
 import '../ui/zoomable_image.dart';
 
 enum InspectPageKind { reverse, convert }
@@ -111,7 +112,7 @@ class _ReversePanelState extends State<_ReversePanel> {
           const SizedBox(height: 12),
           if (s.workbenchImportedParams != null) ...[
             FilledButton.tonalIcon(
-              onPressed: s.applyWorkbenchMetadata,
+              onPressed: path == null || s.busy ? null : () => chooseImageImport(context, path, fixedUse: ImageImportUse.parameters),
               icon: const Icon(Icons.settings_backup_restore),
               label: Text(t('inspect.restoreMetadata')),
             ),

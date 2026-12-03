@@ -313,8 +313,16 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 100)));
     await t.pumpAndSettle();
     expect(find.byTooltip('Apply to generation'), findsOneWidget);
+    await t.tap(find.byTooltip('Apply to generation'));
+    final confirm = find.byKey(const ValueKey('confirm-image-import'));
+    for (var i=0;i<60 && confirm.evaluate().isEmpty;i++){
+      await t.runAsync(()=>Future<void>.delayed(const Duration(milliseconds:10)));
+      await t.pump(const Duration(milliseconds:50));
+    }
+    await t.pumpAndSettle();
+    expect(state.workbenchImage,isNull);
+    await t.tap(confirm);await t.pumpAndSettle();
     await t.runAsync(() async {
-      await t.tap(find.byTooltip('Apply to generation'));
       for (var i = 0;
           i < 80 && state.workbenchImage?.filePath != file.path;
           i++) {
