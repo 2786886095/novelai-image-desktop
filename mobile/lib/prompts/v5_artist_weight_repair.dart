@@ -400,6 +400,7 @@ List<ArtistRecipe> drawAllV5ArtistWeights({
   final sourceTags = _parsePromptTags(input);
   final seen = sourceTags.map((tag)=>tag.value.trim().toLowerCase()).toSet();
   final library = _parsePromptTags(customTagPool).where((tag)=>seen.add(tag.value.trim().toLowerCase())).toList();
+  final pinned = {for (final t in library) if (t.sourceWeighted) t.value:t.weight};
   final always = library.where((tag)=>customTagModes[tag.value.trim().toLowerCase()]!='random').toList();
   final randomPool = library.where((tag)=>customTagModes[tag.value.trim().toLowerCase()]=='random').toList();
   final tagBounds = randomCustomTagCountBounds(minRandomCustomTags,maxRandomCustomTags,randomPool.length);
@@ -427,7 +428,7 @@ List<ArtistRecipe> drawAllV5ArtistWeights({
             bounds.max,
             weightDistribution,
           );
-    return _recipeFromTags(tags, index, 'v5-weight-${drawSeed ?? 0}');
+    return _recipeFromTags([for(final t in tags) pinned.containsKey(t.value) ? t.copyWithWeight(pinned[t.value]!) : t], index, 'v5-weight-${drawSeed ?? 0}');
   }).where((recipe)=>recipe.prompt.trim().isNotEmpty).toList();
 }
 

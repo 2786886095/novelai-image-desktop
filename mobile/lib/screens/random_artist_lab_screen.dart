@@ -20,6 +20,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../artist/artist_recipe.dart';
+import '../i18n/style_tag_draw_text.dart';
 import '../artist/random_custom_tag_library.dart';
 import '../artist/weight_distribution.dart';
 import '../i18n/app_locales.dart';
@@ -2272,8 +2273,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
     );
   }
 
-  void _replaceCustomTagValues(List<String> values) {
-    final value = values.join(', ');
+  void _replaceCustomTagValues(String value) {
     _customTags.value = TextEditingValue(
       text: value,
       selection: TextSelection.collapsed(offset: value.length),
@@ -2285,16 +2285,9 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
   void _toggleCustomTag(String tag) {
     final key = tag.trim().toLowerCase();
     setState(() {
-      final values = parseCustomTagPoolValues(_customTags.text);
-      final exists = values.any((value) => value.toLowerCase() == key);
-      if (exists) {
-        values.removeWhere((value) => value.toLowerCase() == key);
-        _customTagModes.remove(key);
-      } else {
-        values.add(tag.trim());
-        _customTagModes[key] = _customTagModes[key] ?? 'always';
-      }
-      _replaceCustomTagValues(values);
+      final exists=customPoolEntries(_customTags.text).containsKey(key);
+      if(exists){_customTagModes.remove(key);} else {_customTagModes[key]='always';}
+      _replaceCustomTagValues(toggleCustomTagInPool(_customTags.text,tag));
     });
     _save();
   }
@@ -2326,7 +2319,8 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
       [String storageKey = 'draw']) {
     final ui = _customTagUiText(language);
     final colors = Theme.of(context).colorScheme;
-    final selectedValues = parseCustomTagPoolValues(_customTags.text);
+    final entries=customPoolEntries(_customTags.text);
+    final selectedValues=entries.values.map((e)=>e.name).toList();
     final selected = selectedValues.map((tag) => tag.toLowerCase()).toSet();
     final selectedRandomCount = selectedValues
         .where((tag) => _customTagModes[tag.toLowerCase()] == 'random')
@@ -2503,7 +2497,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
                         onPressed: () {
                           setState(() {
                             _customTagModes.clear();
-                            _replaceCustomTagValues(const []);
+                            _replaceCustomTagValues('');
                           });
                           _save();
                         },
@@ -2511,6 +2505,18 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
                       ),
                     ],
                   ),
+                  Wrap(spacing:8, children:[
+                    for(final mode in ['random','always']) OutlinedButton(
+                      key:ValueKey('artist-bulk-$storageKey-$mode'),
+                      onPressed:_running?null:(){
+                        setState((){
+                          for(final key in entries.keys){_customTagModes[key]=mode;}
+                          _drawSeed=Random.secure().nextInt(0x7fffffff);
+                          _planned=_buildPlan();
+                        });
+                        _save();
+                      },child:Text(styleTagDrawText(language,mode=='random'?'allRandom':'allAlways'))),
+                  ]),
                   SizedBox(
                     key:ValueKey('artist-selected-tags-$storageKey'),
                     height:min(176.0,selectedValues.length*48.0),
@@ -2518,7 +2524,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
                       itemBuilder:(context,index) {
                         final tag=selectedValues[index];
                         return Align(alignment:Alignment.centerLeft,child:InputChip(
-                          label:Text(tag,maxLines:1,overflow:TextOverflow.ellipsis),
+                          label:Text(entries[tag.toLowerCase()]!.token,maxLines:1,overflow:TextOverflow.ellipsis),
                           avatar:Icon(_customTagModes[tag.toLowerCase()]=='random'?Icons.casino_outlined:Icons.push_pin_outlined,size:17),
                           onPressed:()=>_setCustomTagMode(tag,_customTagModes[tag.toLowerCase()]=='random'?'always':'random'),
                           onDeleted:()=>_toggleCustomTag(tag),
