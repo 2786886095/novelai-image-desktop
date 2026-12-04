@@ -2915,6 +2915,7 @@ async function postGenerateImageStream(
         logInfo(`stream preview unavailable; using ZIP response (HTTP ${status || "n/a"})`);
         return null;
       }
+      if(relay && status===422) error.relay422SafeHint=relay422Hint(body);
       if (body) {
         error.langbaiMessage = compactRemoteErrorText(body, {
           serviceLabel: "NovelAI 流式生成",
@@ -5617,6 +5618,42 @@ function looksLikeReferenceError(detail: string): boolean {
   );
 }
 
+// Only disclose schema names and locally written messages, never remote prose, input or a request body.
+const relay422Fields = new Set(('body input model action parameters width height steps scale n_samples seed sampler noise_schedule cfg_rescale ' +
+  'negative_prompt v4_prompt v4_negative_prompt caption base_caption char_captions char_caption centers x y use_coords use_order ' +
+  'style_prompt characterPrompts qualityPresetId ucPreset qualityToggle tag_hint_qt straight_alpha tag_hint_transparent_background').split(' '));
+function relay422Hint(raw: unknown): string {
+  let v: any = raw;
+  if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) {
+    if (v.byteLength > 32_768) return '';
+    v = (v instanceof ArrayBuffer ? Buffer.from(v) : Buffer.from(v.buffer, v.byteOffset, v.byteLength)).toString('utf8');
+  }
+  if (typeof v === 'string') {
+    if(v.length > 32_768) return '';
+    try { v = JSON.parse(v); } catch { /* exact public gateway messages only */ }
+  }
+  const issues=v?.detail ?? v?.error?.detail;
+  if(Array.isArray(issues)) {
+    const paths=new Set<string>();
+    for(const e of issues.slice(0,8)){
+      const loc=e?.loc;
+      if(!Array.isArray(loc)||!loc.length||loc.length>12||!loc.every(k=>relay422Fields.has(k)||(Number.isInteger(k)&&k>=0&&k<128)))continue;
+      const field=loc.filter(k=>k!=='body').join('.');
+      if(field)paths.add(field);
+    }
+    if(paths.size)return '中转参数校验未通过，服务端标出的字段：'+[...paths].join('、');
+  }
+  const message=typeof v==='string'?v:v?.error?.message??v?.message??v?.error??v?.detail;
+  if(message==='不支持该采样器。')return '中转不支持当前采样器（parameters.sampler）';
+  if(message==='不支持该噪声调度器。')return '中转不支持当前噪声调度器（parameters.noise_schedule）';
+  if(typeof message==='string' && message.startsWith('包含尚未支持的生成参数；') && message.includes('未知字段：')) {
+    const names=message.split('未知字段：')[1].replace(/。$/,'').split('、').filter(n=>relay422Fields.has(n));
+    return '中转不接受请求中的扩展参数'+(names.length?'：'+names.slice(0,4).join('、'):'。');
+  }
+  if(message==='Unsupported NovelAI model.')return '中转不支持当前模型（model）';
+  return '';
+}
+
 /** Recovery stays on the selected account; relay Keys must never be redirected to official hosts. */
 export function authenticationFailureMessage(status?: number, method?: 'token' | 'official-login' | 'relay'): string {
   const service = method === 'relay' ? '中转接口' : 'NovelAI';
@@ -5648,10 +5685,11 @@ function handleGenerateError(error: any, prefix: string): GenerateResult {
   }
   const plain404=relayRoute==='/ai/generate-image'&&status===404;
   const review404=plain404&&!modelMissing(error?.response?.data);
-  const detail = plain404&&!review404?'中转报告模型不可用，请核对模型权限。':review404
+  const relay422 = status===422 && (relayRoute==='/ai/generate-image'||relayRoute==='/ai/generate-image-stream');
+  const detail = relay422 ? (error.relay422SafeHint || relay422Hint(error.response?.data) || '中转拒绝了生成参数，未取得可安全显示的具体字段。') : plain404&&!review404?'中转报告模型不可用，请核对模型权限。':review404
     ? '生图请求返回 404，请核对模型和路径。在账户管理对照中转文档核对图片接口地址是否需要 /v1；若要求 /v1/images/generations，请选 OpenAI 兼容生图接口类型。未自动重发。'
     : relayRoute ? (status?'服务端拒绝请求':'网络请求失败或超时') : responseErrorText(error) || error?.message || "未知错误";
-  logError(`${prefix}${status ? `（HTTP ${status}）` : ""}`, detail);
+  logError(`${prefix}${status ? `（HTTP ${status}）` : ""}`, relay422 ? `POST ${relayRoute} · ${detail}` : detail);
   const failureKind =
     status === 401 || status === 403
       ? "auth"

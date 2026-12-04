@@ -167,3 +167,18 @@ describe('first-party relay wait contract', () => {
     expect(result.retryAfterSeconds).toBeUndefined();
   });
 });
+it.each([false,true])('preserves a safe validation field at HTTP 422, stream=%s',async stream=>{
+ const route='/ai/generate-image'+(stream?'-stream':'');
+ const data=Buffer.from(JSON.stringify({detail:[{loc:['body','parameters','sampler'],type:'literal_error',input:'private-test-value',msg:'private-test-value'}]}));
+ async function* chunks(){yield data;}
+ const post=vi.mocked(axios.post).mockRejectedValue({response:{status:422,data:stream?chunks():data,headers:{'content-type':'application/json'}},config:{url:'https://relay.invalid/prefix'+route}});
+ const r=await generateImage({...DEFAULT_PARAMS,width:1216,height:832,steps:28,cfgScale:5,positivePrompt:'fixture'},undefined,stream?{onPreview:()=>{}}:{});
+ console.log('422 result:',r.message);
+ expect(post).toHaveBeenCalledTimes(1);expect(r.failureKind).toBe('validation');expect(r.message).toContain('parameters.sampler');expect(r.message).not.toContain('private-test-value');
+});
+it('does not leak unrecognized relay 422 paths, input or error prose',async()=>{
+ const route='/ai/generate-image'; const privateText='secret-fixture';
+ vi.mocked(axios.post).mockRejectedValue({response:{status:422,data:{detail:[{loc:['body',privateText],input:privateText}],message:privateText}},config:{url:'https://relay.invalid'+route}});
+ const r=await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'});
+ expect(r.message).toContain('未取得可安全显示的具体字段');expect(r.message).not.toContain(privateText);expect(axios.post).toHaveBeenCalledOnce();
+});
