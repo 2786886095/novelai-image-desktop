@@ -118,6 +118,9 @@ class NovelAiAccountApi extends NaiApi {
     request.headers['Authorization'] = 'Bearer ${snapshot.token}';
     final readOnly = request.method == 'GET';
     final station = snapshot.profile.stationPoints && request.url.origin == 'https://nai.langbai.cc';
+    final sharedEncode = snapshot.profile.relay && request.method == 'POST' &&
+        request.url.origin == 'https://nai.pkppkq.bond' && request.url == snapshot.imageRoute('/ai/encode-vibe');
+    const unknownEncoding = '氛围参考编码未收到确认（encode-vibe）。本次未继续生图、未自动重发；请先在拼车站查看任务和扣点记录。';
     final relayGenerate=snapshot.profile.relay && request.method=='POST' && request.url==snapshot.imageRoute('/ai/generate-image');
     final generation = station && request.method=='POST' && request.url==snapshot.imageRoute('/ai/generate-image');
     final price = station && request.url==snapshot.imageRoute('/ai/generate-image/request-price');
@@ -128,10 +131,10 @@ class NovelAiAccountApi extends NaiApi {
       final response = await novelAiBoundedRequest(
         openClient: () => clientFactory(settings, request.url),
         request: request,
-        timeout: Duration(seconds: price ? 5 : readOnly ? 8 : 180),
+        timeout: Duration(seconds: sharedEncode ? 600 : price ? 5 : readOnly ? 8 : 180),
         optionalDiagnosticBodies:relayGenerate ? const {404}:const {},
         statusByteLimits:{if(relayGenerate)404:8192,if(generation)...{429:8192,503:8192}},
-        maxResponseBytes: price ? 16384 : readOnly ? 256 * 1024 : 128 * 1024 * 1024,
+        maxResponseBytes: sharedEncode ? 32 * 1024 * 1024 : price ? 16384 : readOnly ? 256 * 1024 : 128 * 1024 * 1024,
         bodyStatuses: readOnly
             ? const {200}
             : {for (var status = 200; status < 300; status++) status, if(relayGenerate)404,if(generation)...[429,503]},
@@ -146,6 +149,7 @@ class NovelAiAccountApi extends NaiApi {
       if (readOnly
           ? response.statusCode != 200 && !allowReadStatus
           : response.statusCode < 200 || response.statusCode >= 300) {
+        if(sharedEncode && response.statusCode >= 500) throw NaiHttpException(response.statusCode,unknownEncoding);
         if(generation) {
           final refused=StationRejection.parse(response);
           if(refused!=null) throw refused;
@@ -158,9 +162,22 @@ class NovelAiAccountApi extends NaiApi {
         throw NaiHttpException(response.statusCode,
             '${request.method} ${request.url.path} · HTTP ${response.statusCode}；未自动重试或回退');
       }
+      if (sharedEncode) {
+        final mime=(response.headers['content-type']??'').split(';').first.trim().toLowerCase();
+        final bytes=response.bodyBytes;
+        if(response.statusCode!=200 || !{'application/octet-stream','application/binary'}.contains(mime) || bytes.isEmpty ||
+            RegExp(r'^\s*(?:<!doctype|<html|<\?xml|\{\s*"|\[\s*\{)',caseSensitive:false).hasMatch(utf8.decode(bytes.take(128).toList(),allowMalformed:true))) {
+          throw const FormatException('中转站未返回有效的氛围编码（encode-vibe）；未继续生图。');
+        }
+      }
       return response;
+    } on TimeoutException {
+      _checkCancelled();
+      if(sharedEncode) throw const FormatException(unknownEncoding);
+      rethrow;
     } on http.ClientException {
       _checkCancelled();
+      if(sharedEncode) throw const FormatException(unknownEncoding);
       throw const NaiNetworkException('No retry');
     } catch (_) {
       _checkCancelled();

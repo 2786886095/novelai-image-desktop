@@ -278,4 +278,26 @@ void main() {
     await api.generate('relay-B',AppSettings(),GenerateParams(model:'nai-diffusion-4-5-full'),GenerateExtras(vibeImages:[VibeTransferItem(base64:base64Encode(png))]));
     expect(routes,['POST /ai/encode-vibe','GET /ai/encode-vibe/result','GET /ai/encode-vibe/result','POST /ai/generate-image']);
   });
+  for(final mode in ['ok','html','504','timeout']) {
+    test('shared Vibe result gates generation: $mode',()async{
+      const origin='https://nai.pkppkq.bond';
+      final vault=await memoryVault(legacy:'official-A');
+      final profile=await vault.add(label:'fixture',method:'relay',token:'relay-B',apiBaseUrl:origin,imageBaseUrl:origin);
+      await vault.activate(profile.id);
+      final calls=<String>[];
+      final api=NovelAiAccountApi(vault,clientFactory:(_,__)=>MockClient((r)async{
+        expect(r.url.origin,origin);calls.add(r.url.path);
+        if(r.url.path=='/ai/encode-vibe'){
+          if(mode=='timeout')throw TimeoutException('fixture');
+          if(mode=='504')return http.Response('',504);
+          return http.Response.bytes(mode=='ok'?[1,2,3]:utf8.encode('<html>gateway</html>'),200,headers:{'content-type':'application/octet-stream'});
+        }
+        expect(jsonDecode(r.body)['parameters']['reference_image_multiple'],['AQID']);
+        return http.Response.bytes(png,200);
+      }));
+      final result=api.generate('relay-B',AppSettings(),GenerateParams(model:'nai-diffusion-4-5-full'),GenerateExtras(vibeImages:[VibeTransferItem(base64:base64Encode(png))]));
+      if(mode=='ok'){await result;}else{await expectLater(result,throwsA(anything));}
+      expect(calls,['/ai/encode-vibe',if(mode=='ok')'/ai/generate-image']);
+    });
+  }
 }

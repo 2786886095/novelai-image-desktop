@@ -1050,6 +1050,8 @@ export async function prepareExtras(
   const imageBaseUrl = needsEncoding ? tokenSafeBaseUrl(settings!.imageBaseUrl, "https://image.novelai.net") : "";
 
   const station=needsEncoding && isLangbaiRelay(currentNaiAccount(),imageBaseUrl);
+  const sharedGateway = needsEncoding && currentNaiAccount()?.method === "relay" &&
+    new URL(imageBaseUrl).origin === "https://nai.pkppkq.bond";
   const prepareOne=async (vibe: NonNullable<GenerateExtras['vibeImages']>[number]) => {
       const imported = matchingVibeEncoding(vibe, params.model);
       if (imported) return {...vibe, base64: imported};
@@ -1068,11 +1070,12 @@ export async function prepareExtras(
         return {...vibe,base64};
       }
       try {
-        const res = await requestWithRetry(
-          async () => {
+        const url = `${imageBaseUrl}/ai/encode-vibe`;
+        const submit = async () => {
+            const transport = sharedGateway ? await proxyConfigForUrl("nai", url, settings!) : proxyConfig("nai");
             await checkNativeSubmission(signal, beforeSubmit);
             return axios.post(
-              `${imageBaseUrl}/ai/encode-vibe`,
+              url,
               {
                 image: rawBase64,
                 information_extracted: vibe.infoExtracted,
@@ -1084,22 +1087,32 @@ export async function prepareExtras(
                   "Content-Type": "application/json",
                 },
                 responseType: "arraybuffer",
-                timeout: 60_000,
+                timeout: sharedGateway ? 600_000 : 60_000,
                 signal,
-                ...proxyConfig("nai"),
-      maxRedirects: currentNaiAccount() ? 0 : undefined,
+                ...transport,
+                maxRedirects: currentNaiAccount() ? 0 : undefined,
+                ...(sharedGateway ? {maxContentLength: 32 * 1024 * 1024} : {}),
               },
             );
-          },
-          // encode-vibe is a paid endpoint; only retry pre-charge 429s.
-          { retries: 2, signal, retryStatuses: [429] },
-        );
+        };
+        const res = sharedGateway ? await submit() : await requestWithRetry(submit, {retries: 2, signal, retryStatuses: [429]});
+        if (sharedGateway) {
+          const mime = String(res.headers?.["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+          const bytes = Buffer.from(res.data ?? []);
+          if (res.status !== 200 || !["application/binary","application/octet-stream"].includes(mime) || !bytes.length ||
+              /^\s*(?:<!doctype|<html|<\?xml|\{\s*"|\[\s*\{)/i.test(bytes.subarray(0,128).toString("utf8")))
+            throw Error("中转站未返回有效的氛围编码。");
+        }
         const encodedBase64 = Buffer.from(res.data).toString("base64");
         vibeEncodeCache.set(cacheKey, encodedBase64);
         return { ...vibe, base64: encodedBase64 };
       } catch (error: any) {
         if (signal?.aborted) throw error;
         const detail = responseErrorText(error) || "未知错误";
+        if (sharedGateway && (error?.code === "ECONNABORTED" || error?.code === "ETIMEDOUT" || error?.code === "ECONNRESET" || Number(error?.response?.status) >= 500)) {
+          logError("[vibe] encode-vibe failed", detail);
+          throw Error("氛围参考编码未收到确认（encode-vibe）。本次未继续生图、未自动重发；请先在拼车站查看任务和扣点记录。");
+        }
         logError("[vibe] encode-vibe failed", detail);
         // Abort rather than send raw bytes — a failed encode cannot produce a
         // correct vibe-transfer result, so surface it instead of charging for
