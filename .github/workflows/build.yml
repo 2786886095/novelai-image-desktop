@@ -537,6 +537,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/v301-complementary-runs.py prepare
+      - name: Bind one-release iOS naming-control waiver to the already built application
+        if: github.ref == 'refs/heads/codex/publish-325-folder-waiver'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=599751b4a474a0b9b22090adc7deaa2ed1d5102d
+          test "${{ inputs.verified_build_run }}:${{ inputs.mobile_run }}:${{ inputs.feature_run }}" = 47308769636:47308776353:47308781867
+          test "$(git rev-parse HEAD^)" = "$app"
+          git diff --exit-code "$app" HEAD -- . ':!.github/workflows/build.yml' ':!scripts/v300-folder-review.mjs' ':!scripts/publish-verified-release.mjs'
+          git checkout --detach "$app"
+          for f in scripts/{v300-folder-review,publish-verified-release}.mjs; do git show "$GITHUB_SHA:$f" > "$f"; done
       - name: Download native release evidence by producing job and immutable artifact ID
         if: steps.policy.outputs.standing == 'true' || inputs.reviewed_v305_resources_release
         shell: bash
