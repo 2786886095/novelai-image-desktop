@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+For native accounts on nai.pkppkq.bond, Vibe encoding can wait up to 10 minutes. An unconfirmed result is not resubmitted and does not start image generation.
+
 Edit the prompt while Find is open on desktop and mobile. Match counts update as you type, and closing Find keeps your editing position.
 
 Mobile remembers which image metadata fields you confirmed. On desktop and mobile, applying the model without Effort preserves the current tier.
