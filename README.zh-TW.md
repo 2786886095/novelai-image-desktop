@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+桌面端在 nai.pkppkq.bond 使用 V5 時可保留原圖風格，不再因匯入已關閉的 quality_boost 參數而遭拒。
+
 使用 nai.pkppkq.bond 的原生帳戶時，氛圍參考編碼最多等待 10 分鐘；未確認編碼結果不會自動重送或繼續生圖。
 
 桌面與手機都能在尋找提示詞時直接修改內文；符合項目數會即時更新，關閉尋找後游標停留在剛編輯的位置。

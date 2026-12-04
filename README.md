@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+桌面端在 nai.pkppkq.bond 使用 V5 时可保留原图风格，不再因导入关闭的 quality_boost 参数而被拒绝。
+
 使用 nai.pkppkq.bond 的原生账号时，氛围参考编码最多等待 10 分钟；未确认编码结果不会自动重发或继续生图。
 
 桌面和手机均可在查找提示词时直接修改正文；匹配数随输入更新，关闭查找后光标留在刚编辑的位置。

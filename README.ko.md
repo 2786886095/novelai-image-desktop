@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+데스크톱에서 nai.pkppkq.bond로 V5 이미지를 생성할 때 원본 스타일은 유지하고 이미지에서 가져온 비활성 quality_boost 값은 전송하지 않습니다.
+
 nai.pkppkq.bond의 네이티브 계정은 Vibe 인코딩을 최대 10분 기다립니다. 결과가 확인되지 않으면 재전송하거나 이미지 생성을 시작하지 않습니다.
 
 데스크톱과 모바일 모두 검색을 닫지 않고 프롬프트 본문을 편집할 수 있습니다. 입력에 따라 일치 항목 수가 갱신되고 검색을 닫아도 커서 위치가 유지됩니다.

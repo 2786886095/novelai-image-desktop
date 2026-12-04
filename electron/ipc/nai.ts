@@ -2478,6 +2478,17 @@ export function buildGenerateImageHttpBody(
 // not a quota, and does not trigger another paid submission on overflow.
 const MAX_NAI_GENERATION_RESPONSE_BYTES = 128 * 1024 * 1024;
 
+// The shared gateway rejects this imported flag by its presence, even when
+// disabled. Normalize only the wire copy, never the user's original metadata.
+export function sharedGatewayGenerateWire(payload: ReturnType<typeof buildPayload>, baseUrl: string, relay: boolean) {
+  if (!relay || !payload.model.startsWith("nai-diffusion-5-") ||
+      (payload.parameters as Record<string, unknown>).quality_boost !== false ||
+      new URL(baseUrl).origin !== "https://nai.pkppkq.bond") return payload;
+  const parameters = {...payload.parameters};
+  delete (parameters as Record<string, unknown>).quality_boost;
+  return {...payload, parameters};
+}
+
 async function postGenerateImage(
   payload: ReturnType<typeof buildPayload>,
   signal?: AbortSignal,
@@ -2498,7 +2509,7 @@ async function postGenerateImage(
         // FormData is a one-shot stream. Rebuild it for every 429 attempt or
         // custom-endpoint fallback; reusing the consumed stream produces an
         // empty/partial multipart request and misleading server errors.
-        const { body, bodyHeaders } = buildGenerateImageHttpBody(payload);
+        const { body, bodyHeaders } = buildGenerateImageHttpBody(sharedGatewayGenerateWire(payload, baseUrl, currentNaiAccount()?.method === "relay"));
         return axios.post(`${baseUrl}/ai/generate-image`, body, {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -2865,7 +2876,7 @@ async function postGenerateImageStream(
       response = await requestWithRetry(
         async () => {
           await checkNativeSubmission(signal, beforeSubmit);
-          const form = buildGenerateImageStreamHttpBody(payload);
+          const form = buildGenerateImageStreamHttpBody(sharedGatewayGenerateWire(payload, baseUrl, currentNaiAccount()?.method === "relay"));
           return axios.post(`${baseUrl}/ai/generate-image-stream`, form, {
             headers: {
               Authorization: `Bearer ${token}`,
