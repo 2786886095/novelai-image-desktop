@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'batch_source_fixture.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:novelai_mobile/agent/batch_actions.dart';
@@ -14,6 +15,7 @@ import 'package:novelai_mobile/state/app_state.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(isolateBatchSources);
   setUp(() => SharedPreferences.setMockInitialValues({}));
   test(
       'baseline: Android software catalog exposes its shared batch project actions',

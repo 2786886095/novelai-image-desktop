@@ -3,9 +3,10 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { NaiAccountsVault, accountCipherAvailable, type AccountVaultDocument, parsePortableNaiAccounts } from './nai-accounts-vault';
-import type { NaiAccountInput } from '../../src/nai-accounts';
+import {INVALID_NAI_ENDPOINT} from '../../src/nai-endpoint';
+import { MODELS_ORIGIN_ERROR,type NaiAccountInput } from '../../src/nai-accounts';
 import { officialNovelAiLogin, type OfficialLoginInput } from './nai-accounts-login';
-import { activateNaiAccount, restoreNaiAccount, naiAccountsBusy, configureNaiAccountSummaries, rememberNaiAccountSummary, forgetNaiAccountSummary } from './nai-accounts-runtime';
+import { activateNaiAccount, currentNaiAccount, restoreNaiAccount, naiAccountsBusy, configureNaiAccountSummaries, rememberNaiAccountSummary, forgetNaiAccountSummary } from './nai-accounts-runtime';
 import { readStore } from './store';
 import {migrateLegacyNaiAccount} from './nai-accounts-migration';
 import {validateNaiAccountReadOnly,requireNaiAccountValidation} from './nai-accounts-validation';
@@ -29,18 +30,36 @@ function getVault() {
   try{migrateLegacyNaiAccount(candidate,readStore());}catch{migrationIssue='旧账户自动迁移未完成；原凭据和接口配置未删除。请从账户管理重新保存。';}
   configureNaiAccountSummaries({read:id=>candidate.accountSummary(id),write:(id,value)=>candidate.rememberAccountSummary(id,value)});
   const selectedId=candidate.selectedId();
-  if(selectedId) { const lease=candidate.bind(selectedId); try{restoreNaiAccount(lease.snapshot,candidate.managed());}finally{lease.release();} }
+  if(selectedId) {
+    try{const lease=candidate.bind(selectedId);try{restoreNaiAccount(lease.snapshot,candidate.managed());}finally{lease.release();}}
+    catch(error){ // An unusable selection must not break Settings or reactivate the independent legacy key.
+      restoreNaiAccount(undefined,true);
+      migrationIssue=error instanceof Error && error.message===MODELS_ORIGIN_ERROR?MODELS_ORIGIN_ERROR:'原账户未启用；请检查账户地址或本机凭据加密，选择有效账户或重新添加。原记录未删除。';
+    }
+  }
   else restoreNaiAccount(undefined,candidate.managed());
   vault=candidate;
   return vault;
 }
 
 /** No startup migration is forced by a legacy-only export. */
-export function exportNaiAccountsBackup(){
-  if(!vault&&!fs.existsSync(path.join(app.getPath('userData'),'nai-accounts-v1.json')))return undefined;
-  return getVault().exportBackup();
+const LOCAL_RESCUE_FORMAT='local-encrypted-vault-rescue-v1';
+export function exportNaiAccountsBackup(beforeImport=false){
+  const file=path.join(app.getPath('userData'),'nai-accounts-v1.json');
+  if(!vault&&!fs.existsSync(file))return undefined;
+  try{return getVault().exportBackup();}
+  catch(error){
+    if(!beforeImport || !(error instanceof Error) || ![INVALID_NAI_ENDPOINT,MODELS_ORIGIN_ERROR].includes(error.message))throw error;
+    // A damaged binding cannot become a portable profile. Keep the complete,
+    // byte-exact local vault for recovery, including all encrypted credentials.
+    // Never substitute an empty backup or decrypt/activate this envelope on import.
+    if(fs.statSync(file).size>4*1024*1024)throw Error('原保险箱过大，未完成安全备份。');
+    return {format:LOCAL_RESCUE_FORMAT,contentsBase64:fs.readFileSync(file).toString('base64')};
+  }
 }
 export async function prepareNaiAccountsBackupRestore(value:unknown){
+  if(value && typeof value==='object' && 'format' in value && value.format===LOCAL_RESCUE_FORMAT)
+    throw Error('这是损坏账户的本机加密恢复副本，不能作为已授权账户导入。请在账户管理重新添加，或选择已验证的账户备份。');
   const portable=parsePortableNaiAccounts(value),v=getVault(),expected=v.revision();
   if(naiAccountsBusy())throw Error('账户操作正在执行');
   const summaries=new Map();
@@ -66,7 +85,7 @@ export function ensureNaiAccountsLoaded() { getVault(); }
 export function registerNaiAccountsIpc() {
   // Lazy initialization: no real credentials are accessed by unit tests.
   ipcMain.handle('naiAccounts:list', () => getVault().list());
-  ipcMain.handle('naiAccounts:state',()=>({selectedId:getVault().selectedId(),busy:naiAccountsBusy(),migrationIssue}));
+  ipcMain.handle('naiAccounts:state',()=>{getVault();return {selectedId:currentNaiAccount()?.id,busy:naiAccountsBusy(),migrationIssue:currentNaiAccount()?undefined:migrationIssue};});
   ipcMain.handle('naiAccounts:select',(_event,id?:string)=>{
     if(!id)throw Error('请选择已保存账户。');
     const v=getVault(); const lease=id?v.bind(id):undefined;

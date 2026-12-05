@@ -12,7 +12,8 @@
 // result's text content is returned to the caller for tag parsing.
 
 import axios from "axios";
-import { spawn } from "child_process";
+import { spawnMcpStdio } from "./mcp-stdio-process";
+import { acquireDesktopWorker } from "./desktop-worker-lifetime";
 import { EventEmitter } from "events";
 import { proxyConfig } from "./proxy";
 
@@ -332,95 +333,73 @@ async function callStdio(
   query: string,
   limit: number,
   listOnly = false,
+  signal?: AbortSignal,
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, argv, {
-      shell: process.platform === "win32" && !/\.exe$/i.test(command),
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let settled = false;
-    const pending = new Map<number, (msg: JsonRpcMessage) => void>();
-
-    const cleanup = () => {
-      try {
-        child.kill();
-      } catch {
-        /* ignore */
-      }
-    };
-    const fail = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    };
-    const done = (text: string) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve(text);
-    };
-
-    const overall = setTimeout(() => fail(new Error("stdio MCP 在 25s 内无响应")), 25_000);
-
-    child.on("error", (e) => {
-      clearTimeout(overall);
-      fail(new Error(`无法启动 MCP 进程：${e.message}`));
-    });
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-      const lines = stdout.split(/\r?\n/);
-      stdout = lines.pop() ?? "";
+  signal?.throwIfAborted();
+  const lease = acquireDesktopWorker();
+  try {
+    const child = spawnMcpStdio(command, argv);
+    const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+    let failure: Error | undefined;
+    let pending: { id: number; resolve(msg: JsonRpcMessage): void; reject(err: Error): void } | undefined;
+    const fail = (err: Error) => { failure ??= err; pending?.reject(failure); };
+    const cancel = () => fail(new Error("stdio MCP 已取消"));
+    const earlyExit = () => fail(new Error("stdio MCP 进程提前退出"));
+    child.on("error", fail);
+    child.once("exit", earlyExit);
+    child.stdout.once("end", earlyExit);
+    child.stdin.on("error", fail);
+    child.stdout.on("error", fail);
+    child.stderr.on("error", fail);
+    child.stderr.resume(); // Never let a noisy server block, or retain/log its secrets.
+    let buffer = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (failure) return;
+      const lines = (buffer + chunk).split(/\r?\n/);
+      buffer = lines.pop()!;
+      if (buffer.length > 4 * 1024 * 1024) return fail(Error("stdio MCP 响应过大"));
       for (const line of lines) {
-        const t = line.trim();
-        if (!t) continue;
         try {
-          const msg: JsonRpcMessage = JSON.parse(t);
-          if (typeof msg.id === "number" && pending.has(msg.id)) {
-            pending.get(msg.id)!(msg);
-            pending.delete(msg.id);
-          }
-        } catch {
-          /* ignore log noise on stdout */
-        }
+          const msg: JsonRpcMessage = JSON.parse(line);
+          if (pending && msg.id === pending.id) pending.resolve(msg);
+        } catch { /* Non-protocol stdout. */ }
       }
     });
-
-    const write = (body: JsonRpcMessage) => child.stdin.write(JSON.stringify(body) + "\n");
-    const request = (body: JsonRpcMessage, id: number): Promise<JsonRpcMessage> =>
-      new Promise((res, rej) => {
-        const t = setTimeout(() => {
-          pending.delete(id);
-          rej(new Error("stdio MCP 响应超时"));
-        }, 20_000);
-        pending.set(id, (msg) => {
-          clearTimeout(t);
-          res(msg);
-        });
-        write(body);
-      });
-
-    (async () => {
+    const write = (body: JsonRpcMessage) => {
+      if (failure) throw failure;
+      child.stdin.write(JSON.stringify(body) + "\n");
+    };
+    const request = async (body: JsonRpcMessage, id: number) => {
+      const timer = setTimeout(() => fail(Error("stdio MCP 响应超时")), 20_000);
       try {
-        await request(rpc("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO }, 1), 1);
-        write(rpc("notifications/initialized"));
-        const tools = await collectTools(request);
-        if (listOnly) { clearTimeout(overall); done(JSON.stringify(tools)); return; }
-        const found = tools.find(t => t.name === tool);
-        if (!found) throw Error('Selected MCP tool was not discovered');
-        const argSchema = found.inputSchema;
-        const call = await request(rpc("tools/call", { name: tool, arguments: buildArgs(argSchema, query, limit) }, 3), 3);
-        clearTimeout(overall);
-        if (call?.error) return fail(new Error(call.error.message || "MCP tools/call 失败"));
-        done(resultToText(call?.result));
-      } catch (e: any) {
-        clearTimeout(overall);
-        fail(e instanceof Error ? e : new Error(String(e)));
-      }
-    })();
-  });
+        return await new Promise<JsonRpcMessage>((resolve, reject) => {
+          pending = { id, resolve, reject };
+          write(body);
+        });
+      } finally { clearTimeout(timer); pending = undefined; }
+    };
+    const overall = setTimeout(() => fail(Error("stdio MCP 在 25s 内无响应")), 25_000);
+    signal?.addEventListener("abort", cancel, {once:true});
+    lease.signal.addEventListener("abort", cancel, {once:true});
+    try {
+      await request(rpc("initialize", { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: CLIENT_INFO }, 1), 1);
+      write(rpc("notifications/initialized"));
+      const tools = await collectTools(request);
+      if (listOnly) return JSON.stringify(tools);
+      const found = tools.find(t => t.name === tool);
+      if (!found) throw Error("Selected MCP tool was not discovered");
+      const call = await request(rpc("tools/call", {name: tool, arguments: buildArgs(found.inputSchema, query, limit)}, 1002), 1002);
+      if (call.error) throw Error(call.error.message || "MCP tools/call 失败");
+      return resultToText(call.result);
+    } finally {
+      clearTimeout(overall);
+      signal?.removeEventListener("abort", cancel);
+      lease.signal.removeEventListener("abort", cancel);
+      child.kill("SIGKILL"); // Native owned handle on Windows, never a persisted PID.
+      child.stdin.destroy(); child.stdout.destroy(); child.stderr.destroy();
+      await closed;
+    }
+  } finally { lease.release(); }
 }
 
 export interface McpConfig {
@@ -436,12 +415,12 @@ export interface McpConfig {
  * Run a tag search against the configured MCP server. Returns the joined text
  * content of the tool result (the caller parses it into tag suggestions).
  */
-export async function mcpSearch(config: McpConfig, query: string, limit: number): Promise<string> {
+export async function mcpSearch(config: McpConfig, query: string, limit: number, signal?: AbortSignal): Promise<string> {
   const tool = config.tool.trim() || "search_tags";
   if (config.type === "stdio") {
     if (!config.command.trim()) throw new Error("stdio 模式需要填写启动命令。");
     const argv = config.args.trim() ? config.args.trim().split(/\s+/) : [];
-    return callStdio(config.command.trim(), argv, tool, query, limit);
+    return callStdio(config.command.trim(), argv, tool, query, limit, false, signal);
   }
   if (!config.url.trim()) throw new Error("请填写 MCP 服务地址。");
   if (config.type === "sse") return callSse(config.url.trim(), config.apiKey.trim(), tool, query, limit);

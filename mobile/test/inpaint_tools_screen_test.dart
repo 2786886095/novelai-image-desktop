@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image_lib;
 import 'package:novelai_mobile/models/nai_models.dart';
 import 'package:novelai_mobile/screens/tools_screen.dart';
+import 'package:novelai_mobile/screens/inpaint_mask_editor.dart';
 import 'package:novelai_mobile/state/app_state.dart';
 import 'package:novelai_mobile/ui/studio_theme.dart';
 import 'package:provider/provider.dart';
@@ -23,8 +24,11 @@ void main() {
       image_lib.encodePng(image_lib.Image(width: 512, height: 288)),
     );
 
+    final newer=File('${temp.path}/newer.png')
+      ..writeAsBytesSync(image_lib.encodePng(image_lib.Image(width:128,height:128)));
     final state = AppState()
-      ..workbenchImage = WorkingImage(
+      ..workbenchImage = WorkingImage(filePath:newer.path,width:128,height:128)
+      ..i2iOriginalImage = WorkingImage(
         filePath: source.path,
         width: 512,
         height: 288,
@@ -51,6 +55,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
+    final editor=tester.widget<InpaintMaskEditor>(find.byType(InpaintMaskEditor));
+    expect(editor.image.filePath,source.path);
+    expect([editor.image.width,editor.image.height],[512,288]);
     final canvas = find.byKey(const ValueKey('inpaint-mask-canvas'));
     final rect = tester.getRect(canvas);
     for (var index = 0; index < 12; index++) {

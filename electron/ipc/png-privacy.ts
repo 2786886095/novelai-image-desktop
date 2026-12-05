@@ -129,10 +129,19 @@ export function removePngGenerationMetadata(buffer: Buffer): Buffer {
       data[i + 3] = samples.every((sample, c) => data[i + c] === sample) ? 0 : max;
     }
   }
-  let opaqueAlpha = true;
-  for (let i = 3; i < data.length; i += 4) if (data[i] < max - (outputDepth === 16 ? 257 : 1)) { opaqueAlpha = false; break; }
+  // A tRNS / binary opacity mask can itself spell a stealth header once
+  // projected onto opaque=1, transparent=0. Do not reintroduce that carrier.
+  const opaqueFloor = max - (outputDepth === 16 ? 257 : 1);
+  let maskPrefix = 0;
+  const magic = Buffer.from('stealth_');
+  let carriesMask = width * height >= magic.length * 8;
+  for (let bit = 0; carriesMask && bit < magic.length * 8; bit++) {
+    const offset = ((bit % height) * width + Math.floor(bit / height)) * 4 + 3;
+    maskPrefix = (maskPrefix << 1 | Number(data[offset] >= opaqueFloor)) & 255;
+    if (bit % 8 === 7 && maskPrefix !== magic[bit >>> 3]) carriesMask = false;
+  }
   for (let i = 0; i < data.length; i++) {
-    if (i % 4 === 3 && opaqueAlpha) data[i] = max;
+    if (i % 4 === 3 && !carriesMask && data[i] >= opaqueFloor) data[i] = max;
     else if (outputDepth === 16) data[i] = clear16BitCarrier(data[i]);
     else data[i] &= 254;
   }

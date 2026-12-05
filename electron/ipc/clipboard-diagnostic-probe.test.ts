@@ -56,7 +56,7 @@ it('zero exit plus identical original bytes and native bitmap still means copied
  const {result,original,intended}=await copy({exit:0,stderr:secret});expect(result).toEqual({status:'copied'});expect(intended).toEqual(original);
 });
 it('OFF successful sanitization, source bytes and pixel bounds are not weakened by diagnostics',async()=>{
- const {result,original,intended}=await copy({exit:0,keep:false});expect(result).toEqual({status:'copied'});expect(intended).not.toEqual(original);const pixels=PNG.sync.read(intended);expect(pixels.data.every((v,i)=>i%4===3?!(v&1):!(v&1))).toBe(true);
+ const {result,original,intended}=await copy({exit:0,keep:false});expect(result).toEqual({status:'copied'});expect(intended).not.toEqual(original);const pixels=PNG.sync.read(intended);expect(pixels.data.every((v,i)=>!(v&1) || (i%4===3 && v===255))).toBe(true);
 });
 it('raw PNG mismatch stays failed and is distinguished from an empty native bitmap',async()=>{
  const {result}=await copy({exit:0,alter:true});expect(result).toEqual({status:'failed',diagnostic:{phase:'png-readback',errorCode:'PNG_READBACK_MISMATCH'}});

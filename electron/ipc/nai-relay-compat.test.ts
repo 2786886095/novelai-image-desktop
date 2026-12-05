@@ -2,7 +2,7 @@ import {describe,it,expect,vi} from 'vitest';
 import sharp from 'sharp';
 const state=vi.hoisted(()=>({url:'https://relay.invalid/prefix/ai/generate-image'}));
 vi.mock('./store',()=>({getToken:()=>"fixture",getSettings:()=>({imageBaseUrl:state.url,streamPreviewEnabled:true})}));
-vi.mock('./nai-accounts-runtime',()=>({currentNaiAccount:()=>({method:'relay',imageBaseUrl:state.url})}));
+vi.mock('./nai-accounts-runtime',()=>({currentNaiAccount:()=>({method:new URL(state.url).origin==='https://image.novelai.net'?'token':'relay',apiBaseUrl:new URL(state.url).origin==='https://image.novelai.net'?'https://api.novelai.net':state.url,imageBaseUrl:state.url})}));
 import {consumeGenerateImageStream,resolveNovelAiGenerationBaseUrl} from './nai';
 
 describe('native relay compatibility',()=>{
@@ -91,14 +91,15 @@ describe('first-party relay wait contract', () => {
   const original = state.url;
   afterEach(() => { state.url = original; });
   const invoke = async (origin: string, stream: boolean, status: number, data: unknown, header: unknown) => {
-    state.url = origin + '/prefix/ai/generate-image';
+    const base = origin === 'https://image.novelai.net' ? origin : origin + '/prefix';
+    state.url = base + '/ai/generate-image';
     const bytes = Buffer.from(JSON.stringify(data));
     const post = vi.mocked(axios.post).mockImplementation(async url => {
       async function* body() { yield bytes.subarray(0, 6); yield bytes.subarray(6); }
       throw { config: {url}, response: {status, headers: {'retry-after':header}, data: stream ? body() : bytes} };
     });
     const result = await generateImage({...DEFAULT_PARAMS,positivePrompt:'fixture'},undefined,stream ? {onPreview:()=>{}} : {});
-    expect(post.mock.calls.map(([url])=>url)).toEqual([origin+'/prefix/ai/generate-image'+(stream?'-stream':'')]);
+    expect(post.mock.calls.map(([url])=>url)).toEqual([base+'/ai/generate-image'+(stream?'-stream':'')]);
     return result;
   };
   for(const stream of [true,false]) {

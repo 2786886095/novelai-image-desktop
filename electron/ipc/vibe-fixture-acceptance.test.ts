@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import {it,expect,vi} from 'vitest';
 import axios from 'axios';
-vi.mock('./store',async importOriginal=>({...await importOriginal<typeof import('./store')>(),getToken:()=> 'fixture-token',getSettings:()=>({imageBaseUrl:'https://image.novelai.net',proxyMode:'direct'})}));
+vi.mock('./store',async importOriginal=>({...await importOriginal<typeof import('./store')>(),getToken:()=> 'fixture-token',getSettings:()=>({apiBaseUrl:'https://api.novelai.net',imageBaseUrl:'https://image.novelai.net',proxyMode:'direct'})}));
 import {prepareExtras,buildPayload} from './nai';
 import {DEFAULT_PARAMS} from '../../src/types';
 

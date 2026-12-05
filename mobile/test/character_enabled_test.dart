@@ -121,6 +121,32 @@ void main() {
       expect(empty['parameters']['use_coords'], isFalse);
     });
   }
+  for (final model in ['nai-diffusion-4-5-full', 'nai-diffusion-5-full']) {
+    test('$model keeps empty negative slots aligned only in structured non-Medium requests', () async {
+      final api = NaiApi(), settings = AppSettings(proxyMode: 'direct');
+      final roles = GenerateExtras(charCaptions: [
+        CharCaptionItem(prompt: 'red scarf'),
+        CharCaptionItem(prompt: 'paused', enabled: false),
+        CharCaptionItem(prompt: 'blue coat', useCoords: true, x: .2, y: .8),
+      ]);
+      Future<dynamic> wire(String effort, {bool structured = true}) async =>
+          (await api.buildPayload('unused', settings, GenerateParams(model: model, effort: effort),
+              42, roles, structuredCharacters: structured))['parameters'];
+      final p = await wire('high');
+      expect((p['v4_prompt']['caption']['char_captions'] as List).map((c) => c['char_caption']), ['red scarf', 'blue coat']);
+      expect(p['v4_negative_prompt']['caption']['char_captions'], [
+        {'char_caption': '', 'centers': [{'x': .5, 'y': .5}]},
+        {'char_caption': '', 'centers': [{'x': .2, 'y': .8}]},
+      ]);
+      expect(p['v4_negative_prompt']['use_coords'], isTrue);
+      expect((await wire('high', structured: false))['v4_negative_prompt']['caption']['char_captions'], isEmpty);
+      if (model == 'nai-diffusion-5-full') {
+        final med = await wire('medium');
+        expect(med['v4_negative_prompt']['caption']['char_captions'], isEmpty);
+        expect(med['v4_negative_prompt']['use_coords'], isFalse);
+      }
+    });
+  }
   testWidgets(
       'real switch preserves text/position, updates marker and survives storage',
       (tester) async {

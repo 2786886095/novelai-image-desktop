@@ -12,8 +12,9 @@ if(process.type==='browser'){
    const {exportDataBackup,importDataBackup}=require(resolve('electron/ipc/data-backup.js'));
    const opts={categories:['promptPresets'],workspaceData:{[QUICK_BACKUP_KEY]:JSON.stringify(rows)},destination:'internal'};
    const out=await exportDataBackup(opts);assert.ok(out.ok,out.message);
+   if(process.env.STUDIO_TEST_BACKUP_OUTPUT)fs.copyFileSync(out.path,process.env.STUDIO_TEST_BACKUP_OUTPUT);
    const zip=await require('jszip').loadAsync(fs.readFileSync(out.path));
-   assert.deepEqual(JSON.parse(await zip.file(QUICK_ENTRY).async('string')),rows);
+   const manifest=await zip.file(QUICK_ENTRY).async('string');assert.ok(!manifest.includes('base64'));const ref=JSON.parse(manifest).flatMap(r=>r.data.preciseReferences||[])[0];assert.ok(zip.file(ref.imageAsset.asset));
    const result=await importDataBackup({path:out.path,categories:opts.categories,confirmConfigurationOverwrite:false});
    assert.ok(result.ok,result.message);assert.deepEqual(result.quickCards,rows);return result.quickCards;
  });

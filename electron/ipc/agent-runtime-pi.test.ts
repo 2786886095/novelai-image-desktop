@@ -117,7 +117,8 @@ it('tracks real in-flight Pi turns and stops them without executing pending acti
  expect(hasActiveAgentRequests()).toBe(false);
  const turn=sendAgentMessage({conversationId:'studio',text:'整理猫的提示词'});
  await vi.waitFor(()=>expect(hasActiveAgentRequests()).toBe(true));
- stopAgentRuntime();expect(hasActiveAgentRequests()).toBe(false);
+ stopAgentRuntime('agentUiPreferences');expect(hasActiveAgentRequests()).toBe(true);
+ stopAgentRuntime('agentApiModel');expect(hasActiveAgentRequests()).toBe(false);
  await turn;expect(fixture.workspace.conversations[0].messages.at(-1).status).toBe('aborted');
 });
 
@@ -419,4 +420,14 @@ it('bounds current plus historical decoded document bodies together, before muta
   attachText('new1.txt','D'.repeat(1_000_000));attachText('new2.txt','E'.repeat(1_000_000));
   const chat=fixture.workspace.conversations[0];const before=structuredClone(chat.messages);const result=await sendAgentMessage({conversationId:'studio',text:''});
   expect(result.ok).toBe(false);expect(result.message).toContain('4 MiB');expect(fixture.turn).toHaveBeenCalledTimes(1);expect(chat.messages).toEqual(before);expect(chat.draftAttachments).toHaveLength(2);
+});
+
+it.each([true,false])('exposes selected attachment handles with vision=%s, never local paths or another draft',async vision=>{
+  fixture.vision=vision;isolatedReply();
+  const a=attachText('source.txt');Object.assign(a,{id:'attached-123',kind:'image',name:'cat.png',mime:'image/png'});
+  attachText('not-sent.txt');
+  expect((await sendAgentMessage({conversationId:'studio',text:'inspect',attachmentIds:[a.id]})).ok).toBe(true);
+  const text=promptUserText();expect(text).toContain(a.id);expect(text).toContain('cat.png');
+  expect(text).not.toContain('source.txt');expect(text).not.toContain('not-sent.txt');
+  expect(text.includes('data:image/png;base64,')).toBe(vision);
 });

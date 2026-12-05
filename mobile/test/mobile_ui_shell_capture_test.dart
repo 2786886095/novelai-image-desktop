@@ -36,7 +36,7 @@ void main(){
   PathProviderPlatform.instance=_FixturePaths(fixture!.path);
   final state=AppState();
   state.booted=true;state.settings.theme=dark?'dark':'light';state.settings.reduceMotion=true;
-  state.settings.allowCustomEndpoint=true;state.settings.allowCustomEndpointFallback=false;
+  state.settings.allowCustomEndpoint=true;
   state.settings.apiBaseUrl='http://127.0.0.1:1';state.settings.imageBaseUrl='http://127.0.0.1:1';
   state.params.model='nai-diffusion-5-full';state.needsNetworkOnboarding=false;
   final phase=dark?'dark':'light';

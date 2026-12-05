@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app } from "electron";
 import sharp from "sharp";
+import { displayDimensions } from "./image-codec";
 import type { AgentAttachment } from "../../src/agent/types";
 
 export const MCP_ATTACHMENT_PREFIX = "mcp-";
@@ -42,8 +43,7 @@ async function describe(id: string, filePath: string, name = path.basename(fileP
   let height: number | undefined;
   try {
     const meta = await sharp(filePath).metadata();
-    width = meta.width;
-    height = meta.height;
+    ({width,height}=displayDimensions(meta));
   } catch { /* dimensions are best effort */ }
   const attachment: AgentAttachment = {
     id,

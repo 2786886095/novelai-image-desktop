@@ -56,8 +56,7 @@ Future<AppState> _app() async {
       proxyForAi: true,
       proxyForUpdate: true,
       proxyForTranslate: true,
-      proxyForMcp: true,
-      allowCustomEndpointFallback: false);
+      proxyForMcp: true);
   await accounts.load(
       legacyToken: () async => null, legacySettings: () async => settings);
   final first = await accounts.add(

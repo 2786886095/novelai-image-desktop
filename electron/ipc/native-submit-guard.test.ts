@@ -30,14 +30,16 @@ it('baseline: paid vibe encoding also observes the final submission guard',async
  expect(state.post).not.toHaveBeenCalled();
 });
 
-it.each([false,true])('rechecks authorization before custom endpoint fallback (stream=%s)',async(stream)=>{
+it.each([false,true].flatMap(stream=>[401,403,307].map(status=>({stream,status}))))('never sends a relay credential elsewhere ($stream, HTTP $status)',async({stream,status})=>{
  state.settings.allowCustomEndpoint=true;state.settings.imageBaseUrl='https://fixture.example';state.settings.allowCustomEndpointFallback=true;
- let revoked=false;
- state.post.mockImplementationOnce(async()=>{revoked=true;throw {response:{status:401,data:'unauthorized'}};});
- const guard=vi.fn(async()=>{if(revoked)throw Error('fallback revoked');});
+ state.post.mockRejectedValue({response:{status,data:'refused',headers:{location:'https://other.example'}}});
+ const guard=vi.fn(async()=>{});
  const result=await generateImage({...DEFAULT_PARAMS,positivePrompt:'forest'},undefined,{beforeSubmit:guard,onPreview:stream?()=>{}:undefined});
- expect(state.post).toHaveBeenCalledOnce();expect(state.post.mock.calls[0][0]).toContain('fixture.example');
- expect(result.ok).toBe(false);expect(result.message).toContain('fallback revoked');expect(guard).toHaveBeenCalledTimes(2);
+ expect(state.post).toHaveBeenCalledOnce();
+ const [url,,options]=state.post.mock.calls[0];
+ expect(new URL(url).origin).toBe('https://fixture.example');
+ expect(options).toMatchObject({maxRedirects:0,headers:{Authorization:'Bearer fixture-native-token'}});
+ expect(result.ok).toBe(false);expect(guard).toHaveBeenCalledOnce();
 });
 it('rechecks authorization before stream-to-ZIP fallback',async()=>{
  let revoked=false;state.post.mockImplementationOnce(async()=>{revoked=true;throw {response:{status:404,data:'stream unsupported'}};});
@@ -89,7 +91,7 @@ it.each([{stream:false,status:429},{stream:true,status:429},{stream:true,status:
  });
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
  const address=server.address();if(!address||typeof address==='string')throw Error('fixture port missing');
- state.settings.imageBaseUrl=`http://127.0.0.1:${address.port}`;
+ state.settings.allowCustomEndpoint=true;state.settings.imageBaseUrl=`http://127.0.0.1:${address.port}`;
  state.post.mockImplementation((...args:Parameters<typeof axios.post>)=>axios.post(...args));
  const guard=vi.fn(async()=>{if(revoked)throw Error('loopback authorization revoked');});
  try {

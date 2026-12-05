@@ -70,7 +70,7 @@ void main() {
               calls.add(r);
               return http.Response.bytes(png, 200);
             }));
-    final settings = AppSettings()..allowCustomEndpointFallback = true;
+    final settings = AppSettings.fromJson({'allowCustomEndpointFallback': true});
     final summary = await api.fetchAccount('relay-B', settings);
     expect(summary.anlasBalance, isNull);
     expect(
@@ -90,6 +90,24 @@ void main() {
     expect(calls.single.maxRedirects, 0);
     expect(jsonDecode(calls.single.body)['action'], 'generate');
   });
+  for (final slot in ['imageBaseUrl', 'apiBaseUrl']) {
+    test('disabled legacy relay ($slot) remains unselected; no official generation', () async {
+      final settings = AppSettings.fromJson({slot:'https://relay.example/legacy',
+        'allowCustomEndpoint':false,'allowCustomEndpointFallback':true});
+      final vault = await memoryVault(legacy:'fixture-relay-key',settings:settings);
+      expect(vault.active,isNull);
+      final profile=vault.profiles.single;
+      expect(profile.method,'relay');
+      expect(profile.imageBaseUrl,'https://relay.example/legacy');
+      expect(profile.apiBaseUrl,'https://relay.example/legacy');
+      var calls=0;
+      final api=NovelAiAccountApi(vault,clientFactory:(_,__)=>MockClient((r)async {
+        calls++;return http.Response('not expected',403);
+      }));
+      await expectLater(api.generate('fixture-relay-key',settings,GenerateParams(positivePrompt:'test'),GenerateExtras()),throwsA(anything));
+      expect(calls,0);
+    });
+  }
   for (final status in [301, 302, 307, 308, 400, 401, 403, 422, 429, 500]) {
     test('HTTP $status never resubmits, changes model or leaks relay token',
         () async {
@@ -105,7 +123,7 @@ void main() {
                 });
               }));
       await expectLater(
-          api.generate('relay-B', AppSettings(),
+          api.generate('relay-B', AppSettings.fromJson({'allowCustomEndpointFallback': true}),
               GenerateParams(positivePrompt: 'test'), GenerateExtras()),
           throwsA(isA<NaiHttpException>().having(
               (e) => e.message, 'redacted', isNot(contains('secret')))));
@@ -249,6 +267,8 @@ void main() {
               routes.add(r.url.path);
               expect(r.url.host, 'relay.example');
               expect(r.headers['Authorization'], 'Bearer relay-B');
+              if (r.url.path.endsWith('/encode-vibe')) return http.Response.bytes([1,2,3],200,
+                  headers:{'content-type':'application/binary'});
               return http.Response.bytes(png, 200);
             }));
     await api.generate(
@@ -278,6 +298,77 @@ void main() {
     await api.generate('relay-B',AppSettings(),GenerateParams(model:'nai-diffusion-4-5-full'),GenerateExtras(vibeImages:[VibeTransferItem(base64:base64Encode(png))]));
     expect(routes,['POST /ai/encode-vibe','GET /ai/encode-vibe/result','GET /ai/encode-vibe/result','POST /ai/generate-image']);
   });
+  test('concurrent requests join one encode; different account, model or information cannot reuse it',() async {
+    final (vault,_) = await relayVault();
+    final first=Completer<void>(), release=Completer<void>();
+    final calls=<String>[];
+    final api=NovelAiAccountApi(vault,clientFactory:(_,__)=>MockClient((r) async {
+      expect(r.url.path,endsWith('/encode-vibe'));
+      calls.add(r.headers['Authorization']!);
+      if(calls.length==1){first.complete();await release.future;}
+      return http.Response.bytes([1,2,3],200,headers:{'content-type':'application/binary'});
+    }));
+    Future<void> build(String token, String model, double info) async {
+      await api.buildPayload(token,AppSettings(),GenerateParams(model:model),42,
+        GenerateExtras(vibeImages:[VibeTransferItem(base64:base64Encode(png),infoExtracted:info)]));
+    }
+    const model='nai-diffusion-4-5-full';
+    final a=build('relay-B',model,1);await first.future;
+    final b=build('relay-B',model,1);release.complete();await Future.wait([a,b]);
+    expect(calls.length,1);
+    await build('relay-B',model,0.7);await build('relay-B','nai-diffusion-4-full',1);
+    final other=await vault.add(label:'second',method:'relay',token:'relay-C',
+        apiBaseUrl:'https://relay.example/novelai',imageBaseUrl:'https://relay.example/novelai');
+    await vault.activate(other.id);
+    await build('relay-C',model,1);
+    expect(calls,['Bearer relay-B','Bearer relay-B','Bearer relay-B','Bearer relay-C']);
+  });
+  for (final relay in [false,true]) {
+    test('two distinct vibes across ten generations encode twice (relay=$relay)', () async {
+      final vault = relay ? (await relayVault()).$1 : await memoryVault(legacy:'official-A');
+      var encodes=0, generations=0;
+      final api=NovelAiAccountApi(vault,clientFactory:(_,__)=>MockClient((r) async {
+        if(r.url.path.endsWith('/encode-vibe')){
+          encodes++;
+          return http.Response.bytes([1,2,3],200,headers:{'content-type':'application/binary'});
+        }
+        generations++;
+        return http.Response.bytes(png,200);
+      }));
+      final model='nai-diffusion-4-5-full', token=relay?'relay-B':'official-A';
+      final extra=GenerateExtras(vibeImages:[VibeTransferItem(base64:base64Encode(png)),
+          VibeTransferItem(base64:base64Encode(im.encodePng(im.Image(width:32,height:32))))]);
+      final params=GenerateParams(model:model);
+      for(var i=0;i<10;i++) {await api.generate(token,AppSettings(),params,extra);}
+      expect([encodes,generations,api.countCachedVibes(model,extra)],[2,10,2]);
+    });
+  }
+  for (final (shared, mime, bytes, accepted) in <(bool,String?,List<int>,bool)>[
+    (false,null,[1,2,3],true), (true,null,[1,2,3],false),
+    (false,'text/plain',[1,2,3],false), (false,null,[],false),
+    (false,null,utf8.encode('<html>gateway error</html>'),false),
+    (false,null,utf8.encode('{"error":"busy"}'),false),
+    (false,null,utf8.encode('[]'),false),
+  ]) {
+    test('Vibe MIME boundary shared=$shared mime=$mime bytes=$bytes',() async {
+      final origin=shared?'https://nai.pkppkq.bond':'https://relay.example';
+      final vault=await memoryVault(legacy:'official-A');
+      final account=await vault.add(label:'fixture',method:'relay',token:'relay-B',apiBaseUrl:origin,imageBaseUrl:origin);
+      await vault.activate(account.id);
+      final paths=<String>[];
+      final api=NovelAiAccountApi(vault,clientFactory:(_,__)=>MockClient((r) async {
+        paths.add(r.url.path);
+        if (r.url.path.endsWith('/encode-vibe')) return http.Response.bytes(bytes,200,headers:{if(mime!=null)'content-type':mime});
+        return http.Response.bytes(png,200);
+      }));
+      const model='nai-diffusion-4-5-full';
+      final extras=GenerateExtras(vibeImages:[VibeTransferItem(base64:base64Encode(png))]);
+      final attempt=api.generate('relay-B',AppSettings(),GenerateParams(model:model),extras);
+      if (accepted) { await attempt; } else { await expectLater(attempt,throwsFormatException); }
+      expect(paths,['/ai/encode-vibe',if(accepted)'/ai/generate-image']);
+      expect(api.countCachedVibes(model,extras),accepted?1:0);
+    });
+  }
   for(final mode in ['ok','html','504','timeout']) {
     test('shared Vibe result gates generation: $mode',()async{
       const origin='https://nai.pkppkq.bond';

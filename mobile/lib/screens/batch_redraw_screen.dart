@@ -87,7 +87,8 @@ class _BatchBody extends StatelessWidget {
     final controller = context.watch<BatchRedrawController>();
     final language = context.watch<AppState>().settings.language;
     String t(String key) => mobileUiTextFor(language, key);
-    final loadMessage = !controller.loaded ? t('batch.loading') : controller.loadError;
+    final loadMessage = !controller.loaded || controller.restoring
+        ? t('batch.loading') : controller.loadError;
     final toolbar = workbenchAppBar(context, AppBar(
         leading: onBack == null
             ? null
@@ -280,7 +281,7 @@ class _ImportStep extends StatelessWidget {
   const _ImportStep();
 
   Future<void> _pick(BuildContext context) async {
-    final files = await ImagePicker().pickMultiImage(imageQuality: 100);
+    final files = await ImagePicker().pickMultiImage();
     if (files.isEmpty || !context.mounted) return;
     final error = await context
         .read<BatchRedrawController>()
@@ -1796,7 +1797,10 @@ class _BatchImage extends StatelessWidget {
         filterQuality: FilterQuality.low,
       );
     }
-    if (!output || path.isEmpty) {
+    if (output && path.isEmpty && item.sourcePath.isNotEmpty) {
+      return imageFile(File(item.sourcePath), fit: BoxFit.contain, cacheWidth: 480);
+    }
+    if ((!output || path.isEmpty) && item.base64.isNotEmpty) {
       return Image.memory(
         base64Decode(item.base64),
         fit: BoxFit.contain,

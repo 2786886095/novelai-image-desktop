@@ -7,11 +7,13 @@ import 'package:novelai_mobile/agent/batch_generation_actions.dart';
 import 'package:novelai_mobile/agent/local_agent_bridge.dart';
 import 'package:novelai_mobile/agent/agent_models.dart';
 import 'package:novelai_mobile/agent/session_controls.dart';
+import 'batch_source_fixture.dart';
 import 'batch_generation_actions_test.dart'
     show LaunchApp, LaunchStorage, seedBatch, startArgs, waitFor;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(isolateBatchSources);
   for (final mode in ['auto', 'confirm']) {
     test(
         'actual HTTP $mode whole-batch approval, durable reply, replay and restart without resubmission',

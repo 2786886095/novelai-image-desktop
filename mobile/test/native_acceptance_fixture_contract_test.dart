@@ -26,7 +26,7 @@ void main(){
   Map<String,dynamic>? wire;var posts=0;
   server.listen((r)async{expect(r.connectionInfo!.remoteAddress.isLoopback,true);expect(r.headers.value('authorization'),'Bearer SYNTHETIC_ONLY');wire=Map<String,dynamic>.from(jsonDecode(await utf8.decoder.bind(r).join()) as Map);posts++;r.response.headers.contentType=ContentType('image','png');r.response.add(png);await r.response.close();});
   final params=GenerateParams(model:'nai-diffusion-4-5-full',width:64,height:64,positivePrompt:'synthetic forest',negativePrompt:'synthetic negative',qualityPreset:'none',ucPreset:0,seed:42,seedMode:'fixed');
-  await NaiApi().img2img('SYNTHETIC_ONLY',AppSettings(imageBaseUrl:'http://127.0.0.1:${server.port}',allowCustomEndpoint:true,allowCustomEndpointFallback:false,proxyMode:'direct'),params,GenerateExtras(),png,I2IParams(strength:.4,noise:.1));
+  await NaiApi().img2img('SYNTHETIC_ONLY',AppSettings(imageBaseUrl:'http://127.0.0.1:${server.port}',allowCustomEndpoint:true,proxyMode:'direct'),params,GenerateExtras(),png,I2IParams(strength:.4,noise:.1));
   final p=wire!['parameters'];
   final record={'kind':'host-real-loopback-diagnostic-not-Android-native-proof','posts':posts,'action':wire!['action'],'model':wire!['model'],'strength':p['strength'],'noise':p['noise'],'width':p['width'],'height':p['height'],'originalFixtureConjunction':wire!['action']=='img2img'&&p['strength']==.4&&p['noise']==.1};
   expect(posts,1);expect(record['action'],'img2img');expect(record['strength'],.4);expect(record['noise'],0);expect(record['originalFixtureConjunction'],false);

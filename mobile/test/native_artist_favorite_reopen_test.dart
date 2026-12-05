@@ -198,7 +198,7 @@ void main() {
             convertApiUrl: 'http://127.0.0.1:1',
             visionApiUrl: 'http://127.0.0.1:1',
             allowCustomEndpoint: true,
-            allowCustomEndpointFallback: false,
+
             proxyMode: 'direct',
             streamPreviewEnabled: false,
             saveToGallery: false,

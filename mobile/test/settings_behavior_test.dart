@@ -58,8 +58,8 @@ void main() {
       const official = 'https://api.novelai.net';
       final settings = AppSettings(allowCustomEndpoint: false);
       expect(
-        resolveNovelAiBaseUrl('http://127.0.0.1:9000/', official, settings),
-        official,
+        () => resolveNovelAiBaseUrl('http://127.0.0.1:9000/', official, settings),
+        throwsFormatException,
       );
       expect(
         resolveNovelAiBaseUrl(

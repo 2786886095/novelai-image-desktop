@@ -36,7 +36,8 @@ import {parsePromptSkillV2Response,PROMPT_SKILL_V2_RUNTIME,promptSkillKnownChara
 import {isExplicitPromptRefusal,classifyAiPromptResponse,visionPromptRequestError,redactAiCredentials} from "./ai-prompt-response";
 import { planUpscale } from "../../src/upscale-plan";
 import {matchingVibeEncoding, validateVibeModel} from "../../src/vibe-file";
-import {normalizeNovelAiEndpoint} from '../../src/nai-endpoint';
+import {modelsOriginsDiffer,MODELS_ORIGIN_ERROR} from '../../src/nai-accounts';
+import {naiCredentialEndpoint,INVALID_NAI_ENDPOINT,normalizeNovelAiEndpoint} from '../../src/nai-endpoint';
 import { processableImage, validateImage, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, isWebp } from "./image-codec";
 import { writeUniqueImageFile } from "./image-output";
 import { app, dialog, nativeImage } from "electron";
@@ -125,7 +126,7 @@ import {
 import { mcpSearch, mcpListTools } from "./mcp-client";
 import {configuredMcpTagTools} from "../../src/mcp-tools";
 import { searchDanbooru } from "./danbooru-tags";
-import { logError, logInfo, appendLog } from "./logger";
+import { logError, logInfo } from "./logger";
 import { zhForTag } from "../../src/prompt-data";
 import { proxyConfig, proxyConfigForUrl } from "./proxy";
 import { injectDshImageAiSystemPrompt } from "./dsh-reverse-convert";
@@ -152,10 +153,6 @@ import { NaiSseFrameDecoder, NaiStreamFrameDecoder, type NaiStreamFrame } from "
 
 let workbenchImagePath: string | null = null;
 
-function normalizeBaseUrl(url: string, fallback: string) {
-  return normalizeNovelAiEndpoint(url || "", fallback);
-}
-
 // Only official NovelAI hosts (and localhost, for local proxies/mirrors a user
 // runs themselves) may receive the Bearer token unless the user explicitly opts
 // into a custom endpoint. Prevents a mistyped/hostile endpoint from exfiltrating
@@ -177,39 +174,28 @@ export function isOfficialNaiHost(baseUrl: string): boolean {
   }
 }
 
-// Returns a token-safe base URL: the configured endpoint when it is trusted (or
-// the user opted into custom endpoints), otherwise the official fallback.
-function tokenSafeBaseUrl(rawUrl: string, fallback: string): string {
-  const selected=currentNaiAccount();
-  if(selected) {
-    if(selected.relayProtocol==='openai-images')throw Error('当前中转站使用 OpenAI 兼容生图，仅支持文生图；未请求 NovelAI 原生接口。');
-    const expected=fallback==='https://api.novelai.net'?selected.apiBaseUrl:selected.imageBaseUrl;
-    if(normalizeBaseUrl(rawUrl, '')!==normalizeBaseUrl(expected, '')) throw Error('账户绑定接口不匹配；未回退到其他主机。');
-    return normalizeBaseUrl(expected, '');
+// This is the final credential destination, not a list of retry candidates.
+function tokenSafeBaseUrl(rawUrl: string, official: string): string {
+  const selected = currentNaiAccount();
+  if(selected && modelsOriginsDiffer(selected.relayProtocol,selected.apiBaseUrl,selected.imageBaseUrl))throw Error(MODELS_ORIGIN_ERROR);
+  if (selected?.relayProtocol === 'openai-images') throw Error('当前中转站使用 OpenAI 兼容生图，仅支持文生图；未请求 NovelAI 原生接口。');
+  const url=naiCredentialEndpoint(rawUrl);
+  if(!url || (selected && !naiCredentialEndpoint(selected.imageBaseUrl)))throw Error(INVALID_NAI_ENDPOINT);
+  const resolved = normalizeNovelAiEndpoint(rawUrl, '');
+  if (selected && resolved !== normalizeNovelAiEndpoint(selected.imageBaseUrl, '')) {
+    throw Error('账户绑定接口不匹配；未回退到其他主机。');
   }
-  const resolved = normalizeBaseUrl(rawUrl, fallback);
-  if (isOfficialNaiHost(resolved)) {
-    try {
-      const resolvedHost = new URL(resolved).hostname.toLowerCase();
-      const fallbackHost = new URL(fallback).hostname.toLowerCase();
-      const loopback = resolvedHost === "localhost" || resolvedHost === "127.0.0.1" || resolvedHost === "::1";
-      if (loopback || resolvedHost === fallbackHost) return resolved;
-      // A custom-endpoint opt-in must not turn an accidentally swapped official
-      // NovelAI subdomain into a valid target. api.novelai.net and
-      // image.novelai.net are not interchangeable and stale settings here can
-      // surface as opaque generation HTTP 500 responses.
-      const isNovelAi = resolvedHost === "novelai.net" || resolvedHost.endsWith(".novelai.net");
-      if (isNovelAi) return fallback;
-    } catch {
-      /* fall through to the configured custom-endpoint policy */
-    }
+  const settings = selected ? undefined : getSettings();
+  const apiBase=naiCredentialEndpoint(selected?.apiBaseUrl ?? settings?.apiBaseUrl);
+  if(!apiBase)throw Error(INVALID_NAI_ENDPOINT);
+  const grant = selected ? selected.legacyConfiguration?.allowCustomEndpoint ?? (selected.method === 'relay') : settings?.allowCustomEndpoint;
+  if (url.hostname === 'novelai.net' || url.hostname.endsWith('.novelai.net')) {
+    if (url.origin !== official || selected?.method === 'relay' ||
+        apiBase.origin !== 'https://api.novelai.net') throw Error('官方接口或账户不匹配；未发送密钥。');
+  } else if (grant !== true) {
+    throw Error('未授权自定义接口；未发送密钥或回退到官方。');
   }
-  if (getSettings().allowCustomEndpoint) return resolved;
-  appendLog(
-    "WARN",
-    `[security] refusing to send token to non-official endpoint ${resolved}; using ${fallback}.`,
-  );
-  return fallback;
+  return resolved;
 }
 
 /** Resolve the dedicated upscaler endpoint.
@@ -306,7 +292,7 @@ async function fetchAccount(
     headers: { Authorization: `Bearer ${token}` },
     timeout: 15_000,
     ...await proxyConfigForUrl("nai", `${imageBaseUrl}/user/data`, settings),
-      maxRedirects: currentNaiAccount() ? 0 : undefined,
+      maxRedirects: 0,
   });
   return parseAccount(res.data);
 }
@@ -741,12 +727,11 @@ export function buildPayload(
       // use_coords is false. (0.5, 0.5) is the protocol's AI-choice sentinel.
       centers: [{ x: c.useCoords ? c.x : 0.5, y: c.useCoords ? c.y : 0.5 }],
     }));
-    const negativeCharCaptionsPayload = (replay?.keepEmptyNegativeCharacters || cleanedCharCaptions.some((c) => c.negativePrompt))
-      ? cleanedCharCaptions.map((c) => ({
-          char_caption: c.negativePrompt,
-          centers: [{ x: c.useCoords ? c.x : 0.5, y: c.useCoords ? c.y : 0.5 }],
-        }))
-      : [];
+    // Keep each negative slot paired with its positive role, even when blank.
+    const negativeCharCaptionsPayload = mediumEffort ? [] : charCaptionsPayload.map(({ centers }, i) => ({
+      char_caption: cleanedCharCaptions[i].negativePrompt,
+      centers,
+    }));
     const useStructuredChars = charCaptionMode === "structured";
     const useCoords =
       useStructuredChars && cleanedCharCaptions.some((c) => c.useCoords);
@@ -1090,7 +1075,7 @@ export async function prepareExtras(
                 timeout: sharedGateway ? 600_000 : 60_000,
                 signal,
                 ...transport,
-                maxRedirects: currentNaiAccount() ? 0 : undefined,
+                maxRedirects: 0,
                 ...(sharedGateway ? {maxContentLength: 32 * 1024 * 1024} : {}),
               },
             );
@@ -1634,7 +1619,7 @@ async function requestOfficialGenerationPrice(
         },
         timeout: 12_000,
         ...proxyConfig("nai"),
-      maxRedirects: currentNaiAccount() ? 0 : undefined,
+      maxRedirects: 0,
       },
     );
     return extractOfficialAnlasPrice(response.data);
@@ -2232,6 +2217,12 @@ export async function encodeImageForSave(
   keepImageMetadata: boolean,
   format: ImageOutputFormat | undefined,
 ): Promise<Buffer> {
+  if (!keepImageMetadata && !buffer.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    if (buffer.length > MAX_IMAGE_BYTES || !(isWebp(buffer) || buffer.subarray(0, 3).equals(Buffer.from([255,216,255]))))
+      throw Error('无法安全清理该图片格式的元数据，未写入原图。');
+    buffer = await sharp(buffer, {limitInputPixels: MAX_IMAGE_PIXELS, pages: 1})
+      .rotate().png().toBuffer();
+  }
   const prepared = prepareImageBufferForSave(buffer, keepImageMetadata);
   if (format !== "webp" || !prepared.subarray(0, 8).equals(PNG_SIGNATURE)) return prepared;
   // WebP only stores 8-bit samples. Do not silently reduce a deep-bit PNG
@@ -2506,8 +2497,8 @@ async function postGenerateImage(
     requestWithRetry(
       async () => {
         await checkNativeSubmission(signal, beforeSubmit);
-        // FormData is a one-shot stream. Rebuild it for every 429 attempt or
-        // custom-endpoint fallback; reusing the consumed stream produces an
+        // FormData is a one-shot stream. Rebuild it for every 429 attempt
+        // (on the same origin); reusing the consumed stream produces an
         // empty/partial multipart request and misleading server errors.
         const { body, bodyHeaders } = buildGenerateImageHttpBody(sharedGatewayGenerateWire(payload, baseUrl, currentNaiAccount()?.method === "relay"));
         return axios.post(`${baseUrl}/ai/generate-image`, body, {
@@ -2522,7 +2513,7 @@ async function postGenerateImage(
           maxContentLength: MAX_NAI_GENERATION_RESPONSE_BYTES,
           signal,
           ...await proxyConfigForUrl("nai", `${baseUrl}/ai/generate-image`, settings),
-      maxRedirects: currentNaiAccount() ? 0 : undefined,
+      maxRedirects: 0,
         });
       },
       // A paid generate POST may have already produced (and charged for) an image
@@ -2538,28 +2529,18 @@ async function postGenerateImage(
   try {
     res = await postTo(imageBaseUrl);
   } catch (error: any) {
-    const defaultImageBaseUrl = "https://image.novelai.net";
-    const status = error?.response?.status;
-    if (
-      (status === 401 || status === 403) &&
-      !isLangbaiRelay(currentNaiAccount(), imageBaseUrl) && imageBaseUrl !== defaultImageBaseUrl &&
-      settings.allowCustomEndpointFallback
-    ) {
-      res = await postTo(defaultImageBaseUrl);
-    } else {
-      if (error?.response?.status === 500 && payload.action === "infill") {
-        const width = Number(payload.parameters?.width);
-        const height = Number(payload.parameters?.height);
-        const sizeHint = inpaintSizeHint({ width, height });
-        error.langbaiMessage =
-          `重绘失败（HTTP 500）：NovelAI 重绘接口返回内部错误。` +
-          (sizeHint ||
-            "未自动重试，以避免重复生成或重复扣费；请尝试切换重绘模型、重新加载原图并重画蒙版，或稍后再试。") +
-          ` 模型：${String(payload.model)}。`;
-        if (error.response) error.response.data = error.langbaiMessage;
-      }
-      throw error;
+    if (error?.response?.status === 500 && payload.action === "infill") {
+      const width = Number(payload.parameters?.width);
+      const height = Number(payload.parameters?.height);
+      const sizeHint = inpaintSizeHint({ width, height });
+      error.langbaiMessage =
+        `重绘失败（HTTP 500）：NovelAI 重绘接口返回内部错误。` +
+        (sizeHint ||
+          "未自动重试，以避免重复生成或重复扣费；请尝试切换重绘模型、重新加载原图并重画蒙版，或稍后再试。") +
+        ` 模型：${String(payload.model)}。`;
+      if (error.response) error.response.data = error.langbaiMessage;
     }
+    throw error;
   }
   if(currentNaiAccount()?.method==='relay' &&
       (/^text\/html\b/i.test(String(res.headers?.['content-type']??'')) ||
@@ -2891,7 +2872,7 @@ async function postGenerateImageStream(
             maxContentLength: Infinity,
             signal,
             ...await proxyConfigForUrl("nai", `${baseUrl}/ai/generate-image-stream`, settings),
-      maxRedirects: currentNaiAccount() ? 0 : undefined,
+      maxRedirects: 0,
           });
         },
         {
@@ -2950,20 +2931,7 @@ async function postGenerateImageStream(
     });
   };
 
-  try {
-    return await postTo(configuredBaseUrl);
-  } catch (error: any) {
-    const officialBaseUrl = "https://image.novelai.net";
-    const status = error?.response?.status;
-    if (
-      (status === 401 || status === 403) &&
-      !isLangbaiRelay(currentNaiAccount(), configuredBaseUrl) && configuredBaseUrl !== officialBaseUrl &&
-      settings.allowCustomEndpointFallback
-    ) {
-      return postTo(officialBaseUrl);
-    }
-    throw error;
-  }
+  return postTo(configuredBaseUrl);
 }
 
 async function postGenerateImageWithOptionalPreview(
@@ -4876,7 +4844,7 @@ export async function loadImageFromPath(
     // current workbench source until decoding and metadata handling succeed.
     await sharp(buffer, {limitInputPixels: MAX_IMAGE_PIXELS, pages: 1})
       .resize({width: 1, height: 1}).raw().toBuffer();
-    const dims = readImageDimensions(buffer);
+    const dims = readImageDimensions(await processableImage(buffer));
     if (!(dims.width > 0 && dims.height > 0)) throw new Error("图片尺寸无效或当前格式无法读取。");
     const metadata = await extractEmbeddedImageMetadata(buffer);
     workbenchImagePath = filePath;
@@ -4919,12 +4887,11 @@ export async function generateImage(
   const denied = rejectedManualRetry(extras);
   if (denied) return denied;
   const token = getToken();
-  if (!token)
-    return {
-      ok: false,
-      message: "请先在账户管理中配置 NovelAI API Token。",
-      items: [],
-    };
+  if (!token) {
+    const settings=getSettings();
+    const invalid=!naiCredentialEndpoint(settings.apiBaseUrl)||!naiCredentialEndpoint(settings.imageBaseUrl);
+    return {ok:false,message:invalid?INVALID_NAI_ENDPOINT:"请先在账户管理中配置 NovelAI API Token。",items:[]};
+  }
   if (!params.positivePrompt.trim())
     return { ok: false, message: "请输入正面提示词。", items: [] };
 
@@ -5427,7 +5394,7 @@ export async function upscaleImg(
               timeout: 180_000,
               signal: abort.signal,
               ...proxyConfig("nai"),
-      maxRedirects: currentNaiAccount() ? 0 : undefined,
+      maxRedirects: 0,
             },
           ),
         // Paid upscale POST — only retry pre-charge 429s, never 5xx.
@@ -5584,7 +5551,7 @@ export async function augmentImg(
       timeout: 180_000,
       signal: job.controller.signal,
       ...proxyConfig("nai"),
-      maxRedirects: currentNaiAccount() ? 0 : undefined,
+      maxRedirects: 0,
     });
 
     const buffers = await extractImages(res.data, job.controller.signal);

@@ -4,7 +4,7 @@ import type { AccountSummary } from '../../src/types';
 import {stableNaiAccountSummary,type NaiAccountSummary} from './nai-account-summary';
 import type { NaiAccountProfile } from '../../src/nai-accounts';
 export type NaiAccountSnapshot = Readonly<NaiAccountProfile & { token: string }>;
-interface LegacyBinding { token?:string; apiBaseUrl:string; imageBaseUrl:string; allowCustomEndpoint:boolean; allowCustomEndpointFallback:boolean }
+interface LegacyBinding { token?:string; apiBaseUrl:string; imageBaseUrl:string; allowCustomEndpoint:boolean }
 const contexts = new AsyncLocalStorage<{ snapshot: NaiAccountSnapshot | undefined; legacy?: LegacyBinding }>();
 let legacyProvider: (()=>LegacyBinding) | undefined;
 export function configureLegacyNaiBinding(provider:()=>LegacyBinding) { legacyProvider=provider; }

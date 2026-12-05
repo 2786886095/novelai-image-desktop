@@ -1680,6 +1680,7 @@ const DESKTOP_UI_TEXT: Record<AppLanguage, Record<string, string>> = {
     "character.collapse": "折叠",
     "character.placeholder":
       "输入该角色的提示词，例如：girl, blue dress, long hair",
+    "character.positive": "角色正面提示词",
     "character.negative": "角色负面提示词",
     "character.negativePlaceholder": "输入该角色不应出现的内容，例如：short hair, smiling",
     "character.useCoords": "指定角色位置（中心点，0 = 左/上，1 = 右/下）",
@@ -1984,6 +1985,7 @@ const DESKTOP_UI_TEXT: Record<AppLanguage, Record<string, string>> = {
     "character.collapse": "折疊",
     "character.placeholder":
       "輸入該角色的提示詞，例如：girl, blue dress, long hair",
+    "character.positive": "角色正面提示詞",
     "character.negative": "角色負面提示詞",
     "character.negativePlaceholder": "輸入該角色不應出現的內容，例如：short hair, smiling",
     "character.useCoords": "指定角色位置（中心點，0 = 左/上，1 = 右/下）",
@@ -2296,6 +2298,7 @@ const DESKTOP_UI_TEXT: Record<AppLanguage, Record<string, string>> = {
     "character.collapse": "Collapse",
     "character.placeholder":
       "Enter this character’s prompt, e.g. girl, blue dress, long hair",
+    "character.positive": "Character positive prompt",
     "character.negative": "Character negative prompt",
     "character.negativePlaceholder": "What this character should not contain, e.g. short hair, smiling",
     "character.useCoords":
@@ -2616,6 +2619,7 @@ const DESKTOP_UI_TEXT: Record<AppLanguage, Record<string, string>> = {
     "character.collapse": "折りたたむ",
     "character.placeholder":
       "このキャラクターのプロンプトを入力。例：girl, blue dress, long hair",
+    "character.positive": "キャラクターのポジティブプロンプト",
     "character.negative": "キャラクターのネガティブプロンプト",
     "character.negativePlaceholder": "このキャラクターに含めない内容。例：short hair, smiling",
     "character.useCoords":
@@ -2935,6 +2939,7 @@ const DESKTOP_UI_TEXT: Record<AppLanguage, Record<string, string>> = {
     "character.collapse": "접기",
     "character.placeholder":
       "이 캐릭터의 프롬프트를 입력하세요. 예: girl, blue dress, long hair",
+    "character.positive": "캐릭터 포지티브 프롬프트",
     "character.negative": "캐릭터 네거티브 프롬프트",
     "character.negativePlaceholder": "이 캐릭터에 포함하지 않을 내용. 예: short hair, smiling",
     "character.useCoords":
@@ -5920,9 +5925,7 @@ const DESKTOP_SETTINGS_UI_TEXT: Record<AppLanguage, Record<string, string>> = {
     "settings.imageEndpoint": "图片接口（NovelAI 官方 / 兼容中转）",
     "settings.imageEndpointHint": "使用 NovelAI 协议的图片接口；沿用上方 API Token，不使用 OpenAI Images 协议。",
     "settings.allowCustomEndpoint": "允许使用非官方接口（默认开启）",
-    "settings.allowCustomEndpointHint": "开启后，将上方 API Token 发给你填写的非官方接口。关闭后使用官方地址。请只填写你信任的中转地址。",
-    "settings.allowCustomEndpointFallback": "中转鉴权失败后改用官方重试（默认关闭）",
-    "settings.allowCustomEndpointFallbackHint": "仅在中转返回 401/403 时，用同一个 API Token 向官方重试。官方 API Token 可能消耗 Anlas；仅适用于中转的密钥通常不能用于官方。",
+    "settings.allowCustomEndpointHint": "开启后，将上方 API Token 发给你填写的非官方接口。关闭后不向中转发送凭据，也不改用官方地址。请只填写你信任的中转地址。",
     "settings.proxyHint":
       "自动模式会读取系统代理和 PAC；若启用 TUN / 虚拟网卡则自动直连交给 VPN 路由。只有手动代理模式需要填写正确端口。",
     "settings.proxyScopeTitle": "走代理的请求（关掉则该项直连）",
@@ -6106,9 +6109,7 @@ const DESKTOP_SETTINGS_UI_TEXT: Record<AppLanguage, Record<string, string>> = {
     "settings.imageEndpoint": "圖片介面（NovelAI 官方 / 相容中轉）",
     "settings.imageEndpointHint": "使用 NovelAI 協議的圖片介面；沿用上方 API Token，不使用 OpenAI Images 協議。",
     "settings.allowCustomEndpoint": "允許使用非官方介面（預設開啟）",
-    "settings.allowCustomEndpointHint": "開啟後，將上方 API Token 傳送至你填寫的非官方介面。關閉後使用官方地址。請只填寫你信任的中轉地址。",
-    "settings.allowCustomEndpointFallback": "中轉驗證失敗後改用官方重試（預設關閉）",
-    "settings.allowCustomEndpointFallbackHint": "僅在中轉傳回 401/403 時，使用相同 API Token 向官方重試。官方 API Token 可能消耗 Anlas；僅適用於中轉的金鑰通常不能用於官方。",
+    "settings.allowCustomEndpointHint": "開啟後，將上方 API Token 傳送至你填寫的非官方介面。關閉後不向中轉傳送憑據，也不改用官方位址。請只填寫你信任的中轉地址。",
     "settings.proxyHint":
       "自動模式會讀取系統代理與 PAC；啟用 TUN / 虛擬網卡時會以直連交由 VPN 路由。只有手動代理需要正確連接埠。",
     "settings.proxyScopeTitle": "走代理的請求（關掉則該項直連）",
@@ -6292,9 +6293,7 @@ const DESKTOP_SETTINGS_UI_TEXT: Record<AppLanguage, Record<string, string>> = {
     "settings.imageEndpoint": "Image endpoint (NovelAI official / compatible relay)",
     "settings.imageEndpointHint": "Uses the NovelAI protocol and the API Token above, not the OpenAI Images protocol.",
     "settings.allowCustomEndpoint": "Allow non-official endpoints (on by default)",
-    "settings.allowCustomEndpointHint": "Sends the API Token above to your configured endpoint when enabled. Uses official URLs when disabled. Use only a relay you trust.",
-    "settings.allowCustomEndpointFallback": "Retry official endpoint after relay authentication failure (off by default)",
-    "settings.allowCustomEndpointFallbackHint": "Retries only on 401/403 using the same API Token. Official API Tokens may spend Anlas; relay-only keys usually do not work with the official service.",
+    "settings.allowCustomEndpointHint": "Sends the API Token above to your configured endpoint when enabled. Disabling it blocks relay access; it does not switch to an official URL. Use only a relay you trust.",
     "settings.proxyHint":
       "Automatic mode reads the system proxy and PAC. With a VPN/TUN adapter it uses direct sockets for the VPN to route. Only manual proxy mode needs a port.",
     "settings.proxyScopeTitle":
@@ -6483,9 +6482,7 @@ const DESKTOP_SETTINGS_UI_TEXT: Record<AppLanguage, Record<string, string>> = {
     "settings.imageEndpoint": "画像Endpoint（NovelAI公式／互換中継）",
     "settings.imageEndpointHint": "NovelAIプロトコルと上記API Tokenを使用します。OpenAI Imagesプロトコルではありません。",
     "settings.allowCustomEndpoint": "非公式Endpointを許可（既定はオン）",
-    "settings.allowCustomEndpointHint": "オンの場合、設定した非公式Endpointへ上記API Tokenを送信します。オフの場合は公式URLを使用します。信頼できる中継先のみ設定してください。",
-    "settings.allowCustomEndpointFallback": "中継認証失敗時に公式へ再試行（既定はオフ）",
-    "settings.allowCustomEndpointFallbackHint": "401/403の場合のみ、同じAPI Tokenで公式へ再試行します。公式API TokenではAnlasを消費する場合があります。中継専用キーは通常公式では使えません。",
+    "settings.allowCustomEndpointHint": "オンの場合、設定した非公式Endpointへ上記API Tokenを送信します。オフの場合、中継先への送信を停止し、公式URLにも切り替えません。信頼できる中継先のみ設定してください。",
     "settings.proxyHint":
       "自動モードはシステムプロキシと PAC を読み取ります。VPN/TUN 利用時は直接ソケットを VPN に任せ、手動プロキシ時のみポート入力が必要です。",
     "settings.proxyScopeTitle": "プロキシを使うリクエスト（オフなら直接接続）",
@@ -6673,9 +6670,7 @@ const DESKTOP_SETTINGS_UI_TEXT: Record<AppLanguage, Record<string, string>> = {
     "settings.imageEndpoint": "이미지 Endpoint (NovelAI 공식 / 호환 중계)",
     "settings.imageEndpointHint": "위 API Token과 NovelAI 프로토콜을 사용합니다. OpenAI Images 프로토콜은 사용하지 않습니다.",
     "settings.allowCustomEndpoint": "비공식 Endpoint 허용 (기본 켜짐)",
-    "settings.allowCustomEndpointHint": "켜면 입력한 비공식 Endpoint로 위 API Token을 전송합니다. 끄면 공식 주소를 사용합니다. 신뢰하는 중계 주소만 입력하세요.",
-    "settings.allowCustomEndpointFallback": "중계 인증 실패 시 공식 주소로 재시도 (기본 꺼짐)",
-    "settings.allowCustomEndpointFallbackHint": "401/403일 때만 같은 API Token으로 공식 주소에 재시도합니다. 공식 API Token은 Anlas를 소비할 수 있으며 중계 전용 키는 일반적으로 공식 서비스에 사용할 수 없습니다.",
+    "settings.allowCustomEndpointHint": "켜면 입력한 비공식 Endpoint로 위 API Token을 전송합니다. 끄면 중계 서버로 보내지 않으며 공식 주소로 전환하지 않습니다. 신뢰하는 중계 주소만 입력하세요.",
     "settings.proxyHint":
       "자동 모드는 시스템 프록시와 PAC를 읽습니다. VPN/TUN 사용 시 직접 소켓을 VPN이 라우팅하며 수동 프록시에서만 포트가 필요합니다.",
     "settings.proxyScopeTitle":

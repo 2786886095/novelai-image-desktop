@@ -247,7 +247,7 @@ class NativeContext {
     final settings=AppSettings(imageBaseUrl:'http://127.0.0.1:1',
       apiBaseUrl:'http://127.0.0.1:1',visionApiUrl:'http://127.0.0.1:1',
       convertApiUrl:'http://127.0.0.1:1',proxyMode:'direct',
-      allowCustomEndpoint:true,allowCustomEndpointFallback:false,
+      allowCustomEndpoint:true,
       imageOutputDir:root.path,backupDir:'${root.path}/backups',
       streamPreviewEnabled:false,saveToGallery:false,keepImageMetadata:true,
       promptCodexEnhanceEnabled:false,promptRuleAutoRepairEnabled:false,

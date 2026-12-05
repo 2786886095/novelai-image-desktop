@@ -24,6 +24,15 @@ void main(){
  setUp(()async{SharedPreferences.setMockInitialValues({});storage=TestVault();app=AppState(storage:storage);app.settings=AppSettings()..proxyMode='direct';await storage.setSettings(app.settings);tools=AgentApiTools(app);});
  tearDown(()=>app.dispose());
  Future<dynamic> call(Map<String,dynamic> args)=>tools.execute('langbai_api',args,'one');
+ test('retired official retry is absent from agent reads and cannot be configured',()async{
+  final before=await call({'action':'read','profile':'novelai'});
+  expect(before['config'],contains('allowCustomEndpoint'));
+  expect(before['config'],isNot(contains('allowCustomEndpointFallback')));
+  await expectLater(call({'action':'configure','profile':'novelai','expectedRevision':before['revision'],
+    'patch':{'allowCustomEndpointFallback':true}}),throwsStateError);
+  final after=await call({'action':'read','profile':'novelai'});
+  expect(after['revision'],before['revision']);
+ });
  test('real settings persist; key never in read; clear and stale CAS',()async{
   final before=await call({'action':'read','profile':'convert'});expect(jsonEncode(before),isNot(contains('private-test-value')));
   final saved=await call({'action':'configure','profile':'convert','expectedRevision':before['revision'],'patch':{'model':'new-model'}});

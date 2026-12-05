@@ -539,8 +539,8 @@ describe("desktop UI consistency guards", () => {
     const i18n = fs.readFileSync(path.join(projectRoot, "src", "i18n.ts"), "utf8");
 
     expect(types).toContain('TranslateProvider = "google" | "baidu" | "ai"');
-    expect(main).toContain('ipcMain.handle("nai:storedToken", () => getToken())');
-    expect(preload).toContain('storedToken: () => ipcRenderer.invoke("nai:storedToken")');
+    expect(main).not.toContain('ipcMain.handle("nai:storedToken", () => getToken())');
+    expect(preload).not.toContain('storedToken: () => ipcRenderer.invoke("nai:storedToken")');
     const accounts=fs.readFileSync('src/components/NaiAccountManager.tsx','utf8');expect(accounts).toContain('bridge()!.reveal(id)');expect(accounts).toContain('navigator.clipboard.writeText(value)');
     expect(app).toContain('<option value="ai">{t("settings.aiTranslate")}</option>');
     expect(app).toContain('detectModels("translate")');

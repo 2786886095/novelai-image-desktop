@@ -18,6 +18,8 @@ export function capsulePromptUnits(value:string):Array<{start:number;end:number;
       else if(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.slice(start,i).trim()))weighted=true;
       i++;continue;
     }
+    // The built-in angry-face tag is literal, including its open parenthesis.
+    if(value.startsWith('>:(',i)){i+=2;continue;}
     if('{[('.includes(char))stack.push(char);
     else if('}])'.includes(char)&&stack.length&&'{[('.indexOf(stack[stack.length-1])==='}])'.indexOf(char))stack.pop();
     if(char===','&&!weighted&&!stack.length)push(i);

@@ -36,10 +36,11 @@ it('rejects stale run IDs and non-boolean deletion choices',async()=>{
  await expect(detectiveClearResults({directory:run,deleteImages:'yes'} as never)).rejects.toThrow();
  expect(mock.trash).not.toHaveBeenCalled();
 });
-it('rejects clearing a running process',async()=>{
+it('does not mistake a recycled PID for a running worker',async()=>{
  const c=JSON.parse(fs.readFileSync(configPath,'utf8'));fs.writeFileSync(configPath,JSON.stringify({...c,pid:process.pid}));
- await expect(detectiveClearResults({directory:run,deleteImages:true})).rejects.toThrow();
- expect(mock.trash).not.toHaveBeenCalled();
+ expect(detectiveStatus().running).toBe(false);
+ await detectiveClearResults({directory:run,deleteImages:false});
+ expect(detectiveStatus().directory).toBeUndefined();
 });
 it('retains the run when trashing fails, allowing retry',async()=>{
  mock.trash.mockRejectedValueOnce(new Error('fixture locked'));

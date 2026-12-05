@@ -46,7 +46,11 @@ export function createApiTools(adapter:ApiAdapter,approve:(request:AgentToolBrid
     return answer({awaitingUserInput:true,profile:a.profile,instructions:'在当前 Agent 会话的私密输入框填写密钥；不要在聊天回复密钥。保存后调用 read 查看已配置状态。'});
    }
    const next={config:{...before.config,...(a.patch??{})},secret:a.action==='clearCredential'?'':before.secret};
-   if(!await approve({...request,args:{profile:a.profile,名称:API_PROFILES[a.profile].title,action:a.action,修改:a.patch??{},说明:a.action==='clearCredential'?'清除本机代管凭据；后续相关服务需要重新填写。':'修改保存的 API 配置；现有凭据将用于所示新地址。只影响后续请求，不会生成图片。'}}))throw Error('已取消，API 配置未修改');
+   if (a.profile==='novelai' && before.secret && ['baseUrl','imageUrl'].some(key =>
+       a.patch && Object.hasOwn(a.patch,key) && new URL(apiUrl(before.config[key])).origin !== new URL(apiUrl(a.patch[key])).origin)) {
+     throw Error('当前 Key 已绑定原地址；请通过账户管理为新地址单独配置凭据。');
+   }
+   if(!await approve({...request,args:{profile:a.profile,名称:API_PROFILES[a.profile].title,action:a.action,修改:a.patch??{},说明:a.action==='clearCredential'?'清除本机代管凭据；后续相关服务需要重新填写。':a.profile==='novelai'?'修改后续请求的配置，不会生成图片或将当前 Key 转发到其他来源。':'修改保存的 API 配置；现有凭据将用于所示新地址。只影响后续请求，不会生成图片。'}}))throw Error('已取消，API 配置未修改');
    if(!same(before,await adapter.read(a.profile)))throw Error('确认期间配置已变化，请重新读取');
    try{await adapter.write(a.profile,next,before);}catch{throw Error('配置保存未完成，请重新读取当前配置');}
    const after=await adapter.read(a.profile);if(!same(after,next))throw Error('保存后回读不符，请重新读取，不要重复执行');
@@ -62,11 +66,18 @@ export function desktopApiAdapter():ApiAdapter {
   async read(p){const store=await import('./store.js');const s=store.getSettings() as unknown as Record<string,unknown>,spec=API_PROFILES[p];return {config:Object.fromEntries(Object.entries(spec.fields).map(([k,v])=>[k,s[v.key]])),secret:String(spec.secret==='token'?store.getToken()??'':s[spec.secret]??'')};},
   async write(p,next,before){const store=await import('./store.js');if(!same(await this.read(p),before))throw Error('配置已变化');const spec=API_PROFILES[p];
    if(next.secret!==before.secret){if(spec.secret==='token'){if(next.secret)store.setToken(next.secret);else store.clearToken();}else store.setSetting(spec.secret as never,next.secret as never);}
-   else {const current=store.readStore();store.writeStore({...current,settings:{...current.settings,...Object.fromEntries(Object.entries(next.config).map(([k,v])=>[spec.fields[k].key,v]))}});}
+   else {if(p==='novelai'){
+     const {currentNaiAccount,naiAccountsBusy}=await import('./nai-accounts-runtime.js');
+     if(currentNaiAccount()||naiAccountsBusy())throw Error('账户接口由所选账户绑定。');
+   }const current=store.readStore();store.writeStore({...current,settings:{...current.settings,...Object.fromEntries(Object.entries(next.config).map(([k,v])=>[spec.fields[k].key,v]))}});}
   },
   async test(p,state){const base=apiUrl(state.config.baseUrl),protocol=state.config.protocol;const headers:Record<string,string>={Accept:'application/json'};
    if(state.secret){if(protocol==='anthropic-messages'){headers['x-api-key']=state.secret;headers['anthropic-version']='2023-06-01';}else if(protocol==='google-gemini')headers['x-goog-api-key']=state.secret;else headers.Authorization='Bearer '+state.secret;}
-   if(p==='novelai'&&!state.config.allowCustomEndpoint){const host=new URL(base).hostname;if(host!=='novelai.net'&&!host.endsWith('.novelai.net'))throw Error('自定义地址未确认');}
+   if (p==='novelai' && new URL(base).origin !== new URL(apiUrl(state.config.imageUrl)).origin &&
+       !(new URL(base).origin==='https://api.novelai.net' && new URL(apiUrl(state.config.imageUrl)).origin==='https://image.novelai.net')) {
+     throw Error('账户与图片接口不同源；请从账户管理验证绑定地址。');
+   }
+   if(p==='novelai' && new URL(base).origin!=='https://api.novelai.net' && state.config.allowCustomEndpoint!==true)throw Error('自定义地址未确认');
    const endpoint=p==='novelai'?base+'/user/subscription':p==='tags'?base:base+(protocol==='anthropic-messages'&&!base.endsWith('/v1')?'/v1/models':'/models');
    const {proxyConfig}=await import('./proxy.js');
    const controller=new AbortController();let rejectDeadline!:(error:Error)=>void;

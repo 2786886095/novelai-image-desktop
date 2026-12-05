@@ -5871,6 +5871,9 @@ class _PrimaryRunButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = generateScreenTextFor(state.settings.language);
+    if (state.preparingGeneration) {
+      return FilledButton.icon(onPressed:state.cancelGeneration,icon:const Icon(Icons.stop),label:Text(text.cancelAndClear));
+    }
     return FilledButton.icon(
       onPressed:
           state.busy || !state.account.hasToken ? null : () {

@@ -6,6 +6,7 @@ import {exportImageSettings, readImageSettingsBackup} from "../../src/compatible
 import {SENSITIVE_SETTING_KEYS} from "./credential-vault";
 import {imageSettingsStamp} from "./image-settings-events";
 import crypto, { randomUUID } from "node:crypto";
+import {naiCredentialEndpoint,INVALID_NAI_ENDPOINT} from '../../src/nai-endpoint';
 import {exportNaiAccountsBackup,prepareNaiAccountsBackupRestore} from './nai-accounts';
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -80,7 +81,6 @@ const API_SETTING_KEYS: Array<keyof AppSettings> = [
   "apiBaseUrl",
   "imageBaseUrl",
   "allowCustomEndpoint",
-  "allowCustomEndpointFallback",
   "visionApiUrl",
   "visionApiKey",
   "visionApiModel",
@@ -317,6 +317,55 @@ async function addAsset(
   return reference;
 }
 
+// Quick-card images are regular hash-addressed backup assets, not two inline
+// Base64 strings. Older inline-only manifests remain valid on import.
+function packQuickCards(zip: JSZip, rows: CardRecord[], assets: Map<string,AssetReference>) {
+  const manifest = rows.map(row => {
+    if (!row.data.preciseReferences) return row;
+    const refs = row.data.preciseReferences.map(({base64,previewUrl,...settings}) => {
+      const bytes = Buffer.from(base64,'base64'), hash = sha256(bytes);
+      const mime = previewUrl.slice(5, previewUrl.indexOf(';')).toLowerCase();
+      let imageAsset = assets.get(hash);
+      if (!imageAsset) {
+        const ext = mime.slice(6);
+        imageAsset = {asset:'assets/'+hash+'.'+ext,sha256:hash,bytes:bytes.length,originalName:'reference.'+ext};
+        zip.file(imageAsset.asset,bytes,{compression:'STORE'});
+        assets.set(hash,imageAsset);
+      }
+      return {...settings,mime,imageAsset};
+    });
+    return {...row,data:{...row.data,preciseReferences:refs}};
+  });
+  const json = JSON.stringify(manifest);
+  if (Buffer.byteLength(json)>16*1024*1024) throw Error('快捷卡清单超出跨端备份上限，请分批导出。');
+  return json;
+}
+
+async function unpackQuickCards(zip:JSZip, raw:unknown) {
+  if (!Array.isArray(raw) || raw.length>4096) throw Error('无效快捷卡清单');
+  let budget = MAX_JSON_BYTES - Buffer.byteLength(JSON.stringify(raw));
+  for (const row of raw) {
+    const refs = row?.data?.preciseReferences;
+    if (!Array.isArray(refs)) continue;
+    if (refs.length>32) throw Error('快捷卡参考图过多');
+    for (const ref of refs) {
+      if (!ref?.imageAsset) continue; // legacy inline
+      const {mime,imageAsset} = ref;
+      if (!validAssetReference(imageAsset) || !imageAsset.asset.startsWith('assets/'+imageAsset.sha256+'.') ||
+          !/^image\/(png|jpeg|webp|gif|bmp|avif)$/.test(mime) || 'base64' in ref || 'previewUrl' in ref)
+        throw Error('无效快捷卡资源引用');
+      budget -= 8*Math.ceil(imageAsset.bytes/3);
+      if (budget < 0) throw Error('快捷卡还原体积过大');
+      const entry = await readAsset(zip,imageAsset);
+      if (!entry || entry.bytes.length!==imageAsset.bytes) throw Error('快捷卡资源不完整');
+      ref.base64=entry.bytes.toString('base64');
+      ref.previewUrl='data:'+mime+';base64,'+ref.base64;
+      delete ref.imageAsset; delete ref.mime;
+    }
+  }
+  return checkCardRecords(raw);
+}
+
 async function portableAgentAttachment(
   attachment: AgentAttachment,
   zip: JSZip,
@@ -482,7 +531,7 @@ function summary(category: DataBackupCategory, items = 0, bytes = 0): DataBackup
 async function buildArchive(
   requestedCategories: DataBackupCategory[],
   workspaceData?: Record<string, string>,
-  options: { includeAssets?: boolean } = {},
+  options: { includeAssets?: boolean; beforeImport?:boolean } = {},
 ): Promise<BuiltArchive> {
   const categories = sanitizeCategories(requestedCategories);
   const selected = new Set(categories);
@@ -505,7 +554,7 @@ async function buildArchive(
 
   if (selected.has("apiCredentials")) {
     const payload = {
-      novelAiAccounts: exportNaiAccountsBackup(),
+      novelAiAccounts: exportNaiAccountsBackup(options.beforeImport===true),
       token: data.token ?? "",
       account: data.account ?? null,
       settings: { ...pickSettings(data.settings, API_SETTING_KEYS), ...exportImageSettings({...data.settings, credentialIssues: credentialIssues()}) },
@@ -603,7 +652,7 @@ async function buildArchive(
 
   if (selected.has("promptPresets")) {
     let cardCount=0;const cardJson=workspaceData?.[QUICK_BACKUP_KEY];
-    if(cardJson){if(Buffer.byteLength(cardJson)>MAX_JSON_BYTES)throw Error("快捷卡备份过大");const rows=checkCardRecords(JSON.parse(cardJson));const included=options.includeAssets===false?rows.filter(r=>!r.label.sections.includes('precise')):rows;cardCount=included.length;zip.file(QUICK_ENTRY,JSON.stringify(included));}
+    if(cardJson){if(Buffer.byteLength(cardJson)>MAX_JSON_BYTES)throw Error("快捷卡备份过大");const rows=checkCardRecords(JSON.parse(cardJson));const included=options.includeAssets===false?rows.filter(r=>!r.label.sections.includes('precise')):rows;cardCount=included.length;zip.file(QUICK_ENTRY,packQuickCards(zip,included,assetByHash));}
     const styles: PortableStylePreset[] = [];
     for (const preset of data.settings.stylePromptPresets ?? []) {
       const previewImages: PortableStylePreview[] = [];
@@ -721,7 +770,7 @@ async function createInternalBackup(
 ) {
   const directory = configuredBackupDirectory();
   await fs.mkdir(directory, { recursive: true });
-  const built = await buildArchive(categories, workspaceData, options);
+  const built = await buildArchive(categories, workspaceData, {...options,beforeImport:prefix==="before-import"});
   return saveBuiltArchive(
     path.join(directory, `${prefix}-${stampForFile()}.naisbackup`),
     built,
@@ -1510,13 +1559,16 @@ async function performDataBackupImport(
     }
     portable = await inspectPortableProjects(archive.zip, new Set(categories));
     if(categories.includes("promptPresets")){
-      if(archive.zip.file(QUICK_ENTRY))quickCards=checkCardRecords(await readJsonEntry(archive.zip,QUICK_ENTRY,[]));
+      if(archive.zip.file(QUICK_ENTRY))quickCards=await unpackQuickCards(archive.zip,await readJsonEntry(archive.zip,QUICK_ENTRY,[]));
       const entry=archive.zip.file("data/prompt-template-library.json");
       if(entry){templateBackup=await entry.async("nodebuffer");decodePromptTemplateLibraryBackup(templateBackup);const current=getPromptTemplateLibrary();if(current.readOnly)throw Error('当前模板库损坏，原始字节保留，禁止覆盖。');templateRevision=current.revision;}
     }
     if (categories.includes("apiCredentials")) {
-      const payload = await readJsonEntry<{ settings?: Record<string, unknown>;novelAiAccounts?:unknown } | null>(archive.zip, "data/api-credentials.json", null);
+      const payload = await readJsonEntry<{ token?:unknown;settings?: Record<string, unknown>;novelAiAccounts?:unknown } | null>(archive.zip, "data/api-credentials.json", null);
       if (!payload || !payload.settings || typeof payload.settings !== 'object' || Array.isArray(payload.settings)) throw new Error('备份缺少有效的 API 配置。');
+      // A standalone backup key cannot inherit whichever provider is active on this installation.
+      if(payload.novelAiAccounts===undefined && typeof payload.token==='string' && payload.token.trim() &&
+          (!naiCredentialEndpoint(payload.settings.apiBaseUrl)||!naiCredentialEndpoint(payload.settings.imageBaseUrl)))throw Error(INVALID_NAI_ENDPOINT);
       imageBackup = readImageSettingsBackup(payload.settings);
       if(payload.novelAiAccounts!==undefined)accountRestore=await prepareNaiAccountsBackupRestore(payload.novelAiAccounts);
     }
@@ -1684,6 +1736,8 @@ async function performDataBackupImport(
         throw new Error("备份缺少有效的 API 与敏感数据，未执行覆盖。");
       }
       for (const key of API_SETTING_KEYS) {
+        // The verified vault supplies its own route. Keep the independent legacy credential and its route together.
+        if (accountRestore && ["apiBaseUrl","imageBaseUrl","allowCustomEndpoint"].includes(key)) continue;
         if (["imageProvider", "compatibleImage", "imageApiKey"].includes(key)) continue;
         if (incoming.settings && key in incoming.settings) {
           (next.settings as unknown as Record<string, unknown>)[key] = cloneJson(incoming.settings[key]);
@@ -1692,7 +1746,10 @@ async function performDataBackupImport(
         }
       }
       if (imageBackup) replaceCredentials.push("imageApiKey");
-      if (!accountRestore && typeof incoming.token === "string" && incoming.token.trim()) { next.token = incoming.token; replaceCredentials.push("token"); }
+      if (!accountRestore && typeof incoming.token === "string" && incoming.token.trim()) {
+        next.token = incoming.token;next.settings.allowCustomEndpoint=incoming.settings?.allowCustomEndpoint===true;
+        replaceCredentials.push("token");
+      }
       if (incoming.account && typeof incoming.account === "object") next.account = incoming.account;
     }
 

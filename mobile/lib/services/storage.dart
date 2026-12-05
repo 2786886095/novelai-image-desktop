@@ -20,6 +20,8 @@ import 'package:path/path.dart' as path_util;
 
 import '../agent/agent_models.dart';
 import '../batch/batch_redraw_models.dart';
+import '../batch/batch_sources.dart';
+import '../batch/batch_backup_restore.dart';
 import '../comic/comic_models.dart';
 import '../history/history_archive.dart';
 import '../history/converted_history.dart';
@@ -76,6 +78,9 @@ Future<File> writeUniqueImageFile(Directory directory, String baseName,
 
 Uint8List _encodeWebpForSave((Uint8List, bool) input) =>
     encodeSavedImage(input.$1, format: 'webp', keepMetadata: input.$2);
+
+Future<StagedBatchRestore> _stageBatchRestore((String,String) input) =>
+    StagedBatchRestore.prepare(input.$1,Directory(input.$2));
 
 class Storage {
   // A coarse/frozen clock is a supported test input, never image identity.
@@ -1053,20 +1058,131 @@ class Storage {
   Future<void> setComicPromptDraft(String owner, String raw) => _saveVerifiedString(
       _comicDraftKey(owner), raw, 'Comic prompt draft save failed');
 
+  BatchRestoreEditor? batchRestoreEditor;
+  static Future<void>? _batchWrites;
+  static int _batchGeneration = 0;
+  int _batchViewGeneration = _batchGeneration;
+  static Future<T> _batchIO<T>(Future<T> Function() work) {
+    final previous = _batchWrites, done = Completer<void>();
+    _batchWrites = done.future;
+    return (() async {
+      try {
+        if (previous != null) await previous;
+        return await work();
+      } finally {
+        if (identical(_batchWrites, done.future)) _batchWrites = null;
+        done.complete();
+      }
+    })();
+  }
+  Future<bool> hasBatchForRestore() async =>
+      batchRestoreEditor?.pendingBatchEdits == true ||
+      (await _prefs).getString(_kBatchRedrawProject) != null;
+
   Future<BatchRedrawProject> getBatchRedrawProject(
-      GenerateParams fallbackParams) async {
+      GenerateParams fallbackParams) => _batchIO(() async {
     final raw = (await _prefs).getString(_kBatchRedrawProject);
+    _batchViewGeneration = _batchGeneration;
     if (raw == null) return BatchRedrawProject.empty(fallbackParams);
-    return BatchRedrawProject.fromJson(
-      jsonDecode(raw) as Map<String, dynamic>,
-      fallbackParams,
-      trustOutputs: true,
-    );
+    return _loadBatchManifest(raw, fallbackParams);
+  });
+
+  Future<bool> restoreBatchBackup(String raw) async {
+    final plan = await prepareBatchRestore(raw, BatchRestorePolicy.keep);
+    try { return await plan.commit() == BatchRestoreResult.restored; }
+    finally { await plan.release(); }
   }
 
-  Future<void> setBatchRedrawProject(BatchRedrawProject project) =>
-      _saveVerifiedString(
-          _kBatchRedrawProject, jsonEncode(project.toJson()), '批量工程保存失败');
+  /// Compare against the authoritative (possibly unified-storage) manifest,
+  /// not the private preference mirror. Reserve the editor across rescue and
+  /// commit so a queued autosave can never resurrect the old project.
+  Future<BatchRestorePlan> prepareBatchRestore(String raw, BatchRestorePolicy policy,
+      {Future<StagedBatchRestore> Function(Directory stage)? prepareAssets}) async {
+    final editor=batchRestoreEditor;
+    Directory? stage;
+    BatchRedrawProject? installed;
+    var reserved=false;
+    Future<void> release() async {
+      if(reserved){ reserved=false; editor!.finishBatchRestore(installed); }
+      final dir=stage; stage=null;
+      if(dir!=null && await dir.exists()) await dir.delete(recursive:true);
+    }
+    try {
+      if(editor!=null){ await editor.reserveBatchRestore(); reserved=true; }
+      final prefs=await _prefs;
+      final previous=await _batchIO(() async => prefs.getString(_kBatchRedrawProject));
+      if(previous!=null && policy==BatchRestorePolicy.keep){
+        return BatchRestorePlan(() async => BatchRestoreResult.kept,release);
+      }
+      final root=await BatchSources.root();
+      await root.create(recursive:true);
+      stage=await root.createTemp('.restore-');
+      final staged = prepareAssets == null
+          ? await compute(_stageBatchRestore,(raw,stage!.path))
+          : await prepareAssets(stage!);
+      return BatchRestorePlan(() => _batchIO(() async {
+        if (!identical(editor,batchRestoreEditor) || prefs.getString(_kBatchRedrawProject)!=previous) {
+          throw StateError('批量工程在恢复期间已变化，请重新检查');
+        }
+        await staged.installBlobs(root);
+        // A single verified key/file write publishes every item together.
+        try {
+          await _saveVerifiedString(_kBatchRedrawProject,staged.manifest,'批量工程恢复失败');
+        } catch (_) {
+          if (prefs.getString(_kBatchRedrawProject)==staged.manifest) {
+            if(previous!=null) {
+              await _saveVerifiedString(_kBatchRedrawProject,previous,'批量工程回滚失败');
+            } else if(UnifiedStorage.active==null){
+              await prefs.remove(_kBatchRedrawProject);
+            } else {
+              await File(path_util.join(UnifiedStorage.active!.path,UnifiedStorage.dataKeys[_kBatchRedrawProject]!)).delete();
+            }
+          }
+          rethrow;
+        }
+        _batchViewGeneration = ++_batchGeneration;
+        installed=staged.project;
+        return previous==null?BatchRestoreResult.restored:BatchRestoreResult.replaced;
+      }),release);
+    } catch (_) {await release();rethrow;}
+  }
+
+  Future<BatchRedrawProject> _loadBatchManifest(
+      String raw, GenerateParams fallback) async {
+    if (raw.length > BatchSources.maxJson)
+      throw const FormatException('批量工程过大，原记录已保留');
+    final json = jsonDecode(raw) as Map<String, dynamic>;
+    final rows = json['items'] as List? ?? const [];
+    if (rows.length > BatchSources.maxCount)
+      throw const FormatException('批量原图过多');
+    final project =
+        BatchRedrawProject.fromJson(json, fallback, trustOutputs: true);
+    if (rows.length != project.items.length)
+      throw const FormatException('批量工程缺少原图，原记录已保留');
+    final migrate = project.items.any((item) => item.base64.isNotEmpty);
+    await BatchSources.materialize(project);
+    if (migrate) {
+      // Preserve unknown legacy fields and candidate/status metadata verbatim.
+      // Publish the manifest only after every original has a verified file.
+      for (var i = 0; i < rows.length; i++) {
+        final item = project.items[i];
+        (rows[i] as Map)
+          ..remove('base64')
+          ..['sourceId'] = item.sourceId
+          ..['sourceSize'] = item.sourceSize;
+      }
+      await _saveVerifiedString(
+          _kBatchRedrawProject, jsonEncode(json), '批量工程迁移失败');
+    }
+    return project;
+  }
+
+  Future<void> setBatchRedrawProject(BatchRedrawProject project) => _batchIO(() async {
+    if (_batchViewGeneration != _batchGeneration) throw StateError('批量工程已恢复，请重新读取后再保存');
+    await BatchSources.materialize(project);
+    await _saveVerifiedString(
+        _kBatchRedrawProject, jsonEncode(project.toJson()), '批量工程保存失败');
+  });
 
   Future<Map<String, dynamic>?> getBatchRun() async {
     final raw = (await _prefs).getString('batch_run_v1');

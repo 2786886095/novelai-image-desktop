@@ -52,7 +52,7 @@ void main(){
       }catch(e){serverErrors.add(e.toString());r.response.statusCode=500;await r.response.close();}
      });
      final base=Uri.parse('http://127.0.0.1:${server.port}');
-     final settings=AppSettings(imageBaseUrl:base.toString(),allowCustomEndpoint:true,allowCustomEndpointFallback:false,proxyMode:'direct');
+     final settings=AppSettings(imageBaseUrl:base.toString(),allowCustomEndpoint:true,proxyMode:'direct');
      NaiApi api=NaiApi();
      if(transport=='account-bound'){
       String? document;final accounts=NovelAiAccounts(read:()async=>document,write:(s)async{document=s;});await accounts.load(legacyToken:()async=>null,legacySettings:()async=>AppSettings());

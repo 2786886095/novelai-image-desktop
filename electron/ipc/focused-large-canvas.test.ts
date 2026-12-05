@@ -13,7 +13,7 @@ vi.mock('./proxy',()=>({proxyConfig:()=>({}),proxyConfigForUrl:async()=>({proxy:
 vi.mock('./logger',()=>({logInfo:vi.fn(),logError:vi.fn(),appendLog:vi.fn()}));
 vi.mock('./nai-accounts-runtime',()=>({currentNaiAccount:()=>null,getNaiAccountSummary:()=>({hasToken:true})}));
 vi.mock('./store',()=>({getToken:()=> 'synthetic-focused-fixture-no-human-token',
- getSettings:()=>({outputDir:fixture.root,imageBaseUrl:'https://image.novelai.net',allowCustomEndpoint:false,allowCustomEndpointFallback:false,keepImageMetadata:true}),
+ getSettings:()=>({outputDir:fixture.root,apiBaseUrl:'https://api.novelai.net',imageBaseUrl:'https://image.novelai.net',allowCustomEndpoint:false,keepImageMetadata:true}),
  getAccountSummary:()=>({hasToken:true,anlasBalance:100}),getHistoryGroups:()=>[],addHistory:(items:any[])=>fixture.history.push(...items),
  ensureHistoryGroup:vi.fn(),setAccountSummary:vi.fn(),setToken:vi.fn(),updateHistoryItem:vi.fn()}));
 vi.mock('electron',async()=>{

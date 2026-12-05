@@ -17,6 +17,7 @@ const hash = (b:Buffer) => crypto.createHash('sha256').update(b).digest('hex');
 const busyChecks = new Map<string,()=>boolean>();
 let locked = false;
 export function registerPortableBusy(check:()=>boolean, name='agent') { busyChecks.set(name,check); }
+export function detectiveWorkspaceBusy() { return busyChecks.get('detective')?.() ?? false; }
 export function assertPortableIdle() { if (locked) throw Error('Backup/restore in progress'); }
 export async function withPortableLock<T>(operation:()=>Promise<T>):Promise<T> {
   if (locked || [...busyChecks.values()].some(check=>check())) throw Error('Stop Tavern Agent and Artist Detective before backing up or restoring their workspaces');
@@ -101,7 +102,6 @@ async function exportProjects(userData:string, zip:JSZip, selection:Set<string>)
   }
   if(selection.has('styleLab')) {
     let config:any={};try{config=JSON.parse(await fs.readFile(path.join(userData,'artist-detective-runtime.json'),'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
-    if(config.pid) { try{process.kill(config.pid,0);throw Error('Stop Artist Detective before backing up results');}catch(e){if((e as NodeJS.ErrnoException).code!=='ESRCH')throw e;} }
     const extra=new Map<string,Buffer>();
     if(config.image && /\.(png|jpe?g|webp)$/i.test(config.image)) {const st=await exists(config.image);if(st?.isFile()&&!st.isSymbolicLink()&&st.size<=MAX_FILE)extra.set(`reference${path.extname(config.image).toLowerCase()}`,await fs.readFile(config.image));}
     const sources=config.directory?[{root:config.directory,prefix:'run/',filter:(n:string)=>/\.(png|jpe?g|webp)$/i.test(n)||/^(status\.json|fixed-prompt\.json|search\/(round-\d+|finalists)\.json)$/.test(n)}]:[];

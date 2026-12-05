@@ -527,6 +527,8 @@ final class FolderPickerUITests: XCTestCase {
       try tap(commit, "create-exact-nonce-folder")
     }
     let createDeadline = Date().addingTimeInterval(10)
+    let inlineFallbackAfter = Date().addingTimeInterval(1)
+    var finishedInline = false
     var openedCell = false
     // Done commits a rename; it is not evidence that Files opened the folder.
     // Let the remote keyboard/editor transition settle before looking for a cell.
@@ -537,6 +539,41 @@ final class FolderPickerUITests: XCTestCase {
         let editing = current.isInline
           ? app.textViews.matching(identifier: "DOC.inlineRenameField").firstMatch.exists
           : (app.alerts.firstMatch.exists || app.sheets.firstMatch.exists)
+        // Done may only dismiss the keyboard in a remote Files view. Commit
+        // only through the retained, still-visible editor for this exact nonce.
+        if editing, current.isInline, !finishedInline, Date() >= inlineFallbackAfter,
+           let title = try currentNavigationTitle(app), providerLabels.contains(title),
+           witness.field.identifier == "DOC.inlineRenameField", witness.field.isHittable,
+           witness.field.value as? String == folder, Date() < createDeadline {
+          let editor = NSPredicate(format: "identifier == %@ AND value == %@", "DOC.inlineRenameField", folder)
+          let owners = app.cells.matching(identifier: "Folder").containing(editor).allElementsBoundByAccessibilityElement
+          if owners.count == 1 {
+            let icons = owners[0].images.allElementsBoundByAccessibilityElement
+            if icons.count == 1 {
+              let icon = icons[0], frame = icon.frame
+              let editorFrame = witness.field.frame
+              if !frame.isEmpty, owners[0].frame.contains(frame), app.frame.contains(frame),
+                 frame.maxY <= editorFrame.minY, editorFrame.minX <= frame.midX, frame.midX <= editorFrame.maxX {
+                if icon.isHittable {
+                  finishedInline = true
+                  try tap(icon, "commit-owned-inline-folder", before: createDeadline)
+                } else if icon.identifier.isEmpty, icon.label.isEmpty, icon.isEnabled {
+                  // Files 26.2 sometimes exposes the image but not an AX action.
+                  // Use only its own verified center, never a screen coordinate.
+                  let point = CGPoint(x: frame.midX, y: frame.midY)
+                  let obscured = app.keyboards.allElementsBoundByAccessibilityElement.contains { $0.frame.contains(point) }
+                  if !obscured, icon.frame == frame, witness.field.value as? String == folder {
+                    let center = icon.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    guard Date() < createDeadline else { throw fail("Bound folder image hit exceeded original10s window") }
+                    finishedInline = true
+                    actions.append(["action": "commit-owned-inline-folder", "label": "", "identifier": ""])
+                    center.tap()
+                  }
+                }
+              }
+            }
+          }
+        }
         if !editing, let title = try currentNavigationTitle(app),
            providerLabels.contains(title), let item = try committedFolderCell(app, folder) {
           try tap(item, "open-created-exact-nonce-folder", before: createDeadline)

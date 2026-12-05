@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   AgentAttachment,
+  AgentMemory,
   AgentEvent,
   AgentToolBridgeRequest,
   AgentToolBridgeResponse,
@@ -19,7 +20,6 @@ import type {
   AugmentOptions,
   DirectorTool,
   GenerateExtras,
-  GenerateParams,
   HistoryItem,
   ReferencePreset,
   UpscaleScale,
@@ -35,6 +35,7 @@ import {
   type AgentGenerationInput,
 } from "../../src/agent/generation-input";
 import {
+  DIRECTOR_TOOLS,
   DEFAULT_AUGMENT_OPTIONS,
   DEFAULT_I2I_PARAMS,
   DEFAULT_PARAMS,
@@ -56,9 +57,12 @@ import { searchMultilingualTags } from "./multilingual-tags";
 import { searchOnlineGallery } from "./online-gallery";
 import { listReferencePresets } from "./reference-presets";
 import { getHistory, getHistoryGroups, getSettings, setSetting } from "./store";
+import { isOwnedChatImage } from './agent-owned-image';
 import { MCP_ATTACHMENT_PREFIX, mcpAttachment } from "./mcp-attachments";
 import {
   conversationForRuntimeSession,
+  findAgentConversationById,
+  agentAttachmentsDirectory,
   deleteAgentMemory,
   readAgentWorkspace,
   upsertAgentMemory,
@@ -209,12 +213,6 @@ function response(
   };
 }
 
-function currentParams(overrides: Record<string, unknown> = {}): GenerateParams {
-  const settings = getSettings();
-  const saved = settings.lastGenerationState?.params ?? DEFAULT_PARAMS;
-  return buildAgentGenerationInput(overrides, { params: saved }).params;
-}
-
 function defaultExtras(): GenerateExtras {
   const settings = getSettings();
   return {
@@ -273,13 +271,32 @@ function readBase64(filePath: string) {
   return fs.readFileSync(resolved).toString("base64");
 }
 
-function attachmentForRequest(request: AgentToolBridgeRequest, value: unknown): AgentAttachment {
+// Only an in-process Pi caller can select a conversation by its persisted id.
+const piConversation = Symbol('piConversation');
+type ScopedRequest = AgentToolBridgeRequest & { [piConversation]?: string };
+function scopedConversation(request: ScopedRequest) {
+  if (request[piConversation] !== undefined) {
+    const chat = findAgentConversationById(request[piConversation]!);
+    if (!chat || chat.archivedAt) throw Error("当前 Pi 对话不存在或已归档。");
+    return chat;
+  }
+  return request.sessionId ? conversationForRuntimeSession(request.sessionId) : undefined;
+}
+
+function memoryAccess(request: ScopedRequest) {
+  const conversationId = scopedConversation(request)?.id;
+  const visible = (m: AgentMemory) => m.scope === 'global' || (!!conversationId && m.conversationId === conversationId);
+  const memories = readAgentWorkspace().memories.filter(visible);
+  return { conversationId, memories, visible };
+}
+
+function attachmentForRequest(request: ScopedRequest, value: unknown): AgentAttachment {
   const attachmentId = text(value, 200);
   if (!attachmentId) throw new Error("缺少 attachmentId。请先使用当前对话附件或历史记录中的附件 ID。");
-  const conversation = request.sessionId ? conversationForRuntimeSession(request.sessionId) : undefined;
+  const conversation = scopedConversation(request);
   const candidates: AgentAttachment[] = [];
   if (conversation) {
-    candidates.push(...conversation.draftAttachments);
+    if (request[piConversation] === undefined) candidates.push(...conversation.draftAttachments);
     for (const message of conversation.messages) {
       candidates.push(...message.attachments);
       for (const execution of message.tools) candidates.push(...(execution.generatedImages ?? []));
@@ -292,8 +309,10 @@ function attachmentForRequest(request: AgentToolBridgeRequest, value: unknown): 
   // record may have been deleted while its old pathname was reused.
   const validCached = history || attachmentId.startsWith("reference-preset:") ? cached : undefined;
   // Fork: images imported through the local MCP server.
-  const mcp = attachmentId.startsWith(MCP_ATTACHMENT_PREFIX) ? mcpAttachment(attachmentId) : undefined;
-  const attachment = (history ? imageAttachment(history) : undefined) ?? local ?? validCached ?? mcp;
+  const mcp = request[piConversation] === undefined && attachmentId.startsWith(MCP_ATTACHMENT_PREFIX) ? mcpAttachment(attachmentId) : undefined;
+  const localImage = local && (request[piConversation] === undefined ||
+    isOwnedChatImage(local, agentAttachmentsDirectory(), conversation!.id)) ? local : undefined;
+  const attachment = (history ? imageAttachment(history) : undefined) ?? localImage ?? validCached ?? mcp;
   if (!attachment || attachment.unavailable || !attachment.filePath || !fs.existsSync(attachment.filePath)) {
     throw new Error(`找不到 attachmentId=${attachmentId} 对应的本机文件。`);
   }
@@ -321,9 +340,11 @@ function savePromptPreset(nameValue: unknown, promptValue: unknown) {
 }
 
 export async function executeAgentTool(
-  request: AgentToolBridgeRequest,
-  emit: Emit,
+  request: ScopedRequest,
+  _emit: Emit,
+  trustedPiConversationId?: string,
 ): Promise<AgentToolBridgeResponse> {
+  if (trustedPiConversationId !== undefined) request = { ...request, [piConversation]: trustedPiConversationId };
   const args = record(request.args);
   try {
     if (PAID_IMAGE_TOOLS.has(request.tool)) {
@@ -585,8 +606,8 @@ export async function executeAgentTool(
       }
       case "langbai_director": {
         const sourcePath = attachmentForRequest(request, args.attachmentId).filePath;
-        const allowed = new Set<DirectorTool>(["bg-removal", "lineart", "sketch", "colorize", "emotion", "declutter"]);
-        const tool = allowed.has(args.tool as DirectorTool) ? args.tool as DirectorTool : "bg-removal";
+        if (!DIRECTOR_TOOLS.some(t => t.value === args.tool)) throw Error("无效的导演工具，未提交。");
+        const tool = args.tool as DirectorTool;
         const options: AugmentOptions = {
           ...DEFAULT_AUGMENT_OPTIONS,
           defry: finite(args.defry, 0, 0, 5),
@@ -654,49 +675,34 @@ export async function executeAgentTool(
         return response(true, "提示词预设已保存", preset);
       }
       case "langbai_apply_prompt": {
-        const positivePrompt = text(args.positivePrompt);
-        if (!positivePrompt) throw new Error("正面提示词不能为空。");
-        const negativePrompt = typeof args.negativePrompt === "string" ? args.negativePrompt : undefined;
-        const stylePrompt = typeof args.stylePrompt === "string" ? args.stylePrompt : undefined;
-        const settings = getSettings();
-        const previous = settings.lastGenerationState;
-        setSetting("lastGenerationState", {
-          params: currentParams({ positivePrompt, negativePrompt, stylePrompt }),
-          batchCount: previous?.batchCount ?? 1,
-          i2iParams: previous?.i2iParams ?? DEFAULT_I2I_PARAMS,
-          inpaintModel: previous?.inpaintModel ?? "nai-diffusion-5-full-inpainting",
-          inpaintStrength: previous?.inpaintStrength ?? 1,
-          inpaintNoise: previous?.inpaintNoise ?? 0,
-          inpaintPositivePrompt: previous?.inpaintPositivePrompt ?? "",
-          brushSize: previous?.brushSize ?? 4,
-          brushOpacity: previous?.brushOpacity ?? 0.55,
-          brushColor: previous?.brushColor ?? "#ffffff",
-          brushShape: previous?.brushShape ?? "round",
-          brushSizeUnit: "grid8",
-          upscaleScale: previous?.upscaleScale ?? 4,
-          directorTool: previous?.directorTool ?? "bg-removal",
-          augmentOptions: previous?.augmentOptions ?? DEFAULT_AUGMENT_OPTIONS,
-        });
-        emit({ kind: "apply-prompt", positivePrompt, ...(negativePrompt !== undefined ? { negativePrompt } : {}), ...(stylePrompt !== undefined ? { stylePrompt } : {}) });
-        return response(true, "已应用到主生图界面", { positivePrompt, negativePrompt, stylePrompt });
+        const { applyStudioAgentPrompt } = await import('./studio-data-tools.js');
+        request.signal?.throwIfAborted();
+        const result = await applyStudioAgentPrompt(args, request.signal);
+        return response(result.ok, result.ok ? "已应用到主生图界面" : "提示词未确认应用", result.ok ? result.data : result.error);
       }
       case "langbai_memory_list": {
-        const workspace = readAgentWorkspace();
-        return response(true, "Agent 记忆", workspace.memories.filter((item) => item.scope === "global" || item.conversationId === args.conversationId));
+        const { memories } = memoryAccess(request);
+        const query = text(args.query, 1000).toLocaleLowerCase();
+        return response(true, "Agent 记忆", memories.filter(m => (m.title + "\n" + m.content).toLocaleLowerCase().includes(query)));
       }
-      case "langbai_memory_upsert": {
-        const result = upsertAgentMemory({
-          id: text(args.id, 100) || undefined,
-          title: text(args.title, 100) || "记忆",
-          content: text(args.content, 20_000),
-          scope: args.scope === "conversation" ? "conversation" : "global",
-          conversationId: text(args.conversationId, 100) || undefined,
-        });
-        return response(result.ok, "记忆已保存", result.workspace.memories);
-      }
+      case "langbai_memory_upsert":
       case "langbai_memory_delete": {
-        const result = deleteAgentMemory(text(args.id, 100));
-        return response(result.ok, "记忆已删除", result.workspace.memories);
+        const { conversationId, memories, visible } = memoryAccess(request);
+        const id = text(args.memoryId ?? args.id, 200);
+        const existing = memories.find(m => m.id === id);
+        if ((id || request.tool === "langbai_memory_delete") && !existing) throw Error("记忆不存在或无权访问。");
+        if (args.conversationId !== undefined && args.conversationId !== conversationId) throw Error("不能指定其他会话。");
+        if (request.tool === "langbai_memory_delete") {
+          const result = deleteAgentMemory(id);
+          return response(result.ok, "记忆已删除", result.workspace.memories.filter(visible));
+        }
+        const scope = args.scope ?? existing?.scope ?? "global";
+        if (scope !== "global" && scope !== "conversation") throw Error("无效的记忆范围。");
+        if (scope === "conversation" && !conversationId) throw Error("没有绑定当前会话。");
+        const title = text(args.title, 100), content = text(args.content, 20_000);
+        if (!title || !content) throw Error("记忆标题与内容不能为空。");
+        const result = upsertAgentMemory({ id, title, content, scope, conversationId });
+        return response(result.ok, "记忆已保存", result.workspace.memories.filter(visible));
       }
       default:
         return response(false, "未知工具", `不允许的 Agent 工具：${request.tool}`);

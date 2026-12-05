@@ -989,7 +989,6 @@ class AppSettings {
   String apiBaseUrl;
   String imageBaseUrl;
   bool allowCustomEndpoint;
-  bool allowCustomEndpointFallback;
   String visionApiUrl;
   String visionApiModel;
   String convertApiUrl;
@@ -1137,7 +1136,6 @@ class AppSettings {
     this.apiBaseUrl = 'https://api.novelai.net',
     this.imageBaseUrl = 'https://image.novelai.net',
     this.allowCustomEndpoint = true,
-    this.allowCustomEndpointFallback = false,
     this.visionApiUrl = 'https://api.openai.com/v1',
     this.visionApiModel = 'gpt-4o',
     this.convertApiUrl = 'https://api.openai.com/v1',
@@ -1298,7 +1296,6 @@ class AppSettings {
         'openAIEdit': openAIEdit,
         'imageBaseUrl': imageBaseUrl,
         'allowCustomEndpoint': allowCustomEndpoint,
-        'allowCustomEndpointFallback': allowCustomEndpointFallback,
         'visionApiUrl': visionApiUrl,
         'visionApiModel': visionApiModel,
         'convertApiUrl': convertApiUrl,
@@ -1438,7 +1435,6 @@ class AppSettings {
         apiBaseUrl: j['apiBaseUrl'] ?? 'https://api.novelai.net',
         imageBaseUrl: j['imageBaseUrl'] ?? 'https://image.novelai.net',
         allowCustomEndpoint: j['allowCustomEndpoint'] ?? true,
-        allowCustomEndpointFallback: j['allowCustomEndpointFallback'] ?? false,
         visionApiUrl: j['visionApiUrl'] ?? 'https://api.openai.com/v1',
         visionApiModel: j['visionApiModel'] ?? 'gpt-4o',
         convertApiUrl: j['convertApiUrl'] ?? 'https://api.openai.com/v1',

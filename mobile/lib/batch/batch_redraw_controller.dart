@@ -8,7 +8,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:archive/archive.dart';
+import '../services/project_archive.dart';
+import '../services/works_batch.dart';
+import 'package:path/path.dart' as p;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -19,10 +21,11 @@ import '../i18n/runtime_text.dart';
 import '../models/nai_models.dart';
 import '../references/reference_presets.dart';
 import '../services/background_queue_service.dart';
-import '../services/import_limits.dart';
 import '../services/nai_api.dart';
 import '../state/app_state.dart';
 import 'batch_redraw_models.dart';
+import 'batch_sources.dart';
+import 'batch_backup_restore.dart';
 
 /// A confirmed batch request.  The editor keeps mutable project state, while a
 /// running queue must continue with exactly the settings that were present when
@@ -30,6 +33,7 @@ import 'batch_redraw_models.dart';
 /// later retry can take a fresh snapshot without clearing existing results.
 class _BatchRedrawQueueJob {
   final BatchRedrawItem item;
+  final String sourceId;
   final String sourceBase64;
   final String sourceName;
   final GenerateParams params;
@@ -39,6 +43,7 @@ class _BatchRedrawQueueJob {
 
   const _BatchRedrawQueueJob({
     required this.item,
+    required this.sourceId,
     required this.sourceBase64,
     required this.sourceName,
     required this.params,
@@ -48,7 +53,7 @@ class _BatchRedrawQueueJob {
   });
 }
 
-class BatchRedrawController extends ChangeNotifier {
+class BatchRedrawController extends ChangeNotifier implements BatchRestoreEditor {
   final AppState app;
   late BatchRedrawProject project;
   BatchRedrawStep step = BatchRedrawStep.import;
@@ -62,9 +67,49 @@ class BatchRedrawController extends ChangeNotifier {
   String status = runtimeTextFor('zh-CN', 'common.ready');
   Timer? _saveTimer;
   bool _disposed = false;
+  bool _exporting = false;
   bool _editing = false;
   String? _agentReservation;
-  bool get editing => _editing || _agentReservation != null;
+  bool _restoring = false;
+  bool get restoring => _restoring;
+  bool get editing => _restoring || _editing || _agentReservation != null;
+  @override
+  bool get pendingBatchEdits => _saveTimer?.isActive == true || persistenceError != null;
+
+  @override
+  Future<void> reserveBatchRestore() async {
+    await load();
+    if (_disposed || editing || queueRunning || busy || loadError != null) {
+      throw StateError('批量工程正在使用或不可读取，未替换');
+    }
+    // Queue the final editor snapshot before reserving. Opening an untouched
+    // empty editor must not create a spurious conflicting project.
+    final draining = pendingBatchEdits ? flush() : _writes;
+    _saveTimer?.cancel();
+    _restoring = true;
+    busy = true;
+    notifyListeners();
+    try {
+      await draining;
+      if (persistenceError != null) throw StateError(persistenceError!);
+    } catch (_) {
+      finishBatchRestore(null);
+      rethrow;
+    }
+  }
+
+  @override
+  void finishBatchRestore(BatchRedrawProject? installed) {
+    if (installed != null) {
+      project = installed;
+      step = BatchRedrawStep.import;
+      persistenceError = null;
+      status = _rt('batch.projectImported');
+    }
+    _restoring = false;
+    busy = false;
+    notifyListeners();
+  }
   String? loadError;
   String? persistenceError;
   String? runId;
@@ -223,7 +268,7 @@ class BatchRedrawController extends ChangeNotifier {
       parseBatchSizeImport(project.sizeBulk, project.items.length);
     }
     for (final job in _snapshotQueue(items)) {
-      if (base64Decode(job.sourceBase64).isEmpty) throw StateError('批量源图片为空');
+      if (job.sourceId.isEmpty && base64Decode(job.sourceBase64).isEmpty) throw StateError('批量源图片为空');
       if (job.extras.vibeImages.isNotEmpty &&
               !job.params.supportsVibeTransfer ||
           job.extras.preciseReferences.isNotEmpty &&
@@ -257,6 +302,7 @@ class BatchRedrawController extends ChangeNotifier {
   }
 
   Future<void> flush() {
+    if (_restoring) return Future.value();
     _saveTimer?.cancel();
     if (loadError != null) return Future.error(StateError(loadError!));
     if (_editing) {
@@ -284,6 +330,7 @@ class BatchRedrawController extends ChangeNotifier {
   }
 
   BatchRedrawController(this.app) {
+    app.storage.batchRestoreEditor = this;
     BackgroundQueueService.addCancelHandler(cancelQueue);
   }
 
@@ -346,6 +393,7 @@ class BatchRedrawController extends ChangeNotifier {
     return true;
   }
   void changed([String? message]) {
+    if (_restoring) return;
     if (message != null) status = message;
     notifyListeners();
     _saveTimer?.cancel();
@@ -370,27 +418,56 @@ class BatchRedrawController extends ChangeNotifier {
   }
 
   Future<String?> addImages(List<String> paths) async {
-    var added = 0;
-    for (final path in paths) {
-      try {
-        final file = File(path);
-        final bytes = await ImageFiles.read(file.path);
+    if (busy || editing || queueRunning || loadError != null) return '批量工程不可编辑';
+    final target = project;
+    var prepared = false;
+    busy = true;
+    notifyListeners();
+    try {
+      final count = project.items.length + paths.length;
+      if (count > BatchSources.maxCount) return '批量原图最多 300 张';
+      var total = project.items.fold<int>(
+          0,
+          (n, item) =>
+              n +
+              (item.sourceId.isEmpty
+                  ? BatchSources.inlineSize(item.base64)
+                  : item.sourceSize));
+      await flush();
+      await BatchSources.prune(project);
+      prepared = true;
+      final dir = await BatchSources.root();
+      final additions = <BatchRedrawItem>[];
+      for (final path in paths) {
+        final limit = min(BatchSources.maxImage, BatchSources.maxTotal - total);
+        final bytes = Platform.isIOS
+            ? await ImageFiles.read(path, maxBytes: limit)
+            : await BatchSources.readBoundedFile(File(path), limit);
+        total += bytes.length;
+        BatchSources.checkBudget(count, bytes.length, total);
         final dimensions = AppState.readImageDimensions(bytes);
-        project.items.add(BatchRedrawItem(
-          id: _id(),
-          name: file.uri.pathSegments.last,
-          base64: base64Encode(bytes),
-          sourcePath: path,
-          width: dimensions.$1,
-          height: dimensions.$2,
-          params: project.globalParams.copy(),
-        ));
-        added++;
-      } catch (_) {}
+        final item = BatchRedrawItem(
+            id: _id(),
+            name: File(path).uri.pathSegments.last,
+            base64: '',
+            width: dimensions.$1,
+            height: dimensions.$2,
+            params: target.globalParams.copy());
+        await BatchSources.put(item, bytes, dir);
+        additions.add(item);
+      }
+      if (additions.isEmpty) return _rt('batch.noValidImages');
+      if (!identical(target, project)) return '批量工程已替换';
+      target.items.addAll(additions);
+      changed(_rf('batch.imagesImported', {'count': additions.length}));
+      return null;
+    } catch (e) {
+      if (prepared) await BatchSources.prune(target);
+      return _rf('batch.importFailed', {'error': e});
+    } finally {
+      busy = false;
+      notifyListeners();
     }
-    if (added == 0) return _rt('batch.noValidImages');
-    changed(_rf('batch.imagesImported', {'count': added}));
-    return null;
   }
 
   String createPerImageSizeTemplate() {
@@ -619,7 +696,7 @@ class BatchRedrawController extends ChangeNotifier {
       ..reversePromptTemplateVersion=model..reversePromptSkillVersion=edition;
     checkPromptSkillSelection(edition,model);
     final template=app.resolvedPromptTemplate('reverse',mode,templateVersion:model,skillVersion:edition);
-    final inputs=targets.map((item)=>(item:item,base64:item.base64,prompt:item.prompt)).toList();
+    final inputs=targets.map((item)=>(item:item,sourceId:item.sourceId,base64:item.base64,prompt:item.prompt)).toList();
     String contextRevision(){final selectedModel=project.aiTemplateVersion??app.settings.reversePromptTemplateVersion;final selectedEdition=project.aiSkillVersion??(selectedModel=='v4.5'?'1.0.0':app.settings.reversePromptSkillVersion);return jsonEncode([project.aiMode.value,selectedModel,selectedEdition,app.resolvedPromptTemplate('reverse',project.aiMode,templateVersion:selectedModel,skillVersion:selectedEdition),app.settings.visionApiUrl,app.settings.visionApiModel]);}
     final initial=contextRevision();
     bool current(){try{return identical(capturedProject,project)&&initial==contextRevision();}catch(_){return false;}}
@@ -640,7 +717,7 @@ class BatchRedrawController extends ChangeNotifier {
         final result = await app.api.reversePrompt(
           settings: settings,
           apiKey: key,
-          image: base64Decode(input.base64),
+          image: await BatchSources.read(input.sourceId, input.base64),
           mode: mode,
           scope: ReversePromptScope.full,
           hint: '',
@@ -648,7 +725,7 @@ class BatchRedrawController extends ChangeNotifier {
           systemTemplate: template,
           templateVersion: model,
         );
-        if(!current()||item.base64!=input.base64||item.prompt!=input.prompt){stale=true;status='批量反推选择、输入或模板已变化；已保留当前提示词。';break;}
+        if(!current()||item.sourceId!=input.sourceId||item.base64!=input.base64||item.prompt!=input.prompt){stale=true;status='批量反推选择、输入或模板已变化；已保留当前提示词。';break;}
         if (result.ok) {
           item.prompt = result.text;
           done++;
@@ -725,6 +802,7 @@ class BatchRedrawController extends ChangeNotifier {
       }
       return _BatchRedrawQueueJob(
         item: item,
+        sourceId: item.sourceId,
         sourceBase64: item.base64,
         sourceName: item.name,
         params: params,
@@ -798,7 +876,7 @@ class BatchRedrawController extends ChangeNotifier {
           !applyPerImageSizes(announce: false)) return Future.value();
       jobs = _snapshotQueue(targets, singleCandidate: agentRunId != null);
       for (final job in jobs) {
-        if (base64Decode(job.sourceBase64).isEmpty) throw StateError('批量源图片为空');
+        if (job.sourceId.isEmpty && base64Decode(job.sourceBase64).isEmpty) throw StateError('批量源图片为空');
         if (job.extras.vibeImages.isNotEmpty &&
             !job.params.supportsVibeTransfer) {
           throw StateError(_rt('error.vibeUnsupportedV5'));
@@ -885,13 +963,15 @@ class BatchRedrawController extends ChangeNotifier {
                   text: _rf('notification.generating',
                       {'current': queueDone + 1, 'total': queueTotal}));
             } catch (_) {}
-            await beforeImage?.call();
-            scope.check();
             List<HistoryItem> results;
             Object? savedError;
             try {
+              final bytes = await BatchSources.read(job.sourceId, job.sourceBase64);
+              scope.check();
+              await beforeImage?.call();
+              scope.check();
               results = await scope.run(() => app.generateBatchRedrawItems(
-                  sourceBytes: base64Decode(job.sourceBase64),
+                  sourceBytes: bytes,
                   itemParams: job.params,
                   itemExtras: job.extras,
                   strength: job.strength,
@@ -1051,75 +1131,183 @@ class BatchRedrawController extends ChangeNotifier {
     }
   }
 
-  Future<void> exportJson() async {
-    final temp = await getTemporaryDirectory();
-    final file = File('${temp.path}/${_safe(_projectName())}.batch.json');
-    await file.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(project.toJson()),
-      flush: true,
-    );
-    await Share.shareXFiles([XFile(file.path)]);
+  Future<void> _singleExport(Future<void> Function() run) async {
+    if (_exporting) throw StateError('批量导出正在进行');
+    _exporting = true;
+    try {
+      await run();
+    } finally {
+      _exporting = false;
+    }
   }
 
+  Future<void> exportJson() => _singleExport(() async {
+        final temp =
+            await (await getTemporaryDirectory()).createTemp('batch-json-');
+        try {
+          final file = File('${temp.path}/${_safe(_projectName())}.batch.json');
+          await BatchSources.writePortable(file, project);
+          await Share.shareXFiles([XFile(file.path)]);
+        } finally {
+          await temp.delete(recursive: true);
+        }
+      });
+
   Future<void> importJson() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['json'],
-      withData: true,
-    );
-    if (result == null || result.files.isEmpty) return;
+    if (busy || editing || queueRunning || loadError != null) return;
+    busy = true;
+    notifyListeners();
     try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+        withData: false,
+      );
+      if (result == null || result.files.isEmpty) return;
       final picked = result.files.single;
+      if (picked.size > BatchSources.maxJson ||
+          (picked.path != null &&
+              await File(picked.path!).length() > BatchSources.maxJson))
+        throw const FormatException('工程文件过大');
       final bytes = picked.bytes ??
-          (picked.path == null ? null : await File(picked.path!).readAsBytes());
+          (picked.path == null ? null : await BatchSources.readBoundedFile(File(picked.path!), BatchSources.maxJson));
+      if (bytes != null && bytes.length > BatchSources.maxJson)
+        throw const FormatException('工程文件过大');
       if (bytes == null) throw FormatException(_rt('error.readFile'));
-      final imported = BatchRedrawProject.fromJson(
-        Map<String, dynamic>.from(jsonDecode(utf8.decode(bytes))),
-        app.params,
-      );
-      enforceImportLimits(
-        imported.items.map((it) => it.base64).toList(),
-        itemNoun: '张图片',
-      );
+      final data = Map<String, dynamic>.from(jsonDecode(utf8.decode(bytes)));
+      final rows = data['items'] as List? ?? const [];
+      if (rows.length > BatchSources.maxCount)
+        throw const FormatException('批量原图过多');
+      final imported = BatchRedrawProject.fromJson(data, app.params);
+      if (rows.length != imported.items.length)
+        throw const FormatException('便携工程缺少原图');
+      await flush();
+      await BatchSources.prune(project);
+      await BatchSources.materialize(imported);
+      await app.storage.setBatchRedrawProject(imported);
       project = imported;
       changed(_rt('batch.projectImported'));
     } catch (error) {
       status = _rf('batch.importFailed', {'error': error});
+    } finally {
+      busy = false;
       notifyListeners();
     }
   }
 
-  Future<void> exportZip() async {
-    final archive = Archive();
-    final projectBytes = utf8
-        .encode(const JsonEncoder.withIndent('  ').convert(project.toJson()));
-    archive.addFile(
-        ArchiveFile('project.batch.json', projectBytes.length, projectBytes));
-    final prompts = StringBuffer('# ${_projectName()}\n\n');
-    for (var index = 0; index < project.items.length; index++) {
-      final item = project.items[index];
-      prompts.writeln('${index + 1}. ${item.name}\n${item.prompt}\n');
-      final selected = item.selectedCandidate;
-      final outputPath = selected?.outputPath ?? item.outputPath;
-      if (outputPath.isNotEmpty && ImageFiles.keepVisible(outputPath)) {
-        final bytes = await ImageFiles.read(outputPath);
-        archive.addFile(ArchiveFile(
-          'images/${(index + 1).toString().padLeft(3, '0')}.png',
-          bytes.length,
-          bytes,
-        ));
+  // Stage only checked bytes. The archive worker must not reopen an old path
+  // after asynchronous project serialization (or follow a substituted link).
+  Future<Uint8List?> _readZipOutput(
+      String path, WorksBatchFiles policy, int limit) async {
+    if (!p.isAbsolute(path) ||
+        p.split(path).any((part) => part == '.' || part == '..') ||
+        !policy.managedRoots.any((root) => p.isAbsolute(root) && p.isWithin(root, path))) {
+      return null; // No filesystem probe for a path outside current output roots.
+    }
+    final access = policy.fileAccess;
+    if (access != null) {
+      final info = await access.describe(path, policy.managedRoots);
+      if (!info.regular || info.managedRoot == null) return null;
+      try {
+        return await ImageFiles.read(path, maxBytes: limit);
+      } on ImageAccessException catch (e) {
+        if (e.confirmedMissing) return null;
+        rethrow;
       }
     }
-    final promptBytes = utf8.encode(prompts.toString());
-    archive.addFile(ArchiveFile('prompts.md', promptBytes.length, promptBytes));
-    final zip = ZipEncoder().encode(archive);
-    final temp = await getTemporaryDirectory();
-    final file = File('${temp.path}/${_safe(_projectName())}.zip');
-    await file.writeAsBytes(zip, flush: true);
-    await Share.shareXFiles([XFile(file.path)]);
-    status = _rt('batch.zipShared');
-    notifyListeners();
+
+    final absolute = p.normalize(path), file = File(absolute);
+    Future<bool> regularOutput() async {
+      // lstat each component before descending, including the leaf. A missing
+      // date/group subdirectory is as skippable as a missing image.
+      final parts = p.split(absolute);
+      var cursor = parts.first;
+      for (var i = 1; i < parts.length; i++) {
+        cursor = p.join(cursor, parts[i]);
+        final type = await FileSystemEntity.type(cursor, followLinks: false);
+        if (type != (i == parts.length - 1
+            ? FileSystemEntityType.file : FileSystemEntityType.directory)) return false;
+      }
+      return p.equals(await file.resolveSymbolicLinks(), absolute);
+    }
+
+    try {
+      if (!await regularOutput()) return null;
+      final handle = await file.open();
+      try {
+        if (!await regularOutput()) return null;
+        final size = await handle.length();
+        if (size <= 0 || size > limit) throw StateError('导出图片大小超限');
+        final bytes = await handle.read(size);
+        if (bytes.length != size || await handle.length() != size || !await regularOutput()) {
+          throw StateError('导出时图片已变化');
+        }
+        return bytes;
+      } finally {
+        await handle.close();
+      }
+    } on FileSystemException catch (e) {
+      if ([2, 3].contains(e.osError?.errorCode)) return null;
+      rethrow;
+    }
   }
+
+  Future<void> exportZip() => _singleExport(() async {
+        final temp =
+            await (await getTemporaryDirectory()).createTemp('batch-zip-');
+        try {
+          final snapshot = revision, source = project;
+          void check() {
+            if (_disposed ||
+                !identical(project, source) ||
+                revision != snapshot) throw StateError('批量工程已变化，未导出');
+          }
+
+          final images = <ArchiveImage>[],
+              prompts = StringBuffer('# ${_projectName()}\n\n');
+          final policy = await app.storage.worksFiles();
+          var stagedBytes = 0;
+          for (var i = 0; i < source.items.length; i++) {
+            final item = source.items[i],
+                output = item.selectedCandidate?.outputPath ?? item.outputPath;
+            prompts.writeln('${i + 1}. ${item.name}\n${item.prompt}\n');
+            if (output.isEmpty) continue;
+            check();
+            final bytes = await _readZipOutput(output, policy,
+                min(ProjectArchive.maxImage, ProjectArchive.maxTotal - stagedBytes));
+            if (bytes == null) continue;
+            if (images.length >= ProjectArchive.maxEntries) throw StateError('导出图片过多');
+            stagedBytes += bytes.length;
+            final input = File(p.join(temp.path, 'selected-$i'));
+            await input.writeAsBytes(bytes);
+            images.add((
+              stem: 'images/${(i + 1).toString().padLeft(3, '0')}',
+              source: input.path,
+              mapping: {}
+            ));
+          }
+          if (images.isEmpty) throw StateError('没有可导出的批量结果图：尚未生成、文件已缺失或不属于当前输出目录。');
+          final portable = File('${temp.path}/project.batch.json');
+          await BatchSources.writePortable(portable, source);
+          await ProjectArchive.build(
+              temp,
+              images,
+              {'prompts.md': prompts.toString()},
+              {'project.batch.json': portable.path},
+              check: check);
+          final staged = File('${temp.path}/archive.zip'),
+              name = _safe(_projectName());
+          final shared = name.toLowerCase() == 'archive'
+              ? staged
+              : await staged.rename('${temp.path}/$name.zip');
+          check();
+          await Share.shareXFiles([XFile(shared.path)]);
+        } finally {
+          await temp.delete(recursive: true);
+        }
+        status = _rt('batch.zipShared');
+        notifyListeners();
+      });
 
   String _merge(String left, String right) =>
       [left.trim(), right.trim()].where((value) => value.isNotEmpty).join(', ');
@@ -1136,6 +1324,7 @@ class BatchRedrawController extends ChangeNotifier {
   @override
   void dispose() {
     if (queueRunning) cancelQueue();
+    if (identical(app.storage.batchRestoreEditor, this)) app.storage.batchRestoreEditor = null;
     _disposed = true;
     _saveTimer?.cancel();
     BackgroundQueueService.removeCancelHandler(cancelQueue);

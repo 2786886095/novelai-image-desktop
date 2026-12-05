@@ -1,4 +1,5 @@
 import 'backup_snapshot.dart';
+import 'batch_backup_assets.dart';
 import 'android_backup_rescue.dart';
 import 'legacy_backup_preferences.dart';
 import 'segmented_preference_archive.dart';
@@ -9,6 +10,9 @@ import 'bounded_backup_archive.dart';
 import 'dart:convert';
 import 'compatible_image_backup.dart';
 import 'dart:io';
+import '../batch/batch_sources.dart';
+import '../batch/batch_backup_restore.dart';
+export '../batch/batch_backup_restore.dart' show BatchRestorePolicy, BatchRestoreResult;
 import 'dart:math';
 
 import 'package:archive/archive.dart';
@@ -102,7 +106,12 @@ class DataBackupInspection {
   final String sourceVersion;
   final List<DataBackupCategorySummary> categories;
 
+  final String? batchDigest;
+  final bool batchConflict;
+
   const DataBackupInspection({
+    this.batchDigest,
+    this.batchConflict = false,
     required this.path,
     required this.createdAt,
     required this.sourcePlatform,
@@ -118,7 +127,10 @@ class DataBackupImportReport {
   final String rescueBackupPath;
   final int retainedNativeArchives;
 
+  final BatchRestoreResult batchProject;
+
   const DataBackupImportReport({
+    this.batchProject = BatchRestoreResult.notIncluded,
     required this.imported,
     required this.skipped,
     required this.renamed,
@@ -940,7 +952,10 @@ class DataBackupService {
       var readBytes = 0;
       final mobileState = <String, dynamic>{};
       final portableRenderer = <String, String>{};
-      for (final key in prefs.getKeys()) {
+      const batchKey = BatchBackupAssets.key;
+      var batchAssetBytes = 0;
+      final batch = snapshot == null ? prefs.getString(batchKey) : null;
+      for (final key in {...prefs.getKeys(), if(batch != null) batchKey}) {
         if (_canonicalPreferenceKeys.contains(key) ||
             _artistPreferenceKeys.values.contains(key)) {
           continue;
@@ -949,7 +964,22 @@ class DataBackupService {
             (readBytes += snapshot.byteCost(key)) > LegacyBackupPreferences.maxValueBytes) {
           throw const LegacyBackupValueUnavailable('workspace');
         }
-        final value = prefs.get(key);
+        final raw = key == batchKey && batch != null ? batch : prefs.get(key);
+        var value = raw;
+        if (key == batchKey && raw is String) {
+          final inputs = await stage.createTemp('batch-inputs-');
+          final (manifest, sizes) = await compute(BatchBackupAssets.export,
+              (raw, (await BatchSources.root()).path, inputs.path));
+          value = manifest;
+          for (final source in sizes.entries) {
+            final name = BatchBackupAssets.entry(source.key);
+            archive.addFile(ArchiveFile.noData(name)..size = source.value
+                ..compression = CompressionType.none);
+            (_assetSources[archive] ??= <String,String>{})[name] =
+                BatchSources.resolve(inputs, source.key).path;
+            batchAssetBytes += source.value;
+          }
+        }
         if (value is String ||
             value is bool ||
             value is int ||
@@ -966,7 +996,7 @@ class DataBackupService {
       summaries.add(DataBackupCategorySummary(
         category: DataBackupCategory.workspaceData,
         items: mobileState.length,
-        bytes: bytes,
+        bytes: bytes + batchAssetBytes,
       ));
     }
 
@@ -1138,6 +1168,19 @@ class DataBackupService {
         .toList();
   }
 
+  static const _batchKey = BatchBackupAssets.key;
+  String? _incomingBatch(_ArchiveBundle bundle) {
+    String? raw;
+    for (final layer in ['data/mobile-state.json','data/workspace.json']) {
+      final state = _readJson(bundle,layer);
+      if (state is! Map || !state.containsKey(_batchKey)) continue;
+      final value=state[_batchKey];
+      if (value is! String || (raw!=null && raw!=value)) throw const FormatException('备份中的批量工程无效或重复冲突');
+      raw=value;
+    }
+    return raw;
+  }
+
   Future<DataBackupInspection> inspect(String filePath, {String? password}) async {
     final bundle = await _loadArchive(filePath, password: password);
     try {
@@ -1160,7 +1203,10 @@ class DataBackupService {
         s.category == DataBackupCategory.tavernAgent ||
         s.category == DataBackupCategory.styleLab);
     summaries.addAll(_nativeSummaries(bundle.archive));
+    final batch=summaries.any((s)=>s.category==DataBackupCategory.workspaceData)?_incomingBatch(bundle):null;
     return DataBackupInspection(
+      batchDigest: batch==null?null:sha256.convert(utf8.encode(batch)).toString(),
+      batchConflict: batch!=null && await storage.hasBatchForRestore(),
       path: filePath,
       createdAt:
           DateTime.tryParse(bundle.manifest['createdAt']?.toString() ?? '') ??
@@ -1847,6 +1893,7 @@ class DataBackupService {
     final prefs = await SharedPreferences.getInstance();
     for (final entry in payload.entries) {
       final key = entry.key;
+      if (key == _batchKey) continue; // Handled once, outside generic preference merging.
       if (key.isEmpty ||
           _canonicalPreferenceKeys.contains(key) ||
           _artistPreferenceKeys.values.contains(key) ||
@@ -1989,6 +2036,8 @@ class DataBackupService {
     String filePath,
     Set<DataBackupCategory> requested, {
     required bool confirmConfigurationOverwrite,
+    BatchRestorePolicy batchPolicy = BatchRestorePolicy.keep,
+    String? inspectedBatchDigest,
     String? password,
   }) async {
     if (requested.isEmpty) throw ArgumentError('Select at least one category.');
@@ -2000,7 +2049,21 @@ class DataBackupService {
     }
     final imageBefore = await storage.readCompatibleApiState();
     final bundle = await _loadArchive(filePath, password: password);
+    BatchRestorePlan? batchPlan;
     try {
+    if(requested.contains(DataBackupCategory.workspaceData)){
+      final raw=_incomingBatch(bundle);
+      if(inspectedBatchDigest!=null && (raw==null || sha256.convert(utf8.encode(raw)).toString()!=inspectedBatchDigest)) {
+        throw StateError('备份中的批量工程已变化，请重新检查');
+      }
+      if (raw != null) {
+        final path = '${bundle.snapshotDirectory.path}/snapshot.naisbackup';
+        batchPlan = await storage.prepareBatchRestore(raw, batchPolicy,
+            prepareAssets: BatchBackupAssets.isAssetManifest(raw)
+                ? (stage) => compute(BatchBackupAssets.stage, (raw, path, stage.path))
+                : null);
+      }
+    }
     Map<String, dynamic>? imageBackup;
     Future<void> Function()? accountRestore;
     if (requested.contains(DataBackupCategory.apiCredentials)) {
@@ -2275,14 +2338,18 @@ class DataBackupService {
     }
 
     if (accountRestore != null) await accountRestore();
+    final batchResult=await batchPlan?.commit() ?? BatchRestoreResult.notIncluded;
+    if(batchResult==BatchRestoreResult.kept) counters.skipped++;
+    if(batchResult==BatchRestoreResult.restored || batchResult==BatchRestoreResult.replaced) counters.imported++;
     return DataBackupImportReport(
+      batchProject: batchResult,
       imported: counters.imported,
       skipped: counters.skipped,
       renamed: counters.renamed,
       rescueBackupPath: rescue.path,
       retainedNativeArchives: portable.length,
     );
-    } finally {await bundle.close();}
+    } finally {try {await batchPlan?.release();} finally {await bundle.close();}}
   }
 
   Future<List<File>> _automaticFiles([Directory? root]) async {

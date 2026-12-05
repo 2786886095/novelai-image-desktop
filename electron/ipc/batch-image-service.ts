@@ -4,7 +4,7 @@ import {NAI_MODELS,MED_PRECISE_MESSAGE,isNAIMediumEffort,supportsNAIVibeTransfer
 import {isNAIImageSize} from '../../src/nai-dimensions';
 import {getSettings,getToken} from './store';
 const key=randomBytes(32);
-export function currentBatchImageBinding(){const s=getSettings();if(s.imageProvider==='openai-images')throw Error('当前兼容服务接入的是文生图接口，批量重绘未提交；请先选择支持重绘的原生服务。');const token=getToken();if(!token)throw Error('请先配置 NovelAI Token');return createHmac('sha256',key).update(JSON.stringify([token,s.imageProvider,s.imageBaseUrl,s.apiBaseUrl,s.outputDir,s.allowCustomEndpoint,s.allowCustomEndpointFallback,s.proxyMode,s.proxyUrl,s.proxyForNai])).digest('hex');}
+export function currentBatchImageBinding(){const s=getSettings();if(s.imageProvider==='openai-images')throw Error('当前兼容服务接入的是文生图接口，批量重绘未提交；请先选择支持重绘的原生服务。');const token=getToken();if(!token)throw Error('请先配置 NovelAI Token');return createHmac('sha256',key).update(JSON.stringify([token,s.imageProvider,s.imageBaseUrl,s.apiBaseUrl,s.outputDir,s.allowCustomEndpoint,s.proxyMode,s.proxyUrl,s.proxyForNai])).digest('hex');}
 export function assertBatchImageBinding(binding:string){if(!binding||currentBatchImageBinding()!==binding)throw Error('批量重绘服务、凭据或输出配置已变化，未继续提交');}
 export function prepareBatchImageService(requests:BatchRedrawRequest[]):ComicImageService{
  const binding=currentBatchImageBinding();if(!Array.isArray(requests)||!requests.length)throw Error('没有批量重绘任务');

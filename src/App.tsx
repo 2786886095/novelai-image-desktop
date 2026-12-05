@@ -1324,7 +1324,6 @@ export function CharCaptionsModal({ onClose, closing = false, backdrop }: { onCl
   const maxCharacters = maxNAICharacterPrompts(characterModel);
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
   const f = useCallback((key: string, values: Record<string, unknown>) => desktopUiFormat(language, key, values), [language]);
-  const generateText = useMemo(() => getGeneratePanelText(language), [language]);
   const setCharCaptions = useAppStore(state=>state.setCharCaptions);
   const reorder = useCharacterReorder(charCaptions, setCharCaptions);
   const inpaintModel = useAppStore(state => state.inpaintModel);
@@ -1449,8 +1448,9 @@ export function CharCaptionsModal({ onClose, closing = false, backdrop }: { onCl
               </div>
               <AnimatedCollapse open={!collapsed} id={contentId}>
               <div className="char-row-content">
+                <span>{t("character.positive")}</span>
                 <CharacterPromptEditor id={cc.id} field="prompt" model={characterModel}
-                  label={generateText.prompt.positivePlaceholder} placeholder={t("character.placeholder")}
+                  label={t("character.positive")} placeholder={t("character.placeholder")}
                   onAutoComplete={toggleCharacterAutoComplete}
                   extras={(value, apply) => [
                     promptAction('presets',promptToolExtraLabel(settings?.language,'presets'),<PositivePromptPresetControl compact character={cc} value={value} onApply={apply}

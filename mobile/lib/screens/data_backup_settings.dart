@@ -19,6 +19,14 @@ Map<String, String> _backupText(Object? language) {
   final code = normalizeAppLocaleCode(language);
   const values = <String, Map<String, String>>{
     'zh-CN': {
+      'batchConflict': '批量重绘工程冲突',
+      'batchKeep': '保留本机工程（默认）',
+      'batchReplace': '用备份替换本机工程',
+      'batchWarning': '将先保存恢复前备份。校验全部原图成功后才切换工程，不会启动生成。',
+      'batch.kept': '批量重绘：已保留本机工程，未替换。',
+      'batch.restored': '批量重绘：已从备份恢复工程。',
+      'batch.replaced': '批量重绘：已用备份替换本机工程。',
+      'batch.notIncluded': '批量重绘：本次未导入此工程。',
       'restoreGuide': "选择备份文件即可恢复；先核对分类，再确认导入。",
       'retained': "新版桌面归档已保管 {count} 份；未在移动端运行。导出上述两项后，在桌面导入并使用恢复入口。",
       'rescue': "导入前完整备份：",
@@ -82,6 +90,14 @@ Map<String, String> _backupText(Object? language) {
       'workspaceData': "工具草稿、画风参数与其他本机状态",
     },
     'zh-TW': {
+      'batchConflict': '批次重繪專案衝突',
+      'batchKeep': '保留本機專案（預設）',
+      'batchReplace': '使用備份取代本機專案',
+      'batchWarning': '會先儲存還原前備份。全部原圖驗證成功後才切換專案，不會啟動生成。',
+      'batch.kept': '批次重繪：已保留本機專案，未取代。',
+      'batch.restored': '批次重繪：已從備份還原專案。',
+      'batch.replaced': '批次重繪：已使用備份取代本機專案。',
+      'batch.notIncluded': '批次重繪：本次未匯入此專案。',
       'restoreGuide': "選擇備份檔即可復原；先核對分類，再確認匯入。",
       'retained': "已保管 {count} 份新版桌面封存；未在行動端執行。匯出上述兩項後，在桌面匯入並使用復原入口。",
       'rescue': "匯入前完整備份：",
@@ -145,6 +161,14 @@ Map<String, String> _backupText(Object? language) {
       'workspaceData': "工具草稿、畫風參數與其他本機狀態",
     },
     'en-US': {
+      'batchConflict': 'Batch redraw project conflict',
+      'batchKeep': 'Keep the local project (default)',
+      'batchReplace': 'Replace the local project with the backup',
+      'batchWarning': 'A rescue backup will be saved first. The project switches only after all originals verify. Generation will not start.',
+      'batch.kept': 'Batch redraw: kept the local project.',
+      'batch.restored': 'Batch redraw: restored the project from backup.',
+      'batch.replaced': 'Batch redraw: replaced the local project.',
+      'batch.notIncluded': 'Batch redraw: no project imported.',
       'restoreGuide':
           "To restore, choose the backup file, review categories, then confirm import.",
       'retained':
@@ -217,6 +241,14 @@ Map<String, String> _backupText(Object? language) {
       'workspaceData': "Tool drafts, style parameters and other local state",
     },
     'ja-JP': {
+      'batchConflict': '一括再描画プロジェクトの競合',
+      'batchKeep': '端末のプロジェクトを保持（既定）',
+      'batchReplace': 'バックアップで端末のプロジェクトを置換',
+      'batchWarning': '先に復元前のバックアップを保存します。すべての原画を検証してから切り替えます。生成は開始しません。',
+      'batch.kept': '一括再描画：端末のプロジェクトを保持しました。',
+      'batch.restored': '一括再描画：プロジェクトを復元しました。',
+      'batch.replaced': '一括再描画：端末のプロジェクトを置換しました。',
+      'batch.notIncluded': '一括再描画：今回はインポートしていません。',
       'restoreGuide': "バックアップを選び、項目を確認してインポートすると復元できます。",
       'retained':
           "デスクトップ専用アーカイブ {count} 件を保管しました。モバイルでは実行しません。専用の2項目を書き出し、デスクトップで読み込んで復元してください。",
@@ -282,6 +314,14 @@ Map<String, String> _backupText(Object? language) {
       'workspaceData': "ツール下書き・画風パラメーター・その他の状態",
     },
     'ko-KR': {
+      'batchConflict': '일괄 다시 그리기 프로젝트 충돌',
+      'batchKeep': '기기의 프로젝트 유지(기본값)',
+      'batchReplace': '백업으로 기기의 프로젝트 교체',
+      'batchWarning': '먼저 복원 전 백업을 저장합니다. 모든 원본을 검증한 뒤 프로젝트를 교체하며 생성을 시작하지 않습니다.',
+      'batch.kept': '일괄 다시 그리기: 기기의 프로젝트를 유지했습니다.',
+      'batch.restored': '일괄 다시 그리기: 프로젝트를 복원했습니다.',
+      'batch.replaced': '일괄 다시 그리기: 기기의 프로젝트를 교체했습니다.',
+      'batch.notIncluded': '일괄 다시 그리기: 가져온 프로젝트가 없습니다.',
       'restoreGuide': "복원하려면 백업 파일을 선택하고 항목을 확인한 후 가져오세요.",
       'retained':
           "데스크톱 전용 백업 {count}개를 실행하지 않고 보관했습니다. 해당 두 항목을 내보내 데스크톱에서 가져온 후 복구 기능을 사용하세요.",
@@ -379,6 +419,7 @@ class DataBackupSettingsPanel extends StatefulWidget {
 class _DataBackupSettingsPanelState extends State<DataBackupSettingsPanel>
     with WidgetsBindingObserver {
   DataBackupImportReport? lastReport;
+  BatchRestorePolicy batchPolicy = BatchRestorePolicy.keep;
   Set<DataBackupCategory> exportSelection = DataBackupCategory.values.toSet();
   Set<DataBackupCategory> importSelection = {};
   DataBackupInspection? inspection;
@@ -756,6 +797,8 @@ class _DataBackupSettingsPanelState extends State<DataBackupSettingsPanel>
     if (mounted) {
       setState(() {
         inspectionError = null;
+        lastReport = null;
+        batchPolicy = BatchRestorePolicy.keep;
         inspection = null;
         importSelection = {};
       });
@@ -812,7 +855,11 @@ class _DataBackupSettingsPanelState extends State<DataBackupSettingsPanel>
             destructive: true)) {
       return;
     }
-    setState(() => busy = true);
+    final replace = source.batchConflict &&
+        importSelection.contains(DataBackupCategory.workspaceData) && batchPolicy == BatchRestorePolicy.replace;
+    if (replace && !await _confirm(text['batchReplace']!,text['batchWarning']!,text['batchReplace']!,destructive:true)) return;
+    if (!mounted) return;
+    setState(() { busy = true; lastReport = null; batchPolicy = BatchRestorePolicy.keep; });
     try {
       final kind = await SegmentedPreferenceArchive.identify(File(source.path));
       if (!mounted) return;
@@ -824,6 +871,8 @@ class _DataBackupSettingsPanelState extends State<DataBackupSettingsPanel>
         source.path,
         importSelection,
         confirmConfigurationOverwrite: overwrites,
+        batchPolicy: replace ? BatchRestorePolicy.replace : BatchRestorePolicy.keep,
+        inspectedBatchDigest: source.batchDigest,
         password: password,
       );
       if (mounted) setState(() => lastReport = report);
@@ -1030,9 +1079,22 @@ class _DataBackupSettingsPanelState extends State<DataBackupSettingsPanel>
             _categoryList(
               text,
               importSelection,
-              (value) => setState(() => importSelection = value),
+              (value) => setState(() {
+                importSelection = value;
+                if (!value.contains(DataBackupCategory.workspaceData)) batchPolicy=BatchRestorePolicy.keep;
+              }),
               summaries: inspection!.categories,
             ),
+            if (inspection!.batchConflict && importSelection.contains(DataBackupCategory.workspaceData)) ...[
+              Text(text['batchConflict']!,style:Theme.of(context).textTheme.titleSmall),
+              for(final choice in BatchRestorePolicy.values)
+                RadioListTile<BatchRestorePolicy>(
+                  key: ValueKey('batch-conflict-${choice.name}'),
+                  value: choice, groupValue: batchPolicy,
+                  title: Text(text[choice==BatchRestorePolicy.keep?'batchKeep':'batchReplace']!),
+                  onChanged: busy?null:(value)=>setState(()=>batchPolicy=value??BatchRestorePolicy.keep),
+                ),
+            ],
             const SizedBox(height: 8),
             FilledButton.tonalIcon(
               onPressed:
@@ -1048,6 +1110,8 @@ class _DataBackupSettingsPanelState extends State<DataBackupSettingsPanel>
                 child: SelectableText(text['recoveryTitle']!,
                     style: Theme.of(context).textTheme.titleMedium)),
             const SizedBox(height: 8),
+            SelectableText(text['batch.${lastReport!.batchProject.name}']!,
+                key: const ValueKey('batch-restore-result')),
             if (lastReport!.retainedNativeArchives > 0)
               SelectableText(text['retained']!.replaceAll(
                   '{count}', '${lastReport!.retainedNativeArchives}')),

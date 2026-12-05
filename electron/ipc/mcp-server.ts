@@ -17,6 +17,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import sharp from "sharp";
+import { displayDimensions } from "./image-codec";
 import { PNG } from "pngjs";
 import type { BrowserWindow } from "electron";
 import type { ComicPromptRequest } from "../../src/comic/comic-prompt";
@@ -119,7 +120,7 @@ interface ResolvedImage { id: string; filePath: string; width?: number; height?:
 
 async function dimensions(filePath: string) {
   const meta = await sharp(filePath).metadata();
-  return { width: meta.width ?? 0, height: meta.height ?? 0 };
+  return displayDimensions(meta);
 }
 
 /** Accepts an absolute local path, a history attachmentId, or an MCP attachment ID. */
@@ -769,7 +770,7 @@ function createTools(options: McpServerOptions): ToolDef[] {
         const image = await resolveImage(raw.image);
         const width = image.width ?? 0;
         const height = image.height ?? 0;
-        let pipeline = sharp(image.filePath);
+        let pipeline = sharp(image.filePath).rotate();
         const region = record(raw.region);
         if (raw.region) {
           const left = Math.round(num(region.x, 0, 0, 1) * width);
@@ -857,7 +858,7 @@ function createTools(options: McpServerOptions): ToolDef[] {
         const maskFile = newMcpTempFile(".png");
         fs.writeFileSync(maskFile, PNG.sync.write(mask));
         const previewFile = newMcpTempFile(".jpg");
-        await sharp(image.filePath).composite([{ input: PNG.sync.write(overlay) }]).jpeg({ quality: 85 }).toFile(previewFile);
+        await sharp(image.filePath).rotate().composite([{ input: PNG.sync.write(overlay) }]).jpeg({ quality: 85 }).toFile(previewFile);
         const maskAttachment = await registerMcpFile(maskFile, "mask");
         const preview = await registerMcpFile(previewFile, "maskpreview");
         return ok({ maskId: maskAttachment.id, maskPath: maskAttachment.filePath, previewId: preview.id, previewPath: preview.filePath, coverage: Number((count / selected.length).toFixed(4)) });

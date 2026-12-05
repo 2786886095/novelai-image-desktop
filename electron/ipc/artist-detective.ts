@@ -15,19 +15,21 @@ import {resolveNovelAiGenerationBaseUrl} from './nai';
 import {startDetectiveGenerationBridge} from './detective-generation-bridge';
 import {archiveDetectivePause, createDetectiveRunManifest, detectiveOwnedRun, detectiveRecovery, detectiveVerifiedResults, readDetectiveRunManifest, verifyDetectiveRunBinding, type DetectiveBinding, type DetectiveRunManifest} from './detective-run-resume';
 
+import { acquireDesktopWorker, assertDesktopWorkerStartsAllowed, desktopWorkerGeneration } from './desktop-worker-lifetime';
 import {assertPortableIdle, registerPortableBusy} from './portable-projects';
 type Config = DetectiveConfig & {runManifestSha256?:string};
 let child: ChildProcess | null = null;
+// A saved PID is diagnostic history, not proof of ownership after restart.
+let stopOwnedWorker: ((shuttingDown: boolean) => void) | undefined;
 let clearing = false;
 let starting = false;
 const config=()=>readDetectiveConfig() as Config,save=(value:Config)=>saveDetectiveConfig(value);
-function alive(pid?: number) { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } }
-registerPortableBusy(()=>!!child || starting || clearing || detectiveRuntimeChecking() || alive(config().pid), 'detective');
+registerPortableBusy(()=>!!child || starting || clearing || detectiveRuntimeChecking(), 'detective');
 function read(file: string): any { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } }
 function ready(c: Config) { return !!(c.python && c.assets && fs.existsSync(c.python) && fs.existsSync(path.join(c.assets, "manifest.json"))); }
 
 export function detectiveStatus(): DetectiveSnapshot {
-  const c = config(), running = alive(c.pid);
+  const c = config(), running = !!child;
   const statusPath = c.directory ? path.join(c.directory, "status.json") : undefined;
   const status = statusPath ? read(statusPath) : null;
   const lastProgressAt = status && statusPath ? fs.statSync(statusPath, {throwIfNoEntry:false})?.mtimeMs : undefined;
@@ -71,7 +73,7 @@ export function detectiveStatus(): DetectiveSnapshot {
 
 export async function detectiveConfigure(kind: "python" | "assets") {
   const c = config();
-  if (alive(c.pid) || child || starting || clearing || detectiveRuntimeChecking()) throw new Error("请等待当前任务或校验完成。");
+  if (child || starting || clearing || detectiveRuntimeChecking()) throw new Error("请等待当前任务或校验完成。");
   if (kind !== "python" && kind !== "assets") throw new Error("Invalid configuration kind");
   const result = await dialog.showOpenDialog(kind === "python"
     ? { title: featureText(getSetting('language'),"选择已安装 Artist Detective 的 Python 3.12"), properties: ["openFile"], filters: [{ name: "Python", extensions: ["exe"] }] }
@@ -79,7 +81,7 @@ export async function detectiveConfigure(kind: "python" | "assets") {
   if (!result.canceled && result.filePaths[0]) {
     assertPortableIdle();
     const latest=config();
-    if(alive(latest.pid) || child || starting || clearing || detectiveRuntimeChecking() || detectiveDownloadStatus().busy)throw Error('请等待当前任务或校验完成。');
+    if(child || starting || clearing || detectiveRuntimeChecking() || detectiveDownloadStatus().busy)throw Error('请等待当前任务或校验完成。');
     if(latest.selectedVariant!==c.selectedVariant)throw Error('Model selection changed; retry');
     save(updateDetectiveProfile(latest,c.selectedVariant!,{[kind]:result.filePaths[0]}));
     await verifyUnseenSelection(c.selectedVariant!);
@@ -101,17 +103,20 @@ function runBinding(c:Config):DetectiveBinding {
   return {python:c.python!,assets:c.assets!,variant:c.variant!,runner:runnerPath(),imageBaseUrl:resolveNovelAiGenerationBaseUrl(),accountId:settings.naiAccountId,token};
 }
 function assertWorkerIdle() {
-  if(child || starting || clearing || alive(config().pid) || detectiveRuntimeChecking() || detectiveDownloadStatus().busy)throw Error('已有画风迭代或校验正在运行。');
+  assertDesktopWorkerStartsAllowed();
+  if(child || starting || clearing || detectiveRuntimeChecking() || detectiveDownloadStatus().busy)throw Error('已有画风迭代或校验正在运行。');
 }
 async function launchRun(c:Config,directory:string,manifest:DetectiveRunManifest,manifestSha256:string,binding:DetectiveBinding,resume=false,authorization?:{requestHash:string;consentId:string;allowUncertainReplay:true}) {
   const completed=resume?detectiveVerifiedResults(directory).count:0;
   if(completed>=manifest.request.budget)throw Error('计划图片已全部保存，请保留结果并检查任务状态，未重发。');
+  const lease = acquireDesktopWorker();
   starting=true;
   let bridge:Awaited<ReturnType<typeof startDetectiveGenerationBridge>>|undefined;
   let launched:ChildProcess|undefined,timer:ReturnType<typeof setInterval>|undefined,startupAborted=false;
   try {
     // Freeze account/endpoint, but allow an explicitly repaired current proxy.
     bridge=await startDetectiveGenerationBridge({imageBaseUrl:binding.imageBaseUrl,token:binding.token,settings:getSettings(),budget:manifest.request.budget-completed});
+    lease.signal.throwIfAborted();
     verifyDetectiveRunBinding(manifest,runBinding(c));
     if(resume)archiveDetectivePause(directory,randomUUID());
     if(authorization)fs.writeFileSync(path.join(directory,'resume-history',authorization.consentId+'-authorization.json'),JSON.stringify({schema:1,kind:'native-paid-replay-consent',manifestSha256,requestHash:authorization.requestHash,consentId:authorization.consentId,confirmedAt:new Date().toISOString(),possibleExtraPaidAttempt:1,submissionNotObservedHere:true}),{flag:'wx'});
@@ -119,21 +124,37 @@ async function launchRun(c:Config,directory:string,manifest:DetectiveRunManifest
     try {launched=spawn(binding.python,['-X','utf8','-u',binding.runner],{windowsHide:true,stdio:['pipe',log,log],env:{...process.env,PYTHONUTF8:'1'}});child=launched;}
     finally {fs.closeSync(log);}
     const active=launched,activeBridge=bridge;
+    let forceStop: NodeJS.Timeout | undefined;
+    const stop = (shuttingDown: boolean) => {
+      // Normally let the in-flight request finish. A stuck worker must not hold
+      // the UI forever; use only the retained handle, never the config's PID.
+      if (shuttingDown) clearTimeout(forceStop);
+      if (!forceStop || shuttingDown) {
+        forceStop = setTimeout(() => active.kill('SIGKILL'), shuttingDown ? 1500 : 190_000);
+      }
+      try { fs.writeFileSync(path.join(directory, 'STOP'), 'stop after current request\n'); }
+      catch (error) { if (!shuttingDown) throw error; }
+    };
+    const shutdown = () => stop(true);
+    stopOwnedWorker = stop;
+    lease.signal.addEventListener('abort', shutdown, {once:true});
     const fail=(message:string)=>atomicWriteFileSync(path.join(directory,'failure.json'),JSON.stringify({message}));
     // Install ownership cleanup before any post-spawn persistence or stdin handoff.
     active.on('error',()=>{try{fail('Python 运行环境启动失败，请检查配置。');}catch{/* A full disk cannot turn into an uncaught event exception. */}});
     active.stdin!.on('error',()=>{/* The close handler records early failure. */});
     active.once('close',code=>{
-      if(!startupAborted)void activeBridge.close();
+      clearTimeout(forceStop);
+      lease.signal.removeEventListener('abort', shutdown);
+      if (stopOwnedWorker === stop) stopOwnedWorker = undefined;
+      if(!startupAborted)void activeBridge.close().finally(lease.release);
       if(timer)clearInterval(timer);if(child===active)child=null;
       try {
         if(!startupAborted && code!==0 && !fs.existsSync(path.join(directory,'failure.json')))fail('迭代进程提前退出；已生成图片保留。');
-        const current=config();if(current.directory===directory && current.pid===active.pid)save({...current,pid:undefined});
       }catch{/* Keep saved outputs and the triggering error if persistence is unavailable. */}
     });
     const deadline=Date.now()+Math.max(3*3600_000,(manifest.request.budget-completed)*180_000+600_000)+60_000;
     timer=setInterval(()=>{if(Date.now()>=deadline)active.kill();},60_000);
-    save({...c,directory,pid:active.pid,image:manifest.reference.path,runManifestSha256:manifestSha256,savedImagesDirectory:manifest.request.savedImagesDirectory});
+    save({...c,directory,pid:undefined,image:manifest.reference.path,runManifestSha256:manifestSha256,savedImagesDirectory:manifest.request.savedImagesDirectory});
     atomicWriteFileSync(path.join(directory,'status.json'),JSON.stringify({stage:'loading',completed,budget:manifest.request.budget,resuming:resume}));
     active.stdin!.end(JSON.stringify({output:directory,assets:manifest.runtime.assets,image:manifest.reference.path,...manifest.request,token:binding.token,imageBaseUrl:binding.imageBaseUrl,transportBridge:activeBridge.connection,language:getSetting('language'),...(resume?{resume:true}:{}),...(authorization?{resumeAuthorization:authorization}:{})}));
     return detectiveStatus();
@@ -141,12 +162,15 @@ async function launchRun(c:Config,directory:string,manifest:DetectiveRunManifest
     startupAborted=true;if(timer)clearInterval(timer);
     // Only this invocation's child may be aborted; never consult a different PID.
     const failedChild=launched;
+    const stopped = failedChild && new Promise<void>(resolve => {
+      failedChild.once('close',()=>{if(child===failedChild)child=null;resolve();});
+    });
     if(failedChild){
-      failedChild.once('close',()=>{if(child===failedChild)child=null;});
       failedChild.stdin?.destroy();
       try {failedChild.kill();}catch{/* Preserve the triggering preparation error. */}
     }
     try {await bridge?.close();}catch{/* Preserve the original error, not cleanup noise. */}
+    if(stopped)void stopped.then(lease.release);else lease.release();
     throw error;
   }finally{starting=false;}
 }
@@ -181,7 +205,7 @@ export async function detectiveStart(value:DetectiveRunRequest) {
 }
 export async function detectiveResume(request:DetectiveResumeRequest) {
   assertPortableIdle();assertWorkerIdle();
-  const initial=config();
+  const initial=config(), generation=desktopWorkerGeneration();
   if(!request || typeof request.directory!=='string' || typeof request.manifestSha256!=='string' || request.directory!==initial.directory || request.manifestSha256!==initial.runManifestSha256)throw Error('当前迭代任务已变化，请刷新后重试。');
   const directory=detectiveOwnedRun(app.getPath('userData'),request.directory);
   const manifest=readDetectiveRunManifest(directory,request.manifestSha256),binding=runBinding(initial);
@@ -200,7 +224,7 @@ export async function detectiveResume(request:DetectiveResumeRequest) {
       authorization={requestHash:recovery.pendingRequestHash,consentId:randomUUID(),allowUncertainReplay:true};
     }
     const current=config();
-    if(child||clearing||alive(current.pid)||detectiveRuntimeChecking()||detectiveDownloadStatus().busy||current.directory!==directory||current.runManifestSha256!==request.manifestSha256)throw Error('当前迭代任务已变化，请刷新后重试。');
+    if(generation!==desktopWorkerGeneration()||child||clearing||detectiveRuntimeChecking()||detectiveDownloadStatus().busy||current.directory!==directory||current.runManifestSha256!==request.manifestSha256)throw Error('当前迭代任务已变化，请刷新后重试。');
     const currentManifest=readDetectiveRunManifest(directory,request.manifestSha256),latestRecovery=detectiveRecovery(directory,request.manifestSha256);
     verifyDetectiveRunBinding(currentManifest,runBinding(current));
     if(!latestRecovery.supported||latestRecovery.pendingRequestHash!==recovery.pendingRequestHash||latestRecovery.requiresPaidReplayConfirmation!==recovery.requiresPaidReplayConfirmation)throw Error('未完成请求已改变，未重发。');
@@ -209,8 +233,7 @@ export async function detectiveResume(request:DetectiveResumeRequest) {
 }
 
 export function detectiveStop() {
-  const c = config();
-  if (c.directory && alive(c.pid)) fs.writeFileSync(path.join(c.directory, "STOP"), "stop after current request\n");
+  stopOwnedWorker?.(false);
   return detectiveStatus();
 }
 function plainOutputRoot(input:string) {
@@ -247,7 +270,7 @@ export async function detectiveOpenResults() {
 export async function detectiveVerifyRuntime() {
   assertPortableIdle();
   const c=config();
-  if(child || starting || clearing || alive(c.pid) || detectiveDownloadStatus().busy) throw Error('请等待当前任务结束。');
+  if(child || starting || clearing || detectiveDownloadStatus().busy) throw Error('请等待当前任务结束。');
   await verifySelected(c.selectedVariant!,true);
   return detectiveStatus();
 }
@@ -269,9 +292,8 @@ async function verifyUnseenSelection(variant:DetectiveModelVariant) {
 }
 export function detectiveSelectModel(value:DetectiveModelVariant) {
   assertPortableIdle();
-  const c=config();
   if(!validDetectiveVariant(value))throw Error('Invalid model variant');
-  if(child||starting||clearing||alive(c.pid)||detectiveRuntimeChecking()||detectiveDownloadStatus().busy)throw Error('请等待当前任务或校验完成。');
+  if(child||starting||clearing||detectiveRuntimeChecking()||detectiveDownloadStatus().busy)throw Error('请等待当前任务或校验完成。');
   detectiveDownloadVariant(value);
   const latest=config();save({...latest,selectedVariant:value});
   const p=detectiveProfile(latest,value);
@@ -307,7 +329,7 @@ function generatedImages(directory:string,reference?:string) {
 export async function detectiveClearResults(request:{directory:string;deleteImages:boolean}) {
   assertPortableIdle();
   const c=config();
-  if(child || starting || clearing || alive(c.pid))throw Error('请先停止当前迭代。');
+  if(child || starting || clearing)throw Error('请先停止当前迭代。');
   if(!request || typeof request.directory!=='string' || typeof request.deleteImages!=='boolean' || !c.directory || path.resolve(c.directory)!==path.resolve(request.directory))throw Error('当前迭代结果已变化，请刷新后重试。');
   clearing=true;
   try {

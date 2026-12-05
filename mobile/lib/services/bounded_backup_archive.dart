@@ -9,6 +9,10 @@ class BoundedBackupArchive {
   // Native Dart file offsets are int64; never turn these lengths into a
   // Uint32 or a whole-archive Uint8List (including on a 32-bit Android build).
   static const maxFileBytes = 4 * 1024 * 1024 * 1024;
+  // Opaque legacy desktop-only cards: header bounds still apply, but mobile
+  // never inflates this entry. All categories it actually consumes stay at 16 MiB.
+  static bool opaqueLegacyCards(String name,int size) =>
+      name == 'data/desktop-quick-cards.json' && size > maxJsonBytes;
   static const maxJsonBytes = 16 * 1024 * 1024;
   static const maxAssetBytes = 64 * 1024 * 1024;
   static const maxExpandedBytes = 8 * 1024 * 1024 * 1024;
@@ -164,7 +168,7 @@ class BoundedBackupArchive {
         final normalized =
             name.endsWith('/') ? name.substring(0, name.length - 1) : name;
         final limit =
-            name.toLowerCase().endsWith('.json') ? maxJsonBytes : maxAssetBytes;
+            opaqueLegacyCards(name,header.uncompressedSize) ? 128*1024*1024 : name.toLowerCase().endsWith('.json') ? maxJsonBytes : maxAssetBytes;
         final local = header.file;
         final kind = (header.externalFileAttributes >> 16) & 0xf000;
         if (name.isEmpty ||
@@ -219,7 +223,7 @@ class BoundedBackupArchive {
             local.flags);
         regions.add((header.localHeaderOffset, end));
         total += header.uncompressedSize;
-        if (name.toLowerCase().endsWith('.json')) {
+        if (name.toLowerCase().endsWith('.json') && !opaqueLegacyCards(name,header.uncompressedSize)) {
           jsonTotal += header.uncompressedSize;
         }
         final file = name.endsWith('/')

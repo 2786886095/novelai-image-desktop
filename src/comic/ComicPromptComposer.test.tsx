@@ -72,3 +72,35 @@ it('uses Studio menus for the active format and color, without duplicating the a
  button('Single panel').props.onClick();expect(menus()[0].props.options).toHaveLength(3);expect(menus()[0].props.options.every((o:any)=>o.value.startsWith('comic.single-panel'))).toBe(true);
  expect(h.api).not.toHaveBeenCalled();
 });
+
+it('clears dialogue through review, saves, and reopens the same editable five-panel board',async()=>{
+ h.api.mockImplementation(async r=>{
+  const reply=board({...r,totalPages:1});const panels=reply.storyboard.pages[0].panels;
+  panels.push({...panels[0],dialogue:[]});panels.forEach((p,i)=>p.dialogue=i===0?['erase me','keep me']:i<3?['keep me']:[]);
+  return reply;
+ });
+ render();await tick();button('Enter pages manually').props.onClick();field('pages').props.onChange({target:{value:'1'}});
+ button('Create storyboard').props.onClick();await tick();
+ const {StoryboardReview}=await import('./StoryboardReview');
+ const review=()=>render().find(n=>n.type===StoryboardReview)!;
+ const lines=walk(StoryboardReview(review().props as any)).find(n=>n.type==='textarea'&&n.props.value==='erase me\nkeep me')!;
+ lines.props.onChange({target:{value:''}});render();
+ expect(JSON.parse(h.values.get(props.draftKey)!).storyboard.pages[0].panels[0].dialogue).toEqual([]);
+ h.slots=[];h.cursor=0;render();await tick();
+ const panels=review().props.board.pages[0].panels;
+ expect(panels).toHaveLength(5);expect(panels.map((p:any)=>p.dialogue)).toEqual([[],['keep me'],['keep me'],[],[]]);expect(field('input').props.value).toBe(props.initialInput);
+});
+it('keeps old drafts with no storyboard and editable drafts that are not yet valid submissions',()=>{
+ const old=emptyComicComposerDraft('original story');old.result='old output';const load=(v:unknown)=>readComicComposerDraft({getItem:()=>JSON.stringify(v)},props.draftKey);
+ expect(load(old)).toMatchObject({corrupt:false,draft:{input:old.input,result:old.result}});
+ const b=board({totalPages:1,format:'jp-page'}).storyboard;
+ b.pages[0].panels[0].dialogue=['one','two','three'];
+ const draft=load({...old,storyboard:b,pages:'2',format:'single-panel'});
+ expect(draft.corrupt).toBe(false);expect(draft.draft.storyboard?.pages[0].panels[0].dialogue).toEqual(['one','two','three']);
+});
+it('does not submit a paid conversion after edits during the async template preflight',async()=>{
+ render();await tick();button('Enter pages manually').props.onClick();
+ const gate=deferred<TemplateLibraryState>();h.get.mockReturnValueOnce(gate.promise);
+ button('Create storyboard').props.onClick();field('input').props.onChange({target:{value:'new story'}});
+ gate.resolve(library());await tick();expect(h.api).not.toHaveBeenCalled();expect(field('input').props.value).toBe('new story');
+});

@@ -26,6 +26,23 @@ describe('per-character temporary enable switch at native request boundary',()=>
    expect(restored.v4_negative_prompt.caption.char_captions[0].char_caption).toBe('paused negative');
   });
  }
+ for(const model of ['nai-diffusion-4-5-full','nai-diffusion-5-full'] as const){
+  it(model+' keeps aligned empty negatives without copying positives',()=>{
+   const extras={vibeImages:[],charCaptions:[{...active,prompt:'red scarf',negativePrompt:''},paused,{...active,prompt:'blue coat',negativePrompt:'',useCoords:true,x:.2,y:.8}]};
+   const params={...DEFAULT_PARAMS,model,effort:'high' as const};
+   const p=buildPayload(params,42,extras).parameters as any;
+   expect(p.v4_prompt.caption.char_captions.map((c:any)=>c.char_caption)).toEqual(['red scarf','blue coat']);
+   expect(p.v4_negative_prompt.caption.char_captions).toEqual([{char_caption:'',centers:[{x:.5,y:.5}]},{char_caption:'',centers:[{x:.2,y:.8}]}]);
+   expect(p.v4_negative_prompt.use_coords).toBe(true);
+   const pipe=buildPayload(params,42,extras,'pipe').parameters as any;
+   expect(pipe.v4_negative_prompt.caption.char_captions).toEqual([]);
+   if(model==='nai-diffusion-5-full'){
+    const med=buildPayload({...params,effort:'medium'},42,extras).parameters as any;
+    expect(med.v4_negative_prompt.caption.char_captions).toEqual([]);
+    expect(med.v4_negative_prompt.use_coords).toBe(false);
+   }
+  });
+ }
  it('all paused means no character conditioning, even with exact metadata replay',()=>{
   const p=buildPayload({...DEFAULT_PARAMS,preservePromptText:true,metadataReplay:{model:DEFAULT_PARAMS.model,parameters:{},keepEmptyNegativeCharacters:true}},123,{vibeImages:[],charCaptions:[paused]}).parameters as any;
   expect(p.v4_prompt.caption.char_captions).toEqual([]);

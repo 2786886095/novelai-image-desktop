@@ -40,7 +40,7 @@ void main() {
         });
         final base = 'http://127.0.0.1:${server.port}';
         final settings = AppSettings(apiBaseUrl: base, imageBaseUrl: base,
-            allowCustomEndpoint: true, allowCustomEndpointFallback: false,
+            allowCustomEndpoint: true,
             proxyMode: 'direct', streamPreviewEnabled: false);
         final params = GenerateParams()..width = 64..height = 64;
         final api = NaiApi();

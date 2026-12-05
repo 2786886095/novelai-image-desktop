@@ -29,7 +29,7 @@ AppSettings _closedSettings() => AppSettings(
     apiBaseUrl: 'http://127.0.0.1:1',
     imageBaseUrl: 'http://127.0.0.1:1',
     allowCustomEndpoint: true,
-    allowCustomEndpointFallback: false,
+
     language: 'en-US',
     reduceMotion: true);
 

@@ -11,6 +11,13 @@ describe('Google prompt translation: structure/name-preserving labels',()=>{
   const plan=await prepareGooglePromptTranslation('black_hat, blonde_hair');
   for(const response of [[],['merged'],['黑帽\n'],['黑帽\n金发\nextra'],['黑帽\n金发|other'],['黑帽\n1.2::金发']])expect(()=>plan.restore(response)).toThrow();
  });
+ it.each([',','，'])('allows internal %s in a translated clause without losing batch alignment',async comma=>{
+  const plan=await prepareGooglePromptTranslation('1.2::{black_hat}, she stops when the rain starts:: | artist:test');
+  expect(plan.queries).toEqual(['black hat\nshe stops when the rain starts']);
+  expect(plan.restore([`黑帽\n雨一下${comma}她就停下`])).toBe(`1.2::{黑帽}, 雨一下${comma}她就停下:: | artist:test`);
+  for(const bad of ['雨一下，','，她停下','雨一下, ,她停下','雨一下，[她停下]','雨一下,\r多一行'])
+   expect(()=>plan.restore(['黑帽\n'+bad])).toThrow();
+ });
  it('deduplicates labels and bounds requests; never drops a label across batches',async()=>{
   const tags=Array.from({length:300},(_,i)=>'descriptive_'+String(i).padStart(3,'0')+'_longer_label');
   const plan=await prepareGooglePromptTranslation(tags.join(', '),async()=>0);

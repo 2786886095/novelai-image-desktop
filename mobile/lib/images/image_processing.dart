@@ -58,6 +58,7 @@ class PreparedDirectorImage {
 
 class PreparedInpaintAssets {
   final Uint8List? originalImageBytes;
+  final Uint8List? regionCoverage;
   final InpaintRegion? region;
   final Uint8List imageBytes;
   final Uint8List maskBytes;
@@ -70,6 +71,7 @@ class PreparedInpaintAssets {
 
   const PreparedInpaintAssets({
     this.originalImageBytes,
+    this.regionCoverage,
     this.region,
     required this.imageBytes,
     required this.maskBytes,
@@ -488,6 +490,13 @@ PreparedInpaintAssets prepareInpaintAssets(
       }
     }
   }
+  final regionCoverage = region == null ? null : Uint8List(mask.width * mask.height);
+  if (regionCoverage != null) {
+    for (final pixel in mask) {
+      regionCoverage[pixel.y * mask.width + pixel.x] =
+          (usesAlpha ? pixel.a : max(pixel.r, max(pixel.g,pixel.b))).toInt();
+    }
+  }
   for (var cellY = 0; cellY < latentHeight; cellY++) {
     for (var cellX = 0; cellX < latentWidth; cellX++) {
       // Match the official editor: nearest-resize to the 1/8 latent grid and
@@ -541,6 +550,7 @@ PreparedInpaintAssets prepareInpaintAssets(
     height: height,
     originalWidth: originalWidth,
     originalHeight: originalHeight,
+    regionCoverage: regionCoverage,
     originalImageBytes: region==null?null:Uint8List.fromList(imageBytes),
     region: region,
     resized: resized,
@@ -652,8 +662,42 @@ Uint8List compositeInpaintResult(
   PreparedInpaintAssets prepared,
 ) {
   var generated = image_lib.decodeImage(generatedBytes, frame: 0);
+  if (generated == null) throw const FormatException('Could not decode inpaint response');
+  final region=prepared.region;
+  if (region!=null) {
+    final sourceImage=image_lib.decodeImage(prepared.originalImageBytes!,frame:0);
+    final coverage=prepared.regionCoverage;
+    if(sourceImage==null || coverage==null || coverage.length!=region.width*region.height) {
+      throw const FormatException('Incomplete focused inpaint canvas');
+    }
+    final output=sourceImage.convert(numChannels:4);
+    final channelMax=output.maxChannelValue;
+    // Resample the generated patch in premultiplied alpha; never resize or
+    // blend the original canvas. Exact zero coverage means no pixel write.
+    for(var y=0;y<region.height;y++){
+      for(var x=0;x<region.width;x++){
+        final weight=coverage[y*region.width+x]/255;
+        if(weight==0)continue;
+        final fx=((x+0.5)*generated.width/region.width-0.5).clamp(0.0,generated.width-1.0);
+        final fy=((y+0.5)*generated.height/region.height-0.5).clamp(0.0,generated.height-1.0);
+        final ix=fx.floor(),iy=fy.floor(),dx=fx-ix,dy=fy-iy;
+        final dest=output.getPixel(region.x+x,region.y+y);
+        var a=(1-weight)*dest.aNormalized;
+        var r=a*dest.rNormalized,g=a*dest.gNormalized,b=a*dest.bNormalized;
+        for(var j=0;j<2;j++)for(var i=0;i<2;i++){
+          final p=generated.getPixel(min(ix+i,generated.width-1),min(iy+j,generated.height-1));
+          final fraction=weight*(i==0?1-dx:dx)*(j==0?1-dy:dy)*p.aNormalized;
+          a+=fraction;r+=fraction*p.rNormalized;g+=fraction*p.gNormalized;b+=fraction*p.bNormalized;
+        }
+        output.setPixelRgba(region.x+x,region.y+y,a==0?0:(channelMax*r/a).round(),
+          a==0?0:(channelMax*g/a).round(),a==0?0:(channelMax*b/a).round(),(channelMax*a).round());
+      }
+    }
+    return _copyPngMetadataChunks(generatedBytes,Uint8List.fromList(image_lib.encodePng(output)));
+  }
+
   final source = image_lib.decodeImage(prepared.imageBytes);
-  if (generated == null || source == null) {
+  if (source == null) {
     throw const FormatException('Could not decode inpaint response');
   }
   if (generated.width != prepared.width ||
@@ -693,16 +737,7 @@ Uint8List compositeInpaintResult(
     }
   }
 
-  var output=composited;
-  final region=prepared.region;
-  if(region!=null){
-    final original=image_lib.decodeImage(prepared.originalImageBytes!);
-    if(original==null)throw const FormatException('Could not decode original canvas');
-    final patch=image_lib.copyResize(composited,width:region.width,height:region.height,interpolation:image_lib.Interpolation.cubic);
-    image_lib.compositeImage(original,patch,dstX:region.x,dstY:region.y);
-    output=original;
-  }
-  final encoded = Uint8List.fromList(image_lib.encodePng(output));
+  final encoded = Uint8List.fromList(image_lib.encodePng(composited));
   return _copyPngMetadataChunks(generatedBytes, encoded);
 }
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 import '../billing/anlas.dart';
@@ -47,6 +48,49 @@ class NovelAiAccountApi extends NaiApi {
   final FutureOr<http.Client> Function(AppSettings, Uri) clientFactory;
   final Set<http.Client> _clients = {};
   final _stationEncoder=StationVibeEncoder();
+
+  final _encodings = <String, Uint8List>{};
+  final _pendingEncodings = <String, Future<Uint8List>>{};
+  int _encodingBytes = 0;
+  String _encodingKey(NovelAiCredentialSnapshot account, String model, VibeTransferItem vibe) =>
+      sha256.convert(utf8.encode(jsonEncode([account.profile.id, account.profile.imageBaseUrl,
+        account.token, model, vibe.infoExtracted,
+        sha256.convert(base64Decode(vibe.base64.split(',').last)).toString()]))).toString();
+
+  @override
+  int countCachedVibes(String model, GenerateExtras extras) {
+    final account = accounts.active, refModel = naiReferenceModel(model);
+    return extras.vibeImages.where((v) {
+      if (v.matchingEncoding(refModel) != null) return true;
+      if (account == null || account.profile.stationPoints || v.base64.isEmpty) return false;
+      try { return _encodings.containsKey(_encodingKey(account, refModel, v)); }
+      on FormatException { return false; }
+    }).length;
+  }
+
+  Future<Uint8List> _accountEncoding(NovelAiCredentialSnapshot account, AppSettings frozen,
+      String model, VibeTransferItem vibe) async {
+    final key = _encodingKey(account, model, vibe);
+    final hit = _encodings.remove(key);
+    if (hit != null) return _encodings[key] = hit;
+    final active = _pendingEncodings[key];
+    if (active != null) return active;
+    Future<Uint8List> submit() async {
+      final bytes = await processingImageBytes(base64Decode(vibe.base64.split(',').last));
+      final response = await _post(account, frozen, '/ai/encode-vibe', {
+        'image':base64Encode(bytes), 'information_extracted':vibe.infoExtracted,'model':model});
+      _checkCancelled();
+      final result = response.bodyBytes;
+      while (_encodings.isNotEmpty && (_encodings.length >= 32 ||
+          _encodingBytes + result.length > 64 * 1024 * 1024)) {
+        _encodingBytes -= _encodings.remove(_encodings.keys.first)!.length;
+      }
+      _encodingBytes += result.length;
+      return _encodings[key] = result;
+    }
+    final task = _pendingEncodings[key] = submit();
+    try { return await task; } finally { _pendingEncodings.remove(key); }
+  }
 
   Future<http.Response> _stationEncodeTransport(NovelAiCredentialSnapshot snapshot,AppSettings frozen,http.Request req,Duration timeout) async {
     _checkCancelled();
@@ -120,6 +164,7 @@ class NovelAiAccountApi extends NaiApi {
     final station = snapshot.profile.stationPoints && request.url.origin == 'https://nai.langbai.cc';
     final sharedEncode = snapshot.profile.relay && request.method == 'POST' &&
         request.url.origin == 'https://nai.pkppkq.bond' && request.url == snapshot.imageRoute('/ai/encode-vibe');
+    final nativeEncode = request.method == 'POST' && request.url == snapshot.imageRoute('/ai/encode-vibe');
     const unknownEncoding = '氛围参考编码未收到确认（encode-vibe）。本次未继续生图、未自动重发；请先在拼车站查看任务和扣点记录。';
     final relayGenerate=snapshot.profile.relay && request.method=='POST' && request.url==snapshot.imageRoute('/ai/generate-image');
     final generation = station && request.method=='POST' && request.url==snapshot.imageRoute('/ai/generate-image');
@@ -133,8 +178,8 @@ class NovelAiAccountApi extends NaiApi {
         request: request,
         timeout: Duration(seconds: sharedEncode ? 600 : price ? 5 : readOnly ? 8 : 180),
         optionalDiagnosticBodies:relayGenerate ? const {404}:const {},
-        statusByteLimits:{if(relayGenerate)404:8192,if(generation)...{429:8192,503:8192}},
-        maxResponseBytes: sharedEncode ? 32 * 1024 * 1024 : price ? 16384 : readOnly ? 256 * 1024 : 128 * 1024 * 1024,
+        statusByteLimits:{if(nativeEncode)200:32*1024*1024,if(relayGenerate)404:8192,if(generation)...{429:8192,503:8192}},
+        maxResponseBytes: nativeEncode ? 32 * 1024 * 1024 : price ? 16384 : readOnly ? 256 * 1024 : 128 * 1024 * 1024,
         bodyStatuses: readOnly
             ? const {200}
             : {for (var status = 200; status < 300; status++) status, if(relayGenerate)404,if(generation)...[429,503]},
@@ -162,11 +207,15 @@ class NovelAiAccountApi extends NaiApi {
         throw NaiHttpException(response.statusCode,
             '${request.method} ${request.url.path} · HTTP ${response.statusCode}；未自动重试或回退');
       }
-      if (sharedEncode) {
+      if (nativeEncode) {
         final mime=(response.headers['content-type']??'').split(';').first.trim().toLowerCase();
         final bytes=response.bodyBytes;
-        if(response.statusCode!=200 || !{'application/octet-stream','application/binary'}.contains(mime) || bytes.isEmpty ||
-            RegExp(r'^\s*(?:<!doctype|<html|<\?xml|\{\s*"|\[\s*\{)',caseSensitive:false).hasMatch(utf8.decode(bytes.take(128).toList(),allowMalformed:true))) {
+        // Official and generic native relays may omit Content-Type. The shared
+        // gateway contract still requires an explicit binary response.
+        final validMime = const {'application/octet-stream','application/binary'}.contains(mime) ||
+            (!sharedEncode && (response.headers['content-type'] ?? '').trim().isEmpty);
+        if(response.statusCode!=200 || !validMime || bytes.isEmpty ||
+            RegExp(r'^\s*(?:<!doctype|<html|<\?xml|\{\s*["}]|\[\s*[\[{"\]0-9tfn-])',caseSensitive:false).hasMatch(utf8.decode(bytes.take(128).toList(),allowMalformed:true))) {
           throw const FormatException('中转站未返回有效的氛围编码（encode-vibe）；未继续生图。');
         }
       }
@@ -353,16 +402,12 @@ class NovelAiAccountApi extends NaiApi {
             encoded.add(vibe);
             continue;
           }
-          final bytes = await processingImageBytes(
-              base64Decode(vibe.base64.split(',').last));
           final encodedBytes = snapshot.profile.stationPoints
-              ? await _stationEncoder.encode(snapshot.token,referenceModel,bytes,vibe.infoExtracted,
+              ? await _stationEncoder.encode(snapshot.token,referenceModel,
+                  await processingImageBytes(base64Decode(vibe.base64.split(',').last)),vibe.infoExtracted,
                   (req,timeout)=>_stationEncodeTransport(snapshot,frozen,req,timeout),_checkCancelled)
-              : (await _post(snapshot, frozen, '/ai/encode-vibe', {
-            'image': base64Encode(bytes),
-            'information_extracted': vibe.infoExtracted,
-            'model': referenceModel
-          })).bodyBytes;
+              : await _accountEncoding(snapshot, frozen, referenceModel, vibe);
+          _checkCancelled();
           encoded.add(VibeTransferItem(
               base64: vibe.base64,
               infoExtracted: vibe.infoExtracted,

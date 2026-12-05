@@ -796,7 +796,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
   const {store:comicStore,snapshot:comicSnapshot}=useComicProject(scope);
   const project=comicSnapshot.project;
   const setProject=(value:TagComicProject|((p:TagComicProject)=>TagComicProject),options:{expectedRevision?:string;backup?:boolean}={})=>{
-    try{comicStore.update(p=>typeof value==='function'?value(p):value,options);projectRef.current=comicStore.getSnapshot().project;return true;}
+    try{comicStore.update(p=>typeof value==='function'?value(p):value,{expectedRevision:comicSnapshot.revision,...options});projectRef.current=comicStore.getSnapshot().project;return true;}
     catch(error){projectRef.current=comicStore.getSnapshot().project;setToast(error instanceof Error?error.message:String(error));return false;}
   };
   const [step, setStep] = useState<Step>("import");
@@ -1377,7 +1377,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
   async function startQueue(tasks: QueueTask[]) {
     try {
       comicQueue.launch(tasks,{
-        expectedRevision:comicStore.read().revision,
+        expectedRevision:comicSnapshot.revision,
         confirm:summary=>confirmAction(summary.imageProvider==='openai-images'?compatibleComicConfirmation(language,summary):summary.quote===null?copy("quoteFailed"):formatCopy("confirmGenerate",{count:summary.count,quote:summary.quote}),"请确认",undefined,summary.signal),
       });
       const result=await comicQueue.settled();
@@ -1443,7 +1443,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
               {copy("back")}
             </Button>
           )}
-          <Button variant="secondary" onClick={newProject}>
+          <Button variant="secondary" disabled={comicSnapshot.busy} onClick={newProject}>
             {copy("newProject")}
           </Button>
           <Button variant="secondary" onClick={exportProjectJson}>
@@ -1464,6 +1464,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
             type="button"
             className={clsx(step === key && "active")}
             aria-current={step===key?"step":undefined}
+            disabled={comicSnapshot.busy && key!=="generate"}
             onClick={() => setStep(key)}
           >
             <b>{index + 1}</b>
@@ -1478,7 +1479,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
        return replacePanels(lines.map((prompt,index)=>({title:`Page ${index+1}`,prompt})),expectedRevision,format);
       }}/></details>}
       {step === "import" && (
-        <section className="tag-comic-card tag-comic-import">
+        <section className="tag-comic-card tag-comic-import" inert={comicSnapshot.busy}>
           <div className="tag-comic-section-heading">
             <div>
               <h3>{copy("importHeading")}</h3>
@@ -1514,7 +1515,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
       )}
 
       {step === "global" && (
-        <section className="tag-comic-card">
+        <section className="tag-comic-card" inert={comicSnapshot.busy}>
           <div className="tag-comic-section-heading">
             <div>
               <h3>{copy("stepGlobal")}</h3>
@@ -1759,7 +1760,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
       )}
 
       {step === "panels" && (
-        <section className="tag-comic-card tag-comic-panels">
+        <section className="tag-comic-card tag-comic-panels" inert={comicSnapshot.busy}>
           {compatible && providerNotice}
           <div className="tag-comic-section-heading">
             <div>
@@ -2179,6 +2180,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
                             onDoubleClick={() =>
                               setPreview(candidate.outputUrl)
                             }
+                            disabled={comicSnapshot.busy}
                             title={copy("chooseMain")}
                           >
                             <img
@@ -2217,7 +2219,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
           </button>
         </div>
       )}
-      {showReferencePresets && (
+      {showReferencePresets && !comicSnapshot.busy && (
         <ReferencePresetManager
           modal
           allowedKinds={["precise"]}

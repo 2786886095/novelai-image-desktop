@@ -326,7 +326,6 @@ contextBridge.exposeInMainWorld("naiDesktop", {
   ) => ipcRenderer.invoke("online-gallery:cache-image", source, url, retentionDays, force),
   hasToken: () => ipcRenderer.invoke("nai:hasToken"),
   accountCached: () => ipcRenderer.invoke("nai:accountCached"),
-  storedToken: () => ipcRenderer.invoke("nai:storedToken"),
   verifyToken: (token: string) => ipcRenderer.invoke("nai:verify", token),
   clearToken: () => ipcRenderer.invoke("nai:clearToken"),
   quoteAnlas: (request: AnlasQuoteRequest) =>

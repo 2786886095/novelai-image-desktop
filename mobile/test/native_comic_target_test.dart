@@ -111,8 +111,7 @@ AppState _app() => AppState()
       proxyForAi: true,
       proxyForUpdate: true,
       proxyForTranslate: true,
-      proxyForMcp: true,
-      allowCustomEndpointFallback: false);
+      proxyForMcp: true);
 
 Future<void> _mount(WidgetTester tester, AppState app, Widget child) async {
   await tester.pumpWidget(ChangeNotifierProvider.value(

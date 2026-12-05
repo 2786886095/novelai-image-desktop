@@ -105,7 +105,7 @@ class AgentBackupTools {
         'action': 'restore',
         '备份': p.basename(check['file']),
         'categories': check['categories'],
-        '说明': '先保存恢复前备份。所选配置覆盖，已有素材合并保留。'
+        '说明': '先保存恢复前备份。所选配置覆盖，已有素材合并保留；已有批量工程不替换。'
       };
     }
     return {...args, '说明': '备份保存在本机；选择 API 凭据分类时文件会包含密钥，不上传。'};
@@ -197,7 +197,8 @@ class AgentBackupTools {
         'categories': categories,
         'availableCategories': info.categories.map((x) => x.toJson()).toList(),
         'expiresInSeconds': 600,
-        'conflictPolicy': '已有素材合并保留，冲突重命名；所选配置覆盖；设备路径保留；现有酒馆工作区不覆盖。',
+        'batchProjectConflict': info.batchConflict,
+        'conflictPolicy': '已有批量重绘工程保留，Agent 不替换；已有素材合并保留，冲突重命名；所选配置覆盖；设备路径保留；现有酒馆工作区不覆盖。',
         'next': '调用 restore 并传 inspectionId，在 Agent 内确认。'
       };
     }
@@ -225,6 +226,7 @@ class AgentBackupTools {
       'imported': result.imported,
       'skipped': result.skipped,
       'renamed': result.renamed,
+      'batchProject': result.batchProject.name,
       'rescueBackupPath': result.rescueBackupPath,
       'retainedNativeArchives': result.retainedNativeArchives,
       'refreshed': refreshed,

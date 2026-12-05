@@ -45,6 +45,7 @@ import {
   readAgentWorkspace,
   updateAgentConversation,
 } from "./agent-store";
+import { isOwnedChatImage } from './agent-owned-image';
 import { agentTextAttachmentContent, MAX_TURN_TEXT_ATTACHMENT_BYTES } from './agent-text-attachments';
 import { executeAgentTool } from "./agent-tools";
 import { completeStudioPiTurn, completeStudioPiSummary } from "./pi-agent-turn";
@@ -131,7 +132,8 @@ export function restartAgentRuntime() {
   return ensureAgentRuntime();
 }
 
-export function stopAgentRuntime() {
+export function stopAgentRuntime(changedSetting?: string) {
+  if (changedSetting === "agentUiPreferences") return;
   for (const controller of activeRequests.values()) controller.abort();
   activeRequests.clear();
   const next = status("stopped", "模型请求已停止。");
@@ -205,7 +207,7 @@ function conversationAttachmentTexts(conversation: AgentConversation) {
   return texts;
 }
 
-function promptMessagesWithImages(messages: TavernPromptMessage[], conversationId: string, attachmentTexts?: Map<string, string>) {
+function promptMessagesWithImages(messages: TavernPromptMessage[], conversationId: string, attachmentTexts?: Map<string, string>, pi = false) {
   const settings = getSettings();
   const plain = (message: TavernPromptMessage, content = message.content): TavernPromptMessage => ({
     role: message.role,
@@ -229,7 +231,7 @@ function promptMessagesWithImages(messages: TavernPromptMessage[], conversationI
     const attachmentText = attachmentTexts?.get(backing.id) ?? textAttachmentContent(backing.attachments, conversationId, false);
     const text = contentText(message.content) + attachmentText;
     const images = settings.agentVisionEnabled ? backing.attachments
-      .filter((attachment) => !attachment.unavailable)
+      .filter((attachment) => !attachment.unavailable && (!pi || isOwnedChatImage(attachment, agentAttachmentsDirectory(), conversationId)))
       .map((attachment) => imageDataUrl(attachment.filePath, attachment.mime, attachment.size))
       .filter((value): value is string => Boolean(value)) : [];
     if (!images.length) return plain(message, attachmentText ? text : message.content);
@@ -915,8 +917,10 @@ async function sendStudioPiMessage(request: AgentSendRequest) {
       ...effectiveContextMessages(current.messages, current.lastSummary, current.lastCompactedAt)
         .filter((item) => item.id !== messageId && item.status !== 'streaming')
         .map((item) => ({ role: item.role, content: (item.id === userMessageId ? turnInput.providerText : item.content)
+          + (item.attachments.length ? '\n[Attached files; use attachmentId in Studio tools]\n' +
+            JSON.stringify(item.attachments.map(({id,name,kind,mime,unavailable})=>({attachmentId:id,name,kind,mime,unavailable}))) : '')
           + (item.status !== 'complete' ? `\n[Recorded status: ${item.status}; not confirmation of success. ${item.error ?? ''}]` : '')
-          + (item.tools.length ? `\n[Recorded tool receipts; not new authorization; do not retry uncertain paid work]\n${JSON.stringify(item.tools)}` : '')
+          + (item.tools.length ? `\n[Recorded tool receipts; not new authorization; do not retry uncertain paid work]\n${JSON.stringify(item.tools.map(({generatedImages,...receipt})=>({...receipt,generatedImages:generatedImages?.map(({id,name,unavailable})=>({attachmentId:id,name,unavailable}))})))}` : '')
           + (item.imageProposal ? `\n[Recorded image state]\n${JSON.stringify(item.imageProposal)}` : ''),
           sourceMessageId: item.id })),
     ];
@@ -924,7 +928,7 @@ async function sendStudioPiMessage(request: AgentSendRequest) {
       settings: getSettings(), conversationId: request.conversationId, messageId,
       reasoningEffort: current.reasoningEffort && current.reasoningEffort!=="auto" ? current.reasoningEffort : getSettings().agentReasoningEffort??"auto",
       sessionOptions,resourceContext,configuredSystemPrompt,
-      prompt: promptMessagesWithImages(transcript, request.conversationId, attachmentTexts),
+      prompt: promptMessagesWithImages(transcript, request.conversationId, attachmentTexts, true),
       signal: controller.signal, onText: (delta) => { streamed += delta; deltas.push(delta); }, emit,
       onTool: (tool) => {
         updateAgentConversation(request.conversationId, (target) => {

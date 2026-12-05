@@ -12,7 +12,7 @@ export function TranslationPreview({currentValue,context,language,onApply,onClos
  const [session]=useState(()=>new TranslationSession(currentValue,target,(source,to,from)=>window.naiDesktop.translate(source,to,from),settings?.translateRealtime===true,sourcePreference));
  const state=useSyncExternalStore(session.subscribe,()=>session.snapshot,()=>session.snapshot);
  const [saving,setSaving]=useState(false),[notice,setNotice]=useState(''),[localError,setLocalError]=useState('');
- const dialog=useRef<HTMLElement>(null),closed=useRef(false),close=useRef(onClose),apply=useRef(onApply);close.current=saving?()=>{}:onClose;apply.current=onApply;
+ const dialog=useRef<HTMLElement>(null),closed=useRef(false),close=useRef(onClose);close.current=saving?()=>{}:onClose;
  const originalChanged=currentValue!==origin.current.source||context!==origin.current.context;
  const canApply=state.valid&&!!state.result.trim()&&!state.busy&&!state.composing&&!saving&&!originalChanged;
  useEffect(()=>{closed.current=false;session.start();return()=>{closed.current=true;session.dispose();};},[session]);
@@ -42,23 +42,14 @@ export function TranslationPreview({currentValue,context,language,onApply,onClos
   catch(e){if(!closed.current)setLocalError(e instanceof Error?e.message:text.failed);}
   finally{if(!closed.current)setSaving(false);}
  }
- async function applyTranslation(){
+ function applyTranslation(){
   if(!canApply)return;
-  const result=state.result,from=state.target,to=session.swapSource||state.target;
-  const previousFrom=sourcePreference,previousTo=preference;
-  // Freeze the draft while saving the next opening's direction. Never apply on a failed save.
-  setSaving(true);setLocalError('');session.setComposing(true);
   try{
-   await window.naiDesktop.setSetting('translateSourceLanguage',session.swapSource?from:'auto');
-   await window.naiDesktop.setSetting('translateTargetLanguage',to);
-   await useAppStore.getState().refreshSettings();
-   if(closed.current)return;
-   if(!apply.current(result,origin.current.source,origin.current.context))throw Error(text.stale);
+   if(!onApply(state.result,origin.current.source,origin.current.context)){setLocalError(text.stale);return;}
    onClose();
   }catch(e){
-   try{await window.naiDesktop.setSetting('translateSourceLanguage',previousFrom);await window.naiDesktop.setSetting('translateTargetLanguage',previousTo);await useAppStore.getState().refreshSettings();}catch{/* Surface the original failed save; never write the parent prompt. */}
-   if(!closed.current)setLocalError(e instanceof Error?e.message:text.failed);
-  }finally{if(!closed.current){session.setComposing(false,false);setSaving(false);}}
+   setLocalError(e instanceof Error?e.message:text.failed);
+  }
  }
  async function copy(){
   try{await navigator.clipboard.writeText(state.result);if(!closed.current)setNotice(text.copied);}

@@ -83,7 +83,9 @@ export async function prepareGooglePromptTranslation(text: string,
       const translated:string[]=[];
       for(let i=0;i<values.length;i++) {
         const lines=values[i].trim().split(/\r?\n/).map(s=>s.trim());
-        if(lines.length!==batches[i].length || lines.some(s=>!s||/::|[{},，\[\]|]/.test(s))) {
+        // Newlines align replies to terms. A comma inside a clause is punctuation;
+        // empty comma fragments and provider-added prompt controls are not.
+        if(lines.length!==batches[i].length || lines.some(s=>/::|[{}\[\]|\r]/.test(s)||s.split(/[,，]/).some(part=>!part.trim()))) {
           throw Error('谷歌翻译标签结果错位，未应用译文。');
         }
         translated.push(...lines);

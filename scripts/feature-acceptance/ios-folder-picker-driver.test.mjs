@@ -422,9 +422,10 @@ test('committed folder tap requires a unique scoped nonce cell, a gone editor, a
  const s=swiftSource();const cell=s.split('private func committedFolderCell(')[1].split('private func tap(')[0];
  for(const marker of ['observedPickerFileView(app, app.frame)','label == %@ OR identifier == %@ OR label BEGINSWITH %@','folder + ","','files.cells.containing(.staticText, identifier: folder)','cells.count <= 1','usable(cell, app.frame)'])assert(cell.includes(marker),marker);
  const flow=s.split('let createDeadline = Date().addingTimeInterval(10)')[1].split('capture("exact-nonce-folder-open')[0];
- const markers=['var openedCell = false','suspendPickerPoll(0.4)','while try currentNavigationTitle(app, expectedFolder: folder) != folder','if !openedCell {','app.textViews.matching(identifier: "DOC.inlineRenameField").firstMatch.exists','if !editing','providerLabels.contains(title)','try committedFolderCell(app, folder)','try tap(item, "open-created-exact-nonce-folder", before: createDeadline)','openedCell = true'];let last=-1;
+ const markers=['var openedCell = false','suspendPickerPoll(0.4)','while try currentNavigationTitle(app, expectedFolder: folder) != folder','if !openedCell {','app.textViews.matching(identifier: "DOC.inlineRenameField").firstMatch.exists','if !editing','try committedFolderCell(app, folder)','try tap(item, "open-created-exact-nonce-folder", before: createDeadline)','openedCell = true'];let last=-1;
  for(const marker of markers){const i=flow.indexOf(marker);assert(i>last,marker);last=i}
- assert.equal((flow.match(/try tap\(/g)??[]).length,1);assert(!s.includes('.coordinate('));assert(!s.includes('finishInlineNameViaOwnedIcon'));
+ assert.equal((flow.match(/try tap\(/g)??[]).length,2);
+ for(const marker of ['!finishedInline','witness.field.value as? String == folder','containing(editor)','owners.count == 1','icons.count == 1','finishedInline = true','commit-owned-inline-folder'])assert(flow.includes(marker),marker);assert.equal((s.match(/\.coordinate\(/g)??[]).length,1);assert(flow.includes('if !obscured, icon.frame == frame, witness.field.value as? String == folder'));assert(!s.includes('finishInlineNameViaOwnedIcon'));
  assert(flow.lastIndexOf('guard Date() < createDeadline')>last);
 });
 test('real folder flow does not navigate out of local provider or warm search before creating the nonce folder',()=>{

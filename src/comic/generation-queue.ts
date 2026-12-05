@@ -58,34 +58,56 @@ export function createComicGenerationQueue(deps:ComicQueueDependencies){
   const signal=stopSignal.signal;
   return new Promise((resolve,reject)=>{const abort=()=>reject(signal.reason);signal.addEventListener('abort',abort,{once:true});pending.then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));if(signal.aborted)abort();});
  }
- async function execute(tasks:PreparedComicTask[],revision:string,confirm:(summary:{count:number;quote:number|null;signal:AbortSignal;imageProvider?:ComicImageService["provider"];model?:string;size?:string})=>Promise<boolean>){
+ async function execute(tasks:PreparedComicTask[],approvedVersion:number,confirm:(summary:{count:number;quote:number|null;signal:AbortSignal;imageProvider?:ComicImageService["provider"];model?:string;size?:string})=>Promise<boolean>){
+  // Editor/import revisions exclude this run's own candidate/status/fee writes.
+  function requireApprovedProject(){
+   const snapshot=deps.store.read(); // also detects storage imports from another view
+   if(!snapshot.busy||deps.store.editVersion!==approvedVersion)throw Error('漫画工程已变化，后续任务未提交；请重新核对并发起');
+  }
   try{
    const service=deps.prepareService?await cancellable(deps.prepareService(tasks.map(t=>t.request))):undefined;
    if(!service&&!await cancellable(deps.hasToken()))throw Error('请先配置 NovelAI Token');if(cancelled)return;
    if(service)for(const task of tasks)task.request.imageServiceBinding=service.binding;
    const quote=await cancellable(deps.quote(tasks,service));if(cancelled)return;
    if(quote!==null&&(!Number.isFinite(quote)||quote<0))throw Error('漫画费用估算无效');
+   requireApprovedProject();
    publish({phase:'confirming'});const approved=await cancellable(confirm({count:tasks.length,quote,signal:stopSignal.signal,...(service?{imageProvider:service.provider,model:service.model,size:service.size}:{})}));if(!approved){cancelled=true;return;}if(cancelled)return;
-   if(deps.store.read().revision!==revision)throw Error('确认期间漫画工程已变化，未开始生成；请重新发起');
+   requireApprovedProject();
    publish({phase:'running'});let historyGroupId=tasks[0].request.historyGroupId;
    for(const task of tasks){
     if(cancelled)break;
     const request={...task.request,historyGroupId,runId:state.id!};
-    deps.store.update(p=>{if(p.id!==request.projectId||!p.panels.some(x=>x.id===request.panelId))throw Error('漫画工程或分镜已变化，后续任务未提交');return {...p,panels:p.panels.map(x=>x.id===request.panelId?{...x,status:'generating',error:undefined}:x)};});
-    publish({inFlightPanelId:request.panelId});inFlight=true;
+    requireApprovedProject();
+    publish({inFlightPanelId:request.panelId});
+    requireApprovedProject();
+    if(cancelled)break;
+    deps.store.updateQueueResult(p=>{if(p.id!==request.projectId||!p.panels.some(x=>x.id===request.panelId))throw Error('漫画工程或分镜已变化，后续任务未提交');return {...p,panels:p.panels.map(x=>x.id===request.panelId?{...x,status:'generating',error:undefined}:x)};});
+    requireApprovedProject(); // last synchronous check before the paid IPC
+    if(cancelled){
+     commitComicCandidateResult(deps.store,request.projectId,request.panelId,{ok:false,items:[],message:''},true);
+     break;
+    }
+    inFlight=true;
     let result:GenerateResult;
     try{result=await deps.generate(request);}
     catch(e){result={ok:false,items:[],message:e instanceof Error?e.message:String(e)};}
     finally{inFlight=false;}
     // Backend images are retained in native history even if project persistence fails.
-    const group=commitComicCandidateResult(deps.store,request.projectId,request.panelId,result,cancelled);historyGroupId=group??historyGroupId;
+    const group=commitComicCandidateResult(deps.store,request.projectId,request.panelId,result,cancelled,current=>{
+     if(deps.store.editVersion===approvedVersion)return;
+     const panel=current.panels.find(p=>p.id===request.panelId);
+     // An unrelated waiting-panel edit must not discard an unchanged panel's
+     // result. Compare its effective inputs, not queue-owned routing metadata.
+     const live=panel&&buildTagComicGenerateRequest(current,panel);
+     if(!live||JSON.stringify({...live,historyGroupId:task.request.historyGroupId,imageServiceBinding:task.request.imageServiceBinding})!==JSON.stringify(task.request))
+      throw Error('在途分镜已变化；生成结果请在历史中查看，后续任务未提交');
+    });
+    historyGroupId=group??historyGroupId;
     publish({done:state.done+1,inFlightPanelId:null});
     if(deps.afterSaved&&result.items.length){await deps.afterSaved(request,result);}
    }
   }catch(e){
    if(e!==stopSignal.signal.reason||!cancelled){
-    const panelId=state.inFlightPanelId;
-    if(panelId){try{commitComicCandidateResult(deps.store,state.projectId!,panelId,{ok:false,items:[],message:e instanceof Error?e.message:String(e)},cancelled);}catch{/* Original error remains; saved outputs still belong to native history. */}}
     publishFailure(e);
    }
    return;
@@ -118,9 +140,10 @@ export function createComicGenerationQueue(deps:ComicQueueDependencies){
    if(before.revision!==options.expectedRevision)throw Error('漫画工程已变化，请重新读取');
    const prepared=prepareComicTasks(before.project,tasks),id=options.runId??crypto.randomUUID();
    if(!/^[a-zA-Z0-9_-]{1,160}$/.test(id)||id===state.id)throw Error('漫画任务标识无效或已经使用');
+   const approvedVersion=deps.store.editVersion;cancelled=false;stopSignal=new AbortController();
    publish({id,projectId:before.project.id,phase:'preparing',total:prepared.length,done:0,error:null,inFlightPanelId:null});
-   cancelled=false;stopSignal=new AbortController();deps.store.setBusy(true);const revision=deps.store.read().revision;
-   work=execute(prepared,revision,options.confirm);return {id,queued:true,total:prepared.length};
+   deps.store.setBusy(true);
+   work=execute(prepared,approvedVersion,options.confirm);return {id,queued:true,total:prepared.length};
   },
   async stop(runId?:string){
    if(runId!==undefined&&runId!==state.id)throw Error('漫画任务已变化，请读取当前 runId');

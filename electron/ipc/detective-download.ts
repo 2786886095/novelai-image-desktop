@@ -1,3 +1,4 @@
+import { detectiveWorkspaceBusy } from "./portable-projects";
 import { app, dialog } from "electron";
 import fs from "node:fs";
 import path from "node:path";
@@ -126,11 +127,7 @@ export function detectiveDownloadStart() {
   if (job) return detectiveDownloadStatus();
   if (detectiveRuntimeChecking()) throw Error('请等待模型与运行环境校验完成。');
   if (process.platform !== "win32" || process.arch !== "x64") throw new Error("此运行包支持 Windows x64");
-  let current=readDetectiveConfig();
-  if (typeof current.pid === "number") {
-    let running = false; try { process.kill(current.pid, 0); running = true; } catch { /* finished */ }
-    if (running) throw new Error("请先停止画风迭代，再安装环境");
-  }
+  if (detectiveWorkspaceBusy()) throw new Error("请先停止画风迭代，再安装环境");
   controller = new AbortController(); const signal = controller.signal, root = directory();
   const chosen = packages(), variant = chosenVariant();
   state=currentState();Object.assign(state,{ stage: "downloading", file: "", downloaded: 0, bytesPerSecond: 0, message: "", error: undefined });
@@ -152,7 +149,7 @@ export function detectiveDownloadStart() {
     if(verified.state!=='passed')throw downloadError(verified.message??'Model verification failed', "RUNTIME_CHECK_FAILED");
     signal.throwIfAborted();
     // Re-read to preserve any new user settings made while downloading.
-    current=readDetectiveConfig();
+    const current=readDetectiveConfig();
     const next=updateDetectiveProfile(current,variant,{python,assets});
     saveDetectiveConfig({...next,...(next.selectedVariant===variant?{python,assets,variant}:{})});
     state.stage = "complete"; state.message = "运行环境与模型校验通过，已切换到新版资源。原图片与历史记录保留。";

@@ -1,7 +1,7 @@
 import {promptMetrics} from '../../shared/v5-prompt-options';
 import {v5Text} from './v5-copy';
 import {StoryboardReview} from './StoryboardReview';
-import {parseV5Storyboard,type V5Storyboard} from './v5-storyboard';
+import {parseV5Storyboard,readStoryboardDraft,type V5Storyboard} from './v5-storyboard';
 import {useEffect,useId,useRef,useState} from 'react';
 import {Button,SelectMenu} from '../components/ui';
 import {Icon} from '../components/icons';
@@ -28,14 +28,14 @@ export function readComicComposerDraft(storage:Pick<Storage,'getItem'>,key:strin
  try {
   const raw=storage.getItem(key);if(raw===null)return {draft:emptyComicComposerDraft(input),corrupt:false};
   const v=JSON.parse(raw);if(!v||v.schema!==1||typeof v.input!=='string'||!['jp-page','single-panel'].includes(v.format)||!['recommend','manual'].includes(v.countMode)||typeof v.pages!=='string'||typeof v.result!=='string'||typeof v.notes!=='string'||v.input.length>MAX_COMIC_INPUT_CHARS||v.result.length>1000000)throw Error('invalid draft');
-  let board:V5Storyboard|undefined;if(v.storyboard)try{board=parseV5Storyboard(JSON.stringify(v.storyboard),Number(v.pages),v.format==='single-panel');}catch{/* Keep input and old prompts when a saved storyboard is invalid. */}
-  return {draft:{...emptyComicComposerDraft(),storyboard:board,boardStamp:typeof v.boardStamp==='string'?v.boardStamp:'',pageStamps:Array.isArray(v.pageStamps)?v.pageStamps.filter((x:unknown)=>typeof x==='string'):[],color:v.color==='mono'?'mono':'color',input:v.input,format:v.format,countMode:v.countMode,pages:v.pages,result:v.result,notes:v.notes,completedPages:Number.isSafeInteger(v.completedPages)&&v.completedPages>=0&&v.completedPages<=MAX_COMIC_TOTAL_PAGES?v.completedPages:0,reason:typeof v.reason==='string'?v.reason:'',beats:Array.isArray(v.beats)?v.beats.filter((x:unknown)=>typeof x==='string'):[],resultContext:typeof v.resultContext==='string'?v.resultContext:'',templateRevision:typeof v.templateRevision==='string'?v.templateRevision:'',recommendationContext:typeof v.recommendationContext==='string'?v.recommendationContext:''},corrupt:false};
+  let board:V5Storyboard|undefined,corruptBoard=false;if(v.storyboard)try{board=readStoryboardDraft(JSON.stringify(v.storyboard));}catch{corruptBoard=true;}
+  return {draft:{...emptyComicComposerDraft(),storyboard:board,boardStamp:typeof v.boardStamp==='string'?v.boardStamp:'',pageStamps:Array.isArray(v.pageStamps)?v.pageStamps.filter((x:unknown)=>typeof x==='string'):[],color:v.color==='mono'?'mono':'color',input:v.input,format:v.format,countMode:v.countMode,pages:v.pages,result:v.result,notes:v.notes,completedPages:Number.isSafeInteger(v.completedPages)&&v.completedPages>=0&&v.completedPages<=MAX_COMIC_TOTAL_PAGES?v.completedPages:0,reason:typeof v.reason==='string'?v.reason:'',beats:Array.isArray(v.beats)?v.beats.filter((x:unknown)=>typeof x==='string'):[],resultContext:typeof v.resultContext==='string'?v.resultContext:'',templateRevision:typeof v.templateRevision==='string'?v.templateRevision:'',recommendationContext:typeof v.recommendationContext==='string'?v.recommendationContext:''},corrupt:corruptBoard};
  } catch {return {draft:emptyComicComposerDraft(input),corrupt:true};}
 }
 export function comicComposerSettingsContext(settings:unknown){const s=(settings??{}) as Record<string,unknown>;return JSON.stringify([s.convertApiUrl??null,s.convertApiModel??null]);}
 export function comicComposerContext(draft:ComicComposerDraft,templateRevision:string,settings:unknown){return JSON.stringify([draft.input,draft.format,draft.pages,templateRevision,comicComposerSettingsContext(settings)]);}
 function boardContext(d:ComicComposerDraft,revision:string,settings:unknown){return JSON.stringify([comicComposerContext(d,revision,settings),d.color??'color']);}
-function pagePayload(board:V5Storyboard,i:number){return JSON.stringify({characters:board.characters,pageNumber:i+1,page:board.pages[i]});}
+function pagePayload(board:V5Storyboard,i:number){return JSON.stringify({characters:board.characters,pageNumber:i+1,page:{...board.pages[i],panels:board.pages[i].panels.map(p=>({...p,dialogue:p.dialogue.filter(line=>line.trim()!=='')}))}});}
 function recommendationContext(draft:ComicComposerDraft,revision:string,settings:unknown){return JSON.stringify([draft.input,draft.format,revision,comicComposerSettingsContext(settings)]);}
 export function comicComposerPageLines(value:string){return value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);}
 
@@ -47,6 +47,7 @@ export function ComicPromptComposer({initialInput='',draftKey=JAPANESE_COMIC_DRA
  const [library,setLibrary]=useState<TemplateLibraryState|null>(null),libraryRef=useRef<TemplateLibraryState|null>(null);
  const [message,setMessage]=useState(''),[persistError,setPersistError]=useState(loaded.corrupt?text.storageCorrupt:'');
  const [busy,setBusy]=useState(false),[importing,setImporting]=useState(false),[unused,setUnused]=useState<ComicPromptResult|null>(null);
+ const disabledRef=useRef(disabled);disabledRef.current=disabled;
  const active=useRef<ActiveRequest|null>(null),mounted=useRef(true);
  const update=(patch:Partial<ComicComposerDraft>)=>{const next={...draftRef.current,...patch};draftRef.current=next;setDraft(next);};
  function selected(state:TemplateLibraryState,format:ComicPromptFormat=draftRef.current.format){return resolveTemplateSlot(`comic.${format}`,state);}
@@ -61,12 +62,13 @@ export function ComicPromptComposer({initialInput='',draftKey=JAPANESE_COMIC_DRA
  const parsed=validPages?parseComicPromptPages(draft.result,total):undefined;
  const boardCurrent=!!(meta&&draft.storyboard&&draft.boardStamp===boardContext(draft,meta.revision,settings));
  const pagesApproved=!draft.storyboard||(boardCurrent&&draft.storyboard.pages.every((_,i)=>draft.pageStamps?.[i]===pagePayload(draft.storyboard!,i)));
- const canApply=pagesApproved&&contextMatches&&parsed?.countStatus==='exact'&&actualLines.length===total&&!busy&&!disabled&&!library?.readOnly;
+ const canApply=!loaded.corrupt&&pagesApproved&&contextMatches&&parsed?.countStatus==='exact'&&actualLines.length===total&&!busy&&!disabled&&!library?.readOnly;
  const canNext=contextMatches&&draft.completedPages>0&&draft.completedPages<total&&actualLines.length===draft.completedPages;
  async function request(action:ComicPromptRequest['action'],nextBatch=false,replacePage?:number,balloon?:[number,number,number]){
   if(disabled||active.current)return;
   const source={...draftRef.current};if(!source.input.trim()){setMessage(text.missingInput);return;}
   const pageCount=Number(source.pages);if(!Number.isInteger(pageCount)||pageCount<1||pageCount>MAX_COMIC_TOTAL_PAGES){setMessage(text.invalidPages);return;}
+  const settingsAtClick=useAppStore.getState().settings;
   const requestId=globalThis.crypto?.randomUUID?.()??`comic-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const record:ActiveRequest={id:requestId,stamp:'',output:source.result,credential:String(useAppStore.getState().settings?.convertApiKey??''),draft:source,request:{requestId,action,format:source.format,input:source.input}};
   active.current=record;setBusy(true);setMessage(text.working);setUnused(null);
@@ -74,7 +76,12 @@ export function ComicPromptComposer({initialInput='',draftKey=JAPANESE_COMIC_DRA
   try{
    const before=await loadLibrary();if(active.current!==record)return;if(before.readOnly)throw Error(text.libraryError);const template=selected(before,source.format);
    if(action==='generate'&&source.countMode==='recommend'&&source.recommendationContext!==recommendationContext(source,template.revision,useAppStore.getState().settings)){setMessage(text.recommendHint);return;}
-   record.stamp=comicComposerContext(source,template.revision,useAppStore.getState().settings);
+   record.stamp=comicComposerContext(source,template.revision,settingsAtClick);
+   const isStale=(revision:string)=>{
+    const now=draftRef.current,settings=useAppStore.getState().settings;
+    return disabledRef.current||now.storyboard!==source.storyboard||now.color!==source.color||now.countMode!==source.countMode||
+     record.stamp!==comicComposerContext(now,revision,settings)||now.result!==record.output||record.credential!==String(settings?.convertApiKey??'');
+   };
    const board=source.storyboard,stamp=boardContext(source,template.revision,useAppStore.getState().settings);
    if(action==='shorten'&&(!board||!balloon||source.boardStamp!==stamp))throw Error(text.stale);
    if(action==='generate'&&(!board||source.boardStamp!==stamp)){throw Error('剧本或设置已改变，请重新生成和审阅分镜');}
@@ -88,11 +95,11 @@ export function ComicPromptComposer({initialInput='',draftKey=JAPANESE_COMIC_DRA
    const pages=1;record.id=requestId+'-'+batchFrom;
    record.request={...record.request,requestId:record.id,input:action==='shorten'?board!.pages[balloon![0]].panels[balloon![1]].dialogue[balloon![2]]:source.input,color:source.color??'color',totalPages:pageCount,templateRevision:template.revision,...(action==='generate'?{pages,batchFrom,approvedPage:pagePayload(board!,batchFrom-1)}:{})};
    if(action==='generate')setMessage('正在编译第 '+batchFrom+' / '+pageCount+' 页');
+   if(isStale(template.revision)){setMessage(text.stale);return;}
    const result=await window.naiDesktop.comicPrompt(record.request);received=result;if(active.current!==record||!mounted.current)return;
    const after=await loadLibrary();if(active.current!==record||!mounted.current)return;
-   const currentTemplate=selected(after,source.format),now=draftRef.current;
-   const stale=now.storyboard!==source.storyboard||now.color!==source.color||after.readOnly||now.countMode!==source.countMode||record.stamp!==comicComposerContext(now,currentTemplate.revision,useAppStore.getState().settings)||now.result!==record.output||record.credential!==String(useAppStore.getState().settings?.convertApiKey??'');
-   if(stale){setUnused(result);setMessage(text.stale);return;}
+   const currentTemplate=selected(after,source.format);
+   if(after.readOnly||isStale(currentTemplate.revision)){setUnused(result);setMessage(text.stale);return;}
    if(!result.ok){setUnused(result);setMessage(result.message||text.failed);return;}
    if(action==='recommend'){
     if(typeof result.pages!=='number'||!Number.isInteger(result.pages)||result.pages<1||result.pages>MAX_COMIC_TOTAL_PAGES||!result.reason){setUnused(result);setMessage(text.failed);return;}

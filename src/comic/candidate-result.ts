@@ -1,11 +1,12 @@
-import type {GenerateResult, TagComicCandidate} from '../types';
+import type {GenerateResult, TagComicCandidate, TagComicProject} from '../types';
 import type {ComicProjectStore} from './project-store';
 
 /** Commit real backend results before any UI/account refresh, including partial success. */
-export function commitComicCandidateResult(store:ComicProjectStore, projectId:string, panelId:string, result:GenerateResult, cancelled=false){
+export function commitComicCandidateResult(store:ComicProjectStore, projectId:string, panelId:string, result:GenerateResult, cancelled=false, checkTarget?:(project:TagComicProject)=>void){
  const items=result.items;
  const failed=!result.ok||!items.length;
- store.update(project=>{
+ store.updateQueueResult(project=>{
+  checkTarget?.(project);
   if(project.id!==projectId||!project.panels.some(p=>p.id===panelId))throw Error('漫画工程或分镜已变化；生成图片仍保留在历史记录中');
   return {...project,historyGroupId:items[0]?.groupId??project.historyGroupId,panels:project.panels.map(panel=>{
    if(panel.id!==panelId)return panel;

@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {gzipSync} from 'node:zlib';
+import sharp from 'sharp';
 import {PNG} from 'pngjs';
 import {describe, expect, it} from 'vitest';
 import {removePngGenerationMetadata, removePngMetadataChunks} from './png-privacy';
-import {copyPngMetadataChunks, prepareImageBufferForSave} from './nai';
+import {copyPngMetadataChunks, encodeImageForSave, prepareImageBufferForSave} from './nai';
 import {readPngStealthMetadata} from '../../src/png-metadata-codecs';
 
 function chunk(type: string, data = Buffer.alloc(0)) {
@@ -77,6 +78,7 @@ describe('PNG save privacy', () => {
     for (let i = 0; i < before.length; i++) {
       highDelta = Math.max(highDelta, Math.abs((before[i] >>> 8) - (after[i] >>> 8)));
       roundedDelta = Math.max(roundedDelta, Math.abs(Math.round(before[i] / 257) - Math.round(after[i] / 257)));
+      if (i % 4 === 3 && before[i] >= 65535-257) { expect(after[i]).toBe(65535); continue; }
       if ((after[i] & 1) || ((after[i] >>> 8) & 1) || (Math.round(after[i] / 257) & 1)) remainingCarrier++;
     }
     expect({highDelta, roundedDelta, remainingCarrier}).toEqual({highDelta: 1, roundedDelta: 1, remainingCarrier: 0});
@@ -97,7 +99,7 @@ describe('PNG save privacy', () => {
     const input = Buffer.concat([plain.subarray(0, 33), text, plain.subarray(33)]);
     const output = prepareImageBufferForSave(input, false);
     expect(idats(output)).not.toEqual(idats(input));
-    expect(PNG.sync.read(output).data).toEqual(Buffer.from(image.data.map(value => value & 254)));
+    expect(PNG.sync.read(output).data).toEqual(Buffer.from(image.data.map((value,i) => i%4===3 && value>=254 ? 255 : value & 254)));
     expect(prepareImageBufferForSave(plain, false)).not.toBe(plain);
   });
   it('does not scrub stealth during metadata-preserving compositing', () => {
@@ -156,6 +158,22 @@ describe('PNG save privacy', () => {
     for (let i = 0; i < raw.data.length; i++) if (i % 4 !== 3 && (Math.abs(raw.data[i] - output.data[i]) > 1 || output.data[i] & 1)) rgbChanges++;
     expect(rgbChanges).toBe(0);
     expect(readPngStealthMetadata(prepareImageBufferForSave(input, false))).toEqual({});
+  });
+  it.each(['jpeg','webp'] as const)('privacy save decodes %s and removes EXIF', async format=>{
+    const photo = await sharp({create:{width:12,height:8,channels:3,background:'red'}})
+      .withExif({IFD0:{Artist:'PRIVATE-FIXTURE'}})[format]().toBuffer();
+    expect((await sharp(photo).metadata()).exif).toBeDefined();
+    const result=await encodeImageForSave(photo,false,'png');
+    const meta=await sharp(result).metadata();
+    expect(meta).toMatchObject({width:12,height:8,format:'png'});
+    expect(meta.exif).toBeUndefined();
+    expect(result.includes(Buffer.from('PRIVATE-FIXTURE'))).toBe(false);
+  });
+  it('keeps opaque pixels opaque alongside transparent and partial alpha',()=>{
+    const img=new PNG({width:4,height:1});
+    [0,151,254,255].forEach((a,i)=>img.data[i*4+3]=a);
+    expect([...PNG.sync.read(prepareImageBufferForSave(PNG.sync.write(img),false)).data]
+      .filter((_,i)=>i%4===3)).toEqual([0,150,255,255]);
   });
   it('rejects corrupt structure, CRC, dimensions, DEFLATE, and APNG instead of returning a leaky image', () => {
     const good = fixture().bytes, badCrc = Buffer.from(good); badCrc[29] ^= 1;

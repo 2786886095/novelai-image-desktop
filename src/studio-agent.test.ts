@@ -18,6 +18,19 @@ function fixture() {
   const revision=async()=>((await call('read')).data as {revision:string}).revision;
   return {call,revision,commit,api,get settings(){return settings;},get state(){return state;},change:(patch:Partial<typeof state>)=>{state={...state,...patch};},configure:(patch:Partial<AppSettings>)=>{settings={...settings,...patch};}};
 }
+
+it('applies Pi prompts to live drafts and persisted state in one acknowledged mutation',async()=>{
+  const f=fixture();f.change({params:{...f.state.params,positivePrompt:'draft',negativePrompt:'keep',steps:31}});
+  const args={operation:'prompt',positivePrompt:'ink',stylePrompt:'style',append:true};
+  const applied=await f.call('apply',{...args,expectedRevision:await f.revision()});
+  expect(applied).toMatchObject({ok:true,data:{applied:true,fields:{positivePrompt:'draft, ink',stylePrompt:'style'}}});
+  expect(f.state.params).toMatchObject({positivePrompt:'draft, ink',negativePrompt:'keep',steps:31});
+  expect(f.settings.lastGenerationState?.params).toEqual(f.state.params);expect(f.commit).toHaveBeenCalledOnce();
+  f.change({isGenerateQueueRunning:true});
+  expect((await f.call('apply',{...args,expectedRevision:await f.revision()})).ok).toBe(false);
+  expect(f.commit).toHaveBeenCalledOnce();
+});
+
 describe('Studio live data',()=>{
   it('reads unsaved live parameters instead of persisted lastGenerationState',async()=>{
     const f=fixture();f.change({params:{...f.state.params,positivePrompt:'live edit'}});

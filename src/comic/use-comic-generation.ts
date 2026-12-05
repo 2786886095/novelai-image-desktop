@@ -26,7 +26,7 @@ export function getComicGenerationQueue(scope:ComicWorkspaceScope='tag-comic'){
   async afterSaved(_request,result){
    // Generation output has already been persisted. Refresh failures must not replay a paid request.
    let after:number|undefined;if(result.items.every(item=>item.generationProvider!=='openai-images')){try{after=(await useAppStore.getState().refreshAccount()).anlasBalance;}catch{/* Ancillary account refresh. */}}
-   if(typeof balanceBefore==='number'&&typeof after==='number'){const amount=Math.max(0,balanceBefore-after);getComicProjectStore(scope).update(p=>({...p,panels:p.panels.map(panel=>panel.id===_request.panelId?{...panel,candidates:panel.candidates.map(c=>c.historyItemId===result.items[0].id?{...c,actualAnlas:amount}:c)}:panel)}));}
+   if(typeof balanceBefore==='number'&&typeof after==='number'){const amount=Math.max(0,balanceBefore-after);getComicProjectStore(scope).updateQueueResult(p=>({...p,panels:p.panels.map(panel=>panel.id===_request.panelId?{...panel,candidates:panel.candidates.map(c=>c.historyItemId===result.items[0].id?{...c,actualAnlas:amount}:c)}:panel)}));}
    try{await useAppStore.getState().refreshHistory(result.items[0].date);}catch{/* Native history already owns the files. */}
   },
  });

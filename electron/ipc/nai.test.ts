@@ -2,7 +2,7 @@ import FormData from "form-data";
 import fs from "node:fs";
 import { encode } from "@msgpack/msgpack";
 import { PNG } from "pngjs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import {
   applyOfficialInpaintParameters,
   authenticationFailureMessage,
@@ -25,6 +25,7 @@ import {
   resolveUpscaleOutputSize,
   stripPngMetadata,
 } from "./nai";
+import * as store from "./store";
 import { frameNaiStreamMessage } from "./nai-stream";
 import {
   DEFAULT_PARAMS,
@@ -737,13 +738,13 @@ describe("isOfficialNaiHost (P1-14)", () => {
 });
 
 describe("resolveUpscaleBaseUrl", () => {
+  beforeEach(() => { vi.spyOn(store, "getSettings").mockImplementation(() => ({apiBaseUrl:"https://api.novelai.net", allowCustomEndpoint:true} as ReturnType<typeof store.getSettings>)); });
+  afterEach(() => { vi.restoreAllMocks(); });
   it("routes the dedicated upscaler through the NovelAI image host", () => {
     expect(resolveUpscaleBaseUrl("https://image.novelai.net")).toBe(
       "https://image.novelai.net",
     );
-    expect(resolveUpscaleBaseUrl("https://api.novelai.net")).toBe(
-      "https://image.novelai.net",
-    );
+    expect(() => resolveUpscaleBaseUrl("https://api.novelai.net")).toThrow("未发送密钥");
   });
 
   it("keeps an explicitly configured loopback endpoint", () => {

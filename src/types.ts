@@ -1525,14 +1525,9 @@ export interface AppSettings {
   imageBaseUrl: string;
   // Allow sending the NovelAI Bearer token to the configured relay endpoint.
   // Default true for new settings; preserve explicitly saved false values.
-  // When false, non-official endpoints are replaced with official URLs.
-  harnessAutoUpdatePlugins?: boolean;
+  // Disabling access never reroutes an existing credential to another origin.
   allowCustomEndpoint: boolean;
-  // Opt-in to retrying a failed (401/403) custom image endpoint against the
-  // official one. Default false: without this, a custom-endpoint failure just
-  // fails — it doesn't silently and invisibly also become a real, billed
-  // request against the user's official account.
-  allowCustomEndpointFallback: boolean;
+  harnessAutoUpdatePlugins?: boolean;
   proxyMode: "auto" | "http" | "direct" | "socks" | "custom";
   // Manual proxy override. Empty in auto/direct modes. Accepts
   // http://host:port or socks5://host:port.
@@ -2075,7 +2070,6 @@ export interface NaiDesktopApi {
   ) => Promise<string>;
   hasToken: () => Promise<AccountSummary>;
   accountCached: () => Promise<AccountSummary>;
-  storedToken: () => Promise<string>;
   verifyToken: (token: string) => Promise<TokenStatus>;
   clearToken: () => Promise<{ ok: boolean }>;
   quoteAnlas: (request: AnlasQuoteRequest) => Promise<AnlasQuoteResult>;

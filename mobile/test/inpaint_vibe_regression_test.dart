@@ -70,7 +70,7 @@ void main(){
       }));
       final storage=Storage();await storage.setToken('AUDIT_SYNTHETIC_TOKEN');
       final app=ProbeApp(vault,api,storage)
-        ..settings=AppSettings(proxyMode:'direct',saveToGallery:false,allowCustomEndpoint:true,allowCustomEndpointFallback:false,streamPreviewEnabled:false,imageBaseUrl:'http://127.0.0.1:${server.port}')
+        ..settings=AppSettings(proxyMode:'direct',saveToGallery:false,allowCustomEndpoint:true,streamPreviewEnabled:false,imageBaseUrl:'http://127.0.0.1:${server.port}')
         ..params=GenerateParams(model:'nai-diffusion-5-full',width:64,height:64,positivePrompt:'scene')
         ..inpaintModel='nai-diffusion-4-5-full-inpainting'
         ..inpaintSizeMode='custom'

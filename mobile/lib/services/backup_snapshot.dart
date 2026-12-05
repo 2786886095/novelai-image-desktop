@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'bounded_backup_archive.dart';
+import 'batch_backup_assets.dart';
 import 'portable_projects.dart';
 
 /// Runs in an isolate. Only paths and the small manifest cross its boundary.
@@ -50,9 +51,23 @@ Future<Map<String, dynamic>> validateBackupSnapshot(String path) async {
         raw['version'] != 1) {
       throw const FormatException('Unsupported backup format or version.');
     }
+    final batchEntries = <String>{};
+    for (final name in ['data/mobile-state.json', 'data/workspace.json']) {
+      final state = archive.findFile(name);
+      if (state == null) continue;
+      final values = jsonDecode(utf8.decode(readBoundedBackupEntry(state)));
+      final project = values is Map ? values[BatchBackupAssets.key] : null;
+      if (project is String) {
+        final data = jsonDecode(project);
+        if (data is Map && data.containsKey(BatchBackupAssets.marker)) {
+          batchEntries.addAll(BatchBackupAssets.references(data, archive).keys);
+        }
+      }
+    }
     final assets = <String, (int, String)>{};
     // Release each decoded entry before reading the next; never decodeBytes(ZIP).
     for (final entry in archive.files.where((e) => e.isFile)) {
+      if (BoundedBackupArchive.opaqueLegacyCards(entry.name,entry.size)) continue;
       final bytes = readBoundedBackupEntry(entry); // actual size + CRC
       if (entry.name.startsWith('assets/')) {
         final hash = sha256.convert(bytes).toString();
@@ -61,6 +76,7 @@ Future<Map<String, dynamic>> validateBackupSnapshot(String path) async {
         if (expected != null && expected.group(1) != hash) {
           throw const FormatException('Backup asset checksum failed.');
         }
+        if (batchEntries.contains(entry.name)) BatchBackupAssets.validateImage(bytes);
         assets[entry.name] = (bytes.length, hash);
       }
       if (entry.name.toLowerCase().endsWith('.json')) {
@@ -103,7 +119,7 @@ Future<Map<String, dynamic>> validateBackupSnapshot(String path) async {
     }
 
     for (final entry in archive.files
-        .where((e) => e.isFile && e.name.toLowerCase().endsWith('.json'))) {
+        .where((e) => e.isFile && !BoundedBackupArchive.opaqueLegacyCards(e.name,e.size) && e.name.toLowerCase().endsWith('.json'))) {
       checkReferences(jsonDecode(utf8.decode(readBoundedBackupEntry(entry))));
     }
     // Validate passive native capsules as well before any rescue/preferences writes.

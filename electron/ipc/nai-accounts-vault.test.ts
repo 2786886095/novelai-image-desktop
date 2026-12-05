@@ -19,3 +19,15 @@ describe('account vault policy',()=>{
  it('normalizes dashboard only by explicit relay helper',()=>{expect(relayDashboardOrigin('https://newapi.chinahk.qzz.io/dashboard/overview')).toBe('https://newapi.chinahk.qzz.io');});
  it('retains old document when persistence fails',()=>{const s=setup();const v=new NaiAccountsVault(s.disk(),{isEncryptionAvailable:()=>true,encryptString:()=>Buffer.from('cipher'),decryptString:()=>''},()=>{throw new Error('disk');});expect(()=>v.add('a',input)).toThrow('disk');expect(v.list()).toHaveLength(0);});
 });
+
+it.each([true,false])('opens a v1 vault with retired flag %s without losing grant, selection or ciphertext',flag=>{
+ const legacy={allowCustomEndpoint:false,allowCustomEndpointFallback:flag};
+ const document:AccountVaultDocument={version:1,selectedId:'legacy',accounts:[{id:'legacy',method:'relay',label:'old',
+   apiBaseUrl:'https://relay.invalid',imageBaseUrl:'https://relay.invalid',legacyConfiguration:legacy,encryptedToken:'YQ=='}]};
+ const persist=vi.fn(),vault=new NaiAccountsVault(document,{isEncryptionAvailable:()=>true,encryptString:()=>{throw Error('must not rekey')},decryptString:b=>b.toString()},persist);
+ expect(vault.list()[0].legacyConfiguration).toEqual({allowCustomEndpoint:false});expect(vault.selectedId()).toBe('legacy');
+ const lease=vault.bind('legacy');expect(lease.snapshot.token).toBe('a');expect(lease.snapshot.legacyConfiguration).toEqual({allowCustomEndpoint:false});lease.release();
+ expect(vault.exportBackup().accounts[0].legacyConfiguration).toEqual({allowCustomEndpoint:false});
+ expect(persist).not.toHaveBeenCalled();vault.select('legacy');const saved=persist.mock.calls[0][0];
+ expect(saved.accounts[0].encryptedToken).toBe('YQ==');expect(JSON.stringify(saved)).not.toContain('allowCustomEndpointFallback');
+});

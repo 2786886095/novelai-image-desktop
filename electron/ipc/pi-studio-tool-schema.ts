@@ -1,4 +1,4 @@
-import {NAI_INPAINT_MODELS} from '../../src/types';
+import {DIRECTOR_TOOLS,NAI_INPAINT_MODELS} from '../../src/types';
 
 type Schema=Record<string,unknown>;
 const text=(maxLength=30_000):Schema=>({type:'string',maxLength});
@@ -36,12 +36,12 @@ export function studioPiToolSchema(name:string):Schema {
     case 'langbai_redraw_image':properties={...generation,attachmentId:id,strength:number(0,1),noise:number(0,1)};required=['attachmentId','positivePrompt'];break;
     case 'langbai_inpaint_image':properties={...generation,inpaintModel:choice(...NAI_INPAINT_MODELS.map(item=>item.value)),attachmentId:id,maskAttachmentId:id,strength:number(0,1),noise:number(0,1)};required=['attachmentId','maskAttachmentId','positivePrompt'];break;
     case 'langbai_upscale_image':properties={attachmentId:id,scale:choice(2,4)};required=['attachmentId','scale'];break;
-    case 'langbai_director':properties={attachmentId:id,tool:text(100),prompt:text(20_000),emotion:text(50),emotionLevel:number(0,1),defry:integer(0,5)};required=['attachmentId','tool'];break;
+    case 'langbai_director':properties={attachmentId:id,tool:choice(...DIRECTOR_TOOLS.map(t=>t.value)),colorizePrompt:text(2_000),emotion:choice('neutral','happy','sad','angry','surprised','scared','disgusted','amazed'),emotionLevel:number(0,1),defry:integer(0,5)};required=['attachmentId','tool'];break;
     case 'langbai_reverse_prompt':properties={attachmentId:id,scope:choice('full','character','object','scene'),hint:text(1000),knownCharacter:flag,mode:template.mode,templateVersion:template.templateVersion,skillVersion:template.skillVersion};required=['attachmentId'];break;
     case 'langbai_convert_prompt':properties={text:requiredText(24_000),knownCharacter:flag,mode:template.mode,templateVersion:template.templateVersion,skillVersion:template.skillVersion};required=['text'];break;
     case 'langbai_save_prompt_preset':properties={name:requiredText(100),prompt:requiredText()};required=['name','prompt'];break;
-    case 'langbai_apply_prompt':properties={positivePrompt:text(),negativePrompt:text(),stylePrompt:text(),append:flag};required=['positivePrompt'];break;
-    case 'langbai_memory_upsert':properties={memoryId:text(200),title:requiredText(200),content:requiredText(),scope:choice('global','conversation'),tags:{type:'array',items:text(100),maxItems:20}};required=['title','content'];break;
+    case 'langbai_apply_prompt':properties={positivePrompt:requiredText(),negativePrompt:text(),stylePrompt:text(),append:flag};required=['positivePrompt'];break;
+    case 'langbai_memory_upsert':properties={memoryId:id,title:requiredText(100),content:requiredText(20_000),scope:choice('global','conversation')};required=['title','content'];break;
     case 'langbai_memory_delete':properties={memoryId:id};required=['memoryId'];break;
     case 'langbai_software_capabilities':case 'langbai_get_generation_state':break;
     default:throw Error('未声明的软件工具 schema：'+name);

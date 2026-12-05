@@ -11,7 +11,7 @@ vi.mock('axios',()=>({default:{post:fixture.post,get:fixture.get,isCancel:()=>fa
 vi.mock('./proxy',()=>({proxyConfig:()=>({}),proxyConfigForUrl:async()=>({proxy:false})}));
 vi.mock('./logger',()=>({logInfo:vi.fn(),logError:vi.fn(),appendLog:vi.fn()}));
 vi.mock('./store',()=>({getToken:()=> 'synthetic-inpaint-test-token-not-a-user-token',
- getSettings:()=>({imageBaseUrl:'https://image.novelai.net',allowCustomEndpoint:false,allowCustomEndpointFallback:false}),
+ getSettings:()=>({apiBaseUrl:'https://api.novelai.net',imageBaseUrl:'https://image.novelai.net',allowCustomEndpoint:false}),
  getAccountSummary:()=>({hasToken:true,anlasBalance:100}),getHistoryGroups:()=>[],
  addHistory:vi.fn(),ensureHistoryGroup:vi.fn(()=>({id:"audit-group",name:"audit"})),setAccountSummary:vi.fn(),setToken:vi.fn(),updateHistoryItem:vi.fn()}));
 vi.mock('electron',async()=>{

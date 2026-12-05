@@ -1,3 +1,4 @@
+import {naiCredentialEndpoint,INVALID_NAI_ENDPOINT} from './nai-endpoint';
 import type { AccountSummary } from './types';
 export function naiAccountSummaryMatches(summary:AccountSummary,id?:string){return summary.accountId===id;}
 export type NaiAccountMethod = 'token' | 'official-login' | 'relay';
@@ -11,6 +12,11 @@ export function naiAccountTabKey(method:NaiAccountMethod,key:string):NaiAccountM
   return method;
 }
 export type NaiRelayProtocol = 'native' | 'models' | 'openai-images';
+export const MODELS_ORIGIN_ERROR='NAI_ACCOUNT_VALIDATION:split-origin:0 模型列表与图片接口必须同源（协议、主机和端口相同），路径可以不同；未发送凭据。';
+export function modelsOriginsDiffer(protocol:unknown,api:unknown,image:unknown):boolean {
+ const a=naiCredentialEndpoint(api),b=naiCredentialEndpoint(image);
+ return protocol==='models' && !!a && !!b && a.origin!==b.origin;
+}
 export type NaiAccountRoute = '/user/data' | '/user/subscription' | '/v1/models';
 export function naiAccountRoute(value:unknown):NaiAccountRoute|undefined {
   return value==='/user/data'||value==='/user/subscription'||value==='/v1/models'?value:undefined;
@@ -34,7 +40,7 @@ export interface NaiAccountProfile {
   apiBaseUrl: string; imageBaseUrl: string;
   relayProtocol?: NaiRelayProtocol; relayModel?: string;
   /** Backend-only provenance for an unchanged pre-multi-account configuration. */
-  legacyConfiguration?: {allowCustomEndpoint:boolean;allowCustomEndpointFallback:boolean};
+  legacyConfiguration?: {allowCustomEndpoint:boolean};
 }
 export interface NaiAccountInput extends Omit<NaiAccountProfile, 'id'|'imageBaseUrl'> { token: string; imageBaseUrl?:string }
 export function normalizeNaiAccountInput(input:NaiAccountInput):NaiAccountInput & {imageBaseUrl:string} {
@@ -52,8 +58,9 @@ export function validateAccountProfile(input: NaiAccountInput): void {
   if(input.relayProtocol==='openai-images') {
     if(typeof input.relayModel!=='string'||!input.relayModel.trim()||input.relayModel.length>256||/[\x00-\x1f\x7f]/.test(input.relayModel)) throw Error('Invalid relay image model');
   } else if(input.relayModel!==undefined) throw Error('Unexpected relay image model');
+  if(modelsOriginsDiffer(input.relayProtocol,input.apiBaseUrl,input.imageBaseUrl))throw Error(MODELS_ORIGIN_ERROR);
   for (const [field, official] of [['apiBaseUrl','api.novelai.net'],['imageBaseUrl','image.novelai.net']] as const) {
-    const url = new URL(input[field]!);
+    const url = naiCredentialEndpoint(input[field]);if(!url)throw Error(INVALID_NAI_ENDPOINT);
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || /\/(?:dashboard|login|sign-in)(?:\/|$)/i.test(url.pathname)) throw new Error('Use an explicit HTTPS API base, not a dashboard/login URL');
     if (input.method !== 'relay' && (url.hostname !== official || url.port !== '' || url.pathname !== '/')) throw new Error('Official credentials require exact official endpoints');
     if (input.method === 'relay' && (url.hostname === 'novelai.net' || url.hostname.endsWith('.novelai.net'))) throw new Error('Relay credentials cannot use official endpoints');
@@ -62,7 +69,7 @@ export function validateAccountProfile(input: NaiAccountInput): void {
 export interface NaiAccountValidationResult {
   /** Read-only model access, not proof of a generation envelope or billing. */
   modelIds?: string[]; route?:NaiAccountRoute;
-  account?: Omit<AccountSummary,'hasToken'|'accountId'>;ok:boolean;code:'passed'|'auth'|'unsupported'|'network'|'invalid-input'|'invalid-response'|'http';status:number}
+  account?: Omit<AccountSummary,'hasToken'|'accountId'>;ok:boolean;code:'passed'|'auth'|'unsupported'|'network'|'split-origin'|'invalid-input'|'invalid-response'|'http';status:number}
 
 /** Exact supported NovelAI identities only; arbitrary provider/model aliases are not inferred. */
 export const NAI_RELAY_MODEL_IDS = [

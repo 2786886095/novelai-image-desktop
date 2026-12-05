@@ -155,8 +155,7 @@ class AppState extends ChangeNotifier {
     settings
       ..apiBaseUrl = active.profile.apiBaseUrl
       ..imageBaseUrl = active.profile.imageBaseUrl
-      ..allowCustomEndpoint = active.profile.relay
-      ..allowCustomEndpointFallback = false;
+      ..allowCustomEndpoint = active.profile.relay;
   }
   Future<void> _changeNaiAccount(Future<void> Function() action) async {
     if (naiAccountLocked) throw StateError('任务进行中，禁止切换、删除或替换账号');
@@ -424,6 +423,8 @@ class AppState extends ChangeNotifier {
         : _latestI2IResult ?? workbenchImage;
   }
 
+  WorkingImage? get inpaintInputImage => inpaintSourceMode == 'original'
+      ? i2iOriginalImage ?? workbenchImage : workbenchImage;
   String inpaintSourceMode = 'original';
   String inpaintEngine = 'novelai';
   InpaintRegion? inpaintRegion;
@@ -435,7 +436,7 @@ class AppState extends ChangeNotifier {
   void setInpaintEditorData(List<InpaintStroke> strokes,bool inverted){inpaintEditorStrokes=copyInpaintStrokes(strokes);inpaintEditorInverted=inverted;}
   void setInpaintRegion(InpaintRegion? value){
     if(busy||isRestoringInpaintEditSession)return;
-    final source=inpaintSourceMode=='original'?i2iOriginalImage??workbenchImage:workbenchImage;
+    final source=inpaintInputImage;
     inpaintRegion=value==null||source==null?null:inpaintEngine=='novelai'?clampFocusedInpaintRegion(value,source.width,source.height):clipInpaintRegion(value,source.width,source.height);notifyListeners();
   }
   InpaintEditSession _captureInpaintEdit(WorkingImage source,Uint8List mask)=>InpaintEditSession(source:source,original:i2iOriginalImage,sourceMode:inpaintSourceMode,engine:inpaintEngine,sizeMode:inpaintSizeMode,customSize:inpaintCustomSize,region:inpaintRegion,maskBytes:mask,strokes:inpaintEditorStrokes,inverted:inpaintEditorInverted);
@@ -576,6 +577,29 @@ class AppState extends ChangeNotifier {
   void retryStationManually(){
     if(stationSeconds==0 && !queuePaused && !_cancelGenerationRequested && _stationChoice?.isCompleted==false) _stationChoice!.complete(true);
   }
+  GenerationScope? _queueSubmission;
+  Future<T> _queueRequest<T>(int epoch, Future<T> Function() send) async {
+    final parent = GenerationScope.current;
+    final cancelled = _rt('status.cancellingQueue');
+    final scope = GenerationScope(cancellationMessage: cancelled,
+      beforeSubmit: () {
+        parent?.check();
+        if (epoch != _stopEpoch || _compatibleDisposed) throw StateError(cancelled);
+      },
+      assertCredentials: parent?.credentials,
+    );
+    final detach = parent?.attach(scope.cancel);
+    _queueSubmission = scope;
+    try {
+      return await scope.run(() => _manualStationRun(() {
+        scope.check();
+        return send();
+      }));
+    } finally {
+      detach?.call();
+      if (identical(_queueSubmission, scope)) _queueSubmission = null;
+    }
+  }
   Future<T> _manualStationRun<T>(Future<T> Function() send){
     if(!stationBilling || _externalAnlasLimit!=null) return send();
     return withManualStationRetry((refusal) async {
@@ -613,6 +637,11 @@ class AppState extends ChangeNotifier {
   bool _opusUsageRefreshRunning = false;
   int _quoteVersion = 0;
   bool _cancelGenerationRequested = false;
+  int _stopEpoch = 0;
+  int _preparingGeneration = 0;
+  bool get preparingGeneration => _preparingGeneration > 0 && !generationQueueRunning && busy;
+  final _artistScopes = <GenerationScope>{};
+  bool _activeGenerationItem = false;
   int _activeTaskQuote = 0;
   int? _pendingAuthorizedBalance;
   Timer? _automaticBackupTimer;
@@ -668,10 +697,18 @@ class AppState extends ChangeNotifier {
         batchIntervalSeconds =
             normalizeBatchIntervalSeconds(settings.batchIntervalSeconds);
       }
-      final repairedApiBase = resolveNovelAiBaseUrl(
-          settings.apiBaseUrl, 'https://api.novelai.net', settings);
-      final repairedImageBase = resolveNovelAiBaseUrl(
-          settings.imageBaseUrl, 'https://image.novelai.net', settings);
+      // Startup only repairs misplaced official hosts. An inactive relay is
+      // saved configuration, not permission to use (or replace) its endpoint.
+      String repairOfficial(String saved, String fallback) {
+        final uri = Uri.tryParse(saved.trim());
+        if (uri == null || uri.scheme != 'https' ||
+            !(uri.host == 'novelai.net' || uri.host.endsWith('.novelai.net'))) {
+          return saved;
+        }
+        return resolveNovelAiBaseUrl(saved, fallback, settings);
+      }
+      final repairedApiBase = repairOfficial(settings.apiBaseUrl, 'https://api.novelai.net');
+      final repairedImageBase = repairOfficial(settings.imageBaseUrl, 'https://image.novelai.net');
       if (repairedApiBase != settings.apiBaseUrl ||
           repairedImageBase != settings.imageBaseUrl) {
         settings
@@ -951,17 +988,19 @@ class AppState extends ChangeNotifier {
   }
 
   void setInpaintSourceMode(String value) {
+    if(busy) return;
     final next = value == 'latest' ? 'latest' : 'original';
     final target = next == 'latest'
         ? (comparisonAfter ?? workbenchImage)
         : (i2iOriginalImage ?? workbenchImage);
+    final changed = target?.filePath != inpaintInputImage?.filePath;
     inpaintSourceMode = next;
     if (target != null && target.filePath != workbenchImage?.filePath) {
       _showResultInPreview = false;
       workbenchImage = target;
       _latestI2IResult = null;
-      inpaintRegion=null;setInpaintEditorData([],false);inpaintEditRevision++;
     }
+    if (changed) {inpaintRegion=null;setInpaintEditorData([],false);inpaintEditRevision++;}
     notifyListeners();
   }
 
@@ -2263,7 +2302,7 @@ class AppState extends ChangeNotifier {
   void setInpaintCustomSize(InpaintSize size) { inpaintCustomSize = size; markChanged(); }
 
   GenerateParams get inpaintOutputParams {
-    final source = inpaintSourceMode == 'original' ? i2iOriginalImage ?? workbenchImage : workbenchImage;
+    final source = inpaintInputImage;
     if (source == null) throw FormatException(inpaintSizeText(settings.language)['missing']!);
     final size = inpaintSizePlan(inpaintSizeMode,inpaintCustomSize,(width:source.width,height:source.height),region:inpaintRegion,language:settings.language).requestSize;
     return params.copy()..model=inpaintModel.replaceFirst(RegExp(r'-inpainting$'),'')..width = size.width..height = size.height;
@@ -2473,6 +2512,8 @@ class AppState extends ChangeNotifier {
   Future<void> generate() async {
     if (_naiChanging) throw StateError('账号正在切换，未提交请求');
     _naiOperationCount++;
+    final stopEpoch = _stopEpoch;
+    _preparingGeneration++;
     try {
     if (busy) return;
     if (settings.imageProvider == 'openai-images') { await _generateCompatible(); return; }
@@ -2521,6 +2562,7 @@ class AppState extends ChangeNotifier {
         initialTotal,
         account,
       );
+      if (stopEpoch != _stopEpoch) { status = _rt('status.cancellingQueue'); return; }
       generationQuote = quote;
       _checkExternalAnlas(quote);
       if (!quote.ok || quote.amount == null) {
@@ -2569,8 +2611,9 @@ class AppState extends ChangeNotifier {
         if (clearQueueRequested) {
           skipInitial = true;
           clearQueueRequested = false;
+          if (generationQueue.isEmpty && !queueAdding) break;
         }
-        while (queuePaused && !_cancelGenerationRequested) {
+        while (queuePaused && !clearQueueRequested && !_cancelGenerationRequested) {
           status = _rf('status.queuePaused', {
             'done': completed + failed,
             'total': queueProgress?.total ?? 0,
@@ -2580,6 +2623,7 @@ class AppState extends ChangeNotifier {
           await Future<void>.delayed(const Duration(milliseconds: 250));
         }
         if (_cancelGenerationRequested) break;
+        if (clearQueueRequested) continue;
         routeHold=false;
         if (!skipInitial &&
             initialIndex > 0 &&
@@ -2593,10 +2637,10 @@ class AppState extends ChangeNotifier {
           notifyListeners();
           final shouldContinue = await waitForBatchInterval(
             initialBatchIntervalSeconds,
-            () => !_cancelGenerationRequested,
+            () => !clearQueueRequested && !_cancelGenerationRequested,
           );
           if (!shouldContinue) break;
-          while (queuePaused && !_cancelGenerationRequested) {
+          while (queuePaused && !clearQueueRequested && !_cancelGenerationRequested) {
             status = _rf('status.queuePaused', {
               'done': completed + failed,
               'total': queueProgress?.total ?? initialTotal,
@@ -2607,6 +2651,7 @@ class AppState extends ChangeNotifier {
           if (_cancelGenerationRequested) break;
         }
 
+        if (clearQueueRequested) continue;
         GenerateParams taskParams;
         GenerateExtras taskExtras;
         String taskHistoryGroupId;
@@ -2662,8 +2707,10 @@ class AppState extends ChangeNotifier {
           }),
         ));
         try {
+          if (_cancelGenerationRequested || clearQueueRequested) continue;
           _clearGenerationPreview(notify: false);
-          final (images, seed) = await _manualStationRun(() => api.generate(
+          _activeGenerationItem = true;
+          final (images, seed) = await _queueRequest(stopEpoch, () => api.generate(
             token,
             settings,
             taskParams,
@@ -2722,6 +2769,7 @@ class AppState extends ChangeNotifier {
           }
         } finally {
           queueReservedAnlas = max(0, queueReservedAnlas - taskQuote);
+          _activeGenerationItem = false;
           _activeTaskQuote = 0;
           queueProgress = (queueProgress ?? const GenerationQueueProgress())
               .copyWith(done: completed, failed: failed);
@@ -2767,12 +2815,13 @@ class AppState extends ChangeNotifier {
       clearQueueRequested = false;
       generationQueue = [];
       queueReservedAnlas = 0;
-      _activeTaskQuote = 0;
+      _activeGenerationItem = false;
+          _activeTaskQuote = 0;
       notifyListeners();
       _scheduleGenerationQuote();
       await BackgroundQueueService.stop('main-generation');
     }
-    } finally { _naiOperationCount--; notifyListeners(); }
+    } finally { _naiOperationCount--; _preparingGeneration--; notifyListeners(); }
   }
 
   Future<void> enqueueGeneration() async {
@@ -2905,7 +2954,7 @@ class AppState extends ChangeNotifier {
     final progress = queueProgress;
     if (progress != null) {
       queueProgress = progress.copyWith(
-        total: progress.done + progress.failed + (_activeTaskQuote > 0 ? 1 : 0),
+        total: progress.done + progress.failed + (_activeGenerationItem ? 1 : 0),
       );
     }
     status = generationQueueRunning
@@ -2933,7 +2982,10 @@ class AppState extends ChangeNotifier {
     if (_compatibleCancellation != null) {
       _compatibleCancellation!.cancel(); status = compatibleImageText(settings.language)['stopped']!; notifyListeners(); return;
     }
-    if (!generationQueueRunning) return;
+    if (!generationQueueRunning && _preparingGeneration == 0 && _artistScopes.isEmpty) return;
+    _stopEpoch++;
+    _queueSubmission?.cancel();
+    for (final scope in _artistScopes.toList()) { scope.cancel(); }
     _cancelGenerationRequested = true;
     if(_stationChoice?.isCompleted==false)_stationChoice!.complete(false);
     generationQueue.clear();
@@ -2964,6 +3016,8 @@ class AppState extends ChangeNotifier {
     final runParams = enhanceParams ?? i2i;
     if (_naiChanging) throw StateError('账号正在切换，未提交请求');
     _naiOperationCount++;
+    final stopEpoch = _stopEpoch;
+    _preparingGeneration++;
     try {
     if (busy) return;
     await _withTokenRun((token) async {
@@ -3018,6 +3072,7 @@ class AppState extends ChangeNotifier {
         preciseReferenceCount: initialExtras.preciseReferences.length,
         language: settings.language,
       );
+      if (stopEpoch != _stopEpoch) { status = _rt('status.cancellingQueue'); return; }
       generationQueueRunning = true;
       queuePaused = false;
       queueAdding = false;
@@ -3044,9 +3099,9 @@ class AppState extends ChangeNotifier {
       var routeHold=false;
       try {
         for (var index = 0;
-            index < total && !_cancelGenerationRequested;
+            index < total && !clearQueueRequested && !_cancelGenerationRequested;
             index++) {
-          while (queuePaused && !_cancelGenerationRequested) {
+          while (queuePaused && !clearQueueRequested && !_cancelGenerationRequested) {
             status = _rf('status.queuePaused', {
               'done': completed + failed,
               'total': total,
@@ -3056,7 +3111,7 @@ class AppState extends ChangeNotifier {
             await Future<void>.delayed(const Duration(milliseconds: 250));
           }
           routeHold=false;
-          if (_cancelGenerationRequested) break;
+          if (clearQueueRequested || _cancelGenerationRequested) break;
           if (index > 0 && initialBatchIntervalSeconds > 0) {
             status = _rf('status.batchInterval', {
               'seconds': initialBatchIntervalSeconds,
@@ -3066,10 +3121,10 @@ class AppState extends ChangeNotifier {
             notifyListeners();
             final shouldContinue = await waitForBatchInterval(
               initialBatchIntervalSeconds,
-              () => !_cancelGenerationRequested,
+              () => !clearQueueRequested && !_cancelGenerationRequested,
             );
             if (!shouldContinue) break;
-            while (queuePaused && !_cancelGenerationRequested) {
+            while (queuePaused && !clearQueueRequested && !_cancelGenerationRequested) {
               status = _rf('status.queuePaused', {
                 'done': completed + failed,
                 'total': total,
@@ -3077,7 +3132,7 @@ class AppState extends ChangeNotifier {
               notifyListeners();
               await Future<void>.delayed(const Duration(milliseconds: 250));
             }
-            if (_cancelGenerationRequested) break;
+            if (clearQueueRequested || _cancelGenerationRequested) break;
           }
 
           final taskParams = initialParams.copy();
@@ -3104,7 +3159,9 @@ class AppState extends ChangeNotifier {
             }),
           ));
           try {
-            final (images, seed) = await _manualStationRun(() => api.img2img(
+            if (clearQueueRequested || _cancelGenerationRequested) break;
+            _activeGenerationItem = true;
+            final (images, seed) = await _queueRequest(stopEpoch, () => api.img2img(
                 token, settings, taskParams, initialExtras.copy(), image, runParams));
             if (images.isEmpty) throw Exception(_rt('error.i2iNoImages'));
             final items = <HistoryItem>[];
@@ -3147,6 +3204,7 @@ class AppState extends ChangeNotifier {
               _cancelGenerationRequested = true;
             }
           } finally {
+            _activeGenerationItem = false;
             queueProgress =
                 (queueProgress ?? GenerationQueueProgress(total: total))
                     .copyWith(done: completed, failed: failed);
@@ -3181,8 +3239,8 @@ class AppState extends ChangeNotifier {
         notifyListeners();
         await BackgroundQueueService.stop('i2i-generation');
       }
-    });
-    } finally { _naiOperationCount--; notifyListeners(); }
+    }, requireIdle: true);
+    } finally { _naiOperationCount--; _preparingGeneration--; notifyListeners(); }
   }
 
   Future<void> enhance() async {
@@ -3257,7 +3315,7 @@ class AppState extends ChangeNotifier {
     final snapshot=AppSettings.fromJson(jsonDecode(jsonEncode(settings.toJson())) as Map<String,dynamic>);
     final c=OpenAIEditConfig.fromJson(snapshot.openAIEdit);
     final id=snapshot.openAIEdit['credentialId'] as String? ?? '';
-    final sourceMode=inpaintSourceMode,source=sourceMode=='original'?i2iOriginalImage??workbenchImage:workbenchImage;
+    final sourceMode=inpaintSourceMode,source=inpaintInputImage;
     if(source==null)throw StateError('Source image required');
     final editSession=_captureInpaintEdit(source,maskBytes);
     final prompt=inpaintPositivePrompt,group=generationGroupId;
@@ -3273,7 +3331,7 @@ class AppState extends ChangeNotifier {
         beforeSubmit:() {
           if(_compatibleDisposed || cancel.cancelled || inpaintEngine!='openai' ||
             settings.openAIEdit['credentialId']!=id ||
-            (sourceMode=='original'?i2iOriginalImage??workbenchImage:workbenchImage)?.filePath!=source.filePath) {
+            inpaintInputImage?.filePath!=source.filePath) {
             throw StateError('Edit context changed before submission');
           }
         });
@@ -3300,15 +3358,17 @@ class AppState extends ChangeNotifier {
     if(inpaintEngine=='openai')return _openAIInpaint(maskBytes);
     if(busy)throw StateError('Another image operation is running');
     if (_naiChanging) throw StateError('账号正在切换，未提交请求');
+    final source = inpaintInputImage;
+    final sourceMode = inpaintSourceMode;
     _naiOperationCount++;
     try {
     await _withTokenRun((token) async {
+      // Acquiring the busy flag invalidates pending workbench loads.
+      final sourceRevision = _workbenchLoadRevision;
       final taskExtras = extras.copy();
       final taskModel = inpaintModel;
       final taskStrength = inpaintStrength;
-      final source = inpaintSourceMode == 'original'
-          ? (i2iOriginalImage ?? workbenchImage)
-          : workbenchImage;
+      if (source != inpaintInputImage) throw StateError('底图已变化，请重新确认蒙版。');
       if (source == null) throw Exception(_rt('error.originalImageRequired'));
       final image = await storage.readImage(source.filePath);
       final dims = source;
@@ -3343,6 +3403,9 @@ class AppState extends ChangeNotifier {
       status =
           _rf('status.inpaintRunning', {'amount': inpaintAnlasQuote.amount});
       notifyListeners();
+      if (source != inpaintInputImage || sourceRevision != _workbenchLoadRevision) {
+        throw StateError('底图已变化，请重新确认蒙版。');
+      }
       final (images, seed, usedModel) = await api.inpaint(
           token,
           settings,
@@ -3375,7 +3438,8 @@ class AppState extends ChangeNotifier {
         height: targetHeight,
       );
       await _commitCompletedHistory(items,
-          useAsWorkbench: inpaintSourceMode == 'latest');
+          useAsWorkbench: sourceMode == 'latest' && inpaintInputImage == source,
+          sourceRevision: sourceRevision);
       final fallbackNote = usedModel == inpaintModel
           ? ''
           : _rf('status.inpaintFallback', {'model': usedModel});
@@ -3383,7 +3447,7 @@ class AppState extends ChangeNotifier {
         'note': fallbackNote,
         'spent': await _finishQuotedRun(token, before),
       });
-    });
+    }, requireIdle: true);
     } finally { _naiOperationCount--; notifyListeners(); }
   }
 
@@ -4262,6 +4326,7 @@ class AppState extends ChangeNotifier {
   }) async {
     if (_naiChanging) throw StateError('账号正在切换，未提交请求');
     _naiOperationCount++;
+    final scope=GenerationScope(cancellationMessage:_rt('status.cancellingQueue')); _artistScopes.add(scope);
     try {
     final token = await storage.getToken();
     if (token == null || token.isEmpty) {
@@ -4269,8 +4334,9 @@ class AppState extends ChangeNotifier {
     }
     final taskParams = panelParams.normalized();
     final before = account.anlasBalance;
+    scope.check();
     final (images, seed) =
-        await api.generate(token, settings, taskParams, panelExtras);
+        await scope.run(()=>api.generate(token, settings, taskParams, panelExtras));
     if (images.isEmpty) throw Exception(_rt('error.noImagesReturned'));
     final item = await storage.saveArtistLabTemporaryImage(
         images.first, taskParams, seed);
@@ -4283,7 +4349,7 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     } catch (_) {}
     return item;
-    } finally { _naiOperationCount--; notifyListeners(); }
+    } finally { _artistScopes.remove(scope); _naiOperationCount--; notifyListeners(); }
   }
 
   Future<HistoryItem> saveArtistLabFavorite(HistoryItem temporary) async {
@@ -4625,9 +4691,9 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> _withTokenRun(Future<void> Function(String token) fn) async {
+  Future<void> _withTokenRun(Future<void> Function(String token) fn, {bool requireIdle = false}) async {
     final token = await storage.getToken();
-    if (busy && stationBilling) return;
+    if (busy && (requireIdle || stationBilling)) return;
     if (token == null || token.isEmpty) {
       status = _rt('error.tokenRequired');
       notifyListeners();
@@ -4729,6 +4795,8 @@ class AppState extends ChangeNotifier {
     _compatibleDisposed = true;
     if(_stationChoice?.isCompleted==false)_stationChoice!.complete(false);
     _directorScope?.cancel();
+    _queueSubmission?.cancel();
+    for(final scope in _artistScopes.toList()){scope.cancel();}
     _compatibleCancellation?.cancel();
     for(final timer in _textJobTimers){timer.cancel();}
     _textJobTimers.clear();

@@ -76,7 +76,7 @@ void main() {
       final settings = AppSettings(
           imageBaseUrl: 'http://127.0.0.1:${server.port}',
           allowCustomEndpoint: true,
-          allowCustomEndpointFallback: false,
+
           proxyMode: 'direct',
           streamPreviewEnabled: true);
       Object? error;

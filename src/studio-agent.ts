@@ -130,7 +130,7 @@ export function createStudioAgentService(deps:StudioAgentDependencies) {
         globalThis.window?.dispatchEvent(new Event('langbai:workspace-imported'));
         return {ok:true,data:{refreshed:true,imported:merged.imported+cardCounts.imported,skipped:merged.skipped+cardCounts.skipped}};
       }
-      if(request.action==='read'&&args.refreshApi===true){const saved=await deps.api.getSettings(),state=deps.getState();const keys=['apiBaseUrl','imageBaseUrl','allowCustomEndpoint','allowCustomEndpointFallback','visionApiUrl','visionApiModel','visionApiKey','convertApiUrl','convertApiModel','convertApiKey','agentApiBaseUrl','agentApiModel','agentApiProtocol','agentProviderName','agentApiKey','tagServerUrl','tagServerType','tagServerTool','tagServerEnabled','tagServerApiKey','translateAiApiUrl','translateAiModel','translateAiApiKey'];deps.setState({settings:{...(state.settings??saved),...Object.fromEntries(keys.map(k=>[k,saved[k as SettingKey]]))}});return {ok:true,data:{refreshed:true}};}
+      if(request.action==='read'&&args.refreshApi===true){const saved=await deps.api.getSettings(),state=deps.getState();const keys=['apiBaseUrl','imageBaseUrl','allowCustomEndpoint','visionApiUrl','visionApiModel','visionApiKey','convertApiUrl','convertApiModel','convertApiKey','agentApiBaseUrl','agentApiModel','agentApiProtocol','agentProviderName','agentApiKey','tagServerUrl','tagServerType','tagServerTool','tagServerEnabled','tagServerApiKey','translateAiApiUrl','translateAiModel','translateAiApiKey'];deps.setState({settings:{...(state.settings??saved),...Object.fromEntries(keys.map(k=>[k,saved[k as SettingKey]]))}});return {ok:true,data:{refreshed:true}};}
       if(request.action==='read'&&args.refreshLibrary===true){const saved=await deps.api.getSettings(),state=deps.getState();deps.setState({settings:{...(state.settings??saved),stylePromptPresets:saved.stylePromptPresets,positivePromptPresets:saved.positivePromptPresets}});return {ok:true,data:{refreshed:true}};}
       if(request.action==='read'&&args.refreshCollections!==undefined) {
         const category=args.refreshCollections;
@@ -170,7 +170,23 @@ export function createStudioAgentService(deps:StudioAgentDependencies) {
       if(typeof args.expectedRevision!=='string'||args.expectedRevision!==revision)throw new Error('配置已变化。请重新读取软件状态，再提交修改。');
       if(state.showSettings)throw new Error('请先保存或关闭正在编辑的设置窗口，再修改配置。');
       let settingKey:SettingKey,settingValue:AppSettings[SettingKey],patch:Partial<State>={},detail:unknown;
-      if(args.operation==='style') {
+      if(args.operation==='prompt') {
+        if(state.isGenerating || state.isGenerateQueueRunning || state.batchRunning) throw Error('图片任务正在运行，未修改提示词。');
+        if(typeof args.positivePrompt !== 'string' || !args.positivePrompt.trim()) throw Error('正面提示词不能为空。');
+        const params={...state.params};
+        const fields: Record<string,string>={};
+        for(const key of ['positivePrompt','negativePrompt','stylePrompt'] as const) {
+          const value=args[key];
+          if(value===undefined) continue;
+          if(typeof value!=='string') throw Error('提示词必须为文本。');
+          params[key]=args.append===true ? [params[key].trim(),value.trim()].filter(Boolean).join(', ') : value;
+          if(params[key].length>30000) throw Error('提示词超过长度限制。');
+          fields[key]=params[key];
+        }
+        patch={params}; settingKey='lastGenerationState';
+        settingValue={...settings.lastGenerationState,...generation(state),params};
+        detail=fields;
+      } else if(args.operation==='style') {
         const input=validateStyleInput(args);
         const old=input.id?settings.stylePromptPresets.find(p=>p.id===input.id):undefined;
         if(input.id&&!old)throw new Error('要编辑的风格不存在；省略 id 才会新建。');
@@ -218,6 +234,7 @@ export function createStudioAgentService(deps:StudioAgentDependencies) {
       if(JSON.stringify(saved[settingKey])!==JSON.stringify(settingValue))throw new Error('保存后回读发生冲突，请重新读取状态；未宣称写入成功。');
       const live=deps.getState();
       if(Object.keys(patch).some(k=>JSON.stringify(live[k as keyof State])!==JSON.stringify(patch[k as keyof State])))throw new Error('写入期间用户修改了界面，已保留用户最新输入；请重新读取。');
+      if(args.operation==='prompt')return {ok:true,data:{applied:true,fields:detail}};
       const fresh=await current();
       return {ok:true,data:{persisted:true,revision:fresh.revision,change:detail,readback:projectStudioData(args.operation==='style'?(settingValue as StylePromptPreset[]).find(p=>p.id===(detail as {preset:StylePromptPreset}).preset.id):saved[settingKey],settingKey)}};
     } catch(error) {return {ok:false,error:error instanceof Error?error.message:'读取/修改失败'};}

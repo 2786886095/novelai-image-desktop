@@ -1,4 +1,5 @@
 import type { AgentEvent, AgentToolBridgeResponse } from '../../src/agent/types';
+import { redactAgentToolResponseForModel } from '../../src/agent/redact';
 import { calculateImageGenerationAnlas } from '../../src/anlas';
 import { buildAgentGenerationInput } from '../../src/agent/generation-input';
 import { DEFAULT_PARAMS, effectiveNAIEffortParams } from '../../src/types';
@@ -73,12 +74,12 @@ const descriptions: Record<string, string> = {
   langbai_redraw_image: '以软件内图片执行图生图，可能消耗 Anlas；每次必须确认。参数 args={attachmentId:string,positivePrompt:string,strength?:number}。',
   langbai_inpaint_image: '对软件内图片和蒙版重绘，可能消耗 Anlas；每次必须确认。参数 args={attachmentId:string,maskAttachmentId:string,positivePrompt:string}。',
   langbai_upscale_image: '放大软件内图片，可能消耗 Anlas；每次必须确认。参数 args={attachmentId:string,scale:2|4}。',
-  langbai_director: '调用 NovelAI 图像后处理，可能消耗 Anlas；每次必须确认。参数 args={attachmentId:string,tool:string}。',
+  langbai_director: '调用 NovelAI 图像后处理，可能消耗 Anlas；每次必须确认。参数 args={attachmentId:string,tool:string,colorizePrompt?:string}。',
   langbai_reverse_prompt: '使用软件已配置的反推服务解析参考图；每次必须确认。参数 args={attachmentId:string}。',
   langbai_convert_prompt: '使用软件已配置的提示词模板转换文本；每次必须确认。参数 args={text:string}。',
   langbai_save_prompt_preset: '保存提示词预设；每次必须确认。参数 args={name:string,prompt:string}。',
   langbai_apply_prompt: '应用提示词到当前生成工作台；每次必须确认。参数 args={positivePrompt:string}。',
-  langbai_memory_upsert: '保存 Agent 记忆；每次必须确认。参数 args={title:string,content:string,scope?:string}。',
+  langbai_memory_upsert: '保存 Agent 记忆；每次必须确认。参数 args={memoryId?:string,title:string,content:string,scope?:global|conversation}。',
   langbai_memory_delete: '删除 Agent 记忆；每次必须确认。参数 args={memoryId:string}。',
 };
 
@@ -111,11 +112,14 @@ export function createStudioPiTools(options: {
         ? studioGenerationPreparations.consume(options.sessionId, args.preparationId, studioGenerationFingerprint())
         : args;
       const response = await executeAgentTool({
-        tool: name, args: executionArgs, sessionId: options.sessionId, signal,
-      }, options.emit);
+        tool: name, args: executionArgs, signal,
+      }, options.emit, options.sessionId);
       if(name==='langbai_software_capabilities'&&response.ok){response.data={...(response.data as Record<string,unknown>),readonly:names.filter(n=>n==='langbai_prepare_generation'||(AGENT_READ_TOOLS as readonly string[]).includes(n)),requiresUserConfirmation:options.fullAuto?[]:AGENT_MUTATING_TOOLS,approvalMode:options.fullAuto?'auto':'confirm',webSearchEnabled:options.webSearchEnabled===true,generation:'读取状态并免费准备，然后按应用选定的确认/全自动模式执行；全自动无额外费用或次数上限，失败或结果不确定时不静默重发。'};response.output=JSON.stringify(response.data);}
-      options.onExecuted?.(name, executionArgs, response);
-      return { ok: response.ok, output: response.output, data: response.data };
+      const safe = redactAgentToolResponseForModel(response);
+      const handles = response.generatedImages?.map(({id,name,kind,unavailable}) => ({attachmentId:id,name,kind,unavailable}));
+      const output = handles?.length ? JSON.stringify({...(safe.data && typeof safe.data === 'object' && !Array.isArray(safe.data) ? safe.data : {result:safe.data}),attachments:handles}) : String(safe.output ?? '');
+      options.onExecuted?.(name, executionArgs, {...response,output});
+      return { ok: response.ok, output, data: safe.data };
     },
   }));
 }

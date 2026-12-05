@@ -27,6 +27,7 @@ import {registerImageFavoritesIpc,favoriteContextMenuItem,imageParametersContext
 import {portableRecoveryPath, activatePortableRecovery, listPortableRecoveries} from './ipc/portable-projects';
 import {registerHarnessLauncher, harnessNeedsExitConfirmation, confirmHarnessExit, stopHarnessForUpdate,resetHarnessExitAfterUpdateFailure} from "./ipc/harness-launcher";
 import { detectiveStatus, detectiveConfigure, detectiveStart, detectiveResume, detectiveStop, detectiveOpenResults, detectiveOpenSavedImages, detectiveOutputDirectory, detectiveClearResults, detectiveVerifyRuntime, detectiveSelectModel } from "./ipc/artist-detective";
+import { desktopWorkersBusy, shutdownDesktopWorkers, resetDesktopWorkers, preventDesktopWorkerStarts } from "./ipc/desktop-worker-lifetime";
 import { detectiveDownloadStatus, detectiveDownloadStart, detectiveDownloadCancel, detectiveDownloadDirectory, detectiveDownloadVariant } from "./ipc/detective-download";
 import { recoverLegacyCredentials } from "./ipc/credential-recovery";
 import { copyImageWithMetadata, preparePngForClipboard, readClipboardImageFiles, savePastedImageFiles } from "./ipc/image-clipboard";
@@ -218,7 +219,6 @@ import {
   getReversePromptTemplateDefaults,
   getSetting,
   getSettings,
-  getToken,
   getTextToolHistory,
   pruneMissingHistoryItem,
   recoverMissingHistoryItem,
@@ -1168,7 +1168,6 @@ ipcMain.handle("artistDetective:downloadDirectory", () => detectiveDownloadDirec
   // at boot so a slow/blocked NovelAI connection can't delay app startup; the
   // renderer refreshes the live balance via nai:hasToken after the first frame.
   accountBoundHandle("nai:accountCached", () => getAccountSummary());
-  ipcMain.handle("nai:storedToken", () => getToken());
   accountBoundHandle("nai:verify", (_event, token: string) => verifyToken(token));
   accountBoundHandle("nai:clearToken", () => {
     clearToken();
@@ -1575,7 +1574,7 @@ ipcMain.handle("artistDetective:downloadDirectory", () => detectiveDownloadDirec
     ].includes(String(key))) {
       await refreshSystemProxy();
     }
-    if (String(key).startsWith("agent")) await stopAgentRuntime();
+    if (String(key).startsWith("agent")) await stopAgentRuntime(key);
     if (String(key).startsWith("mcpServer")) await syncMcpServer();
     return saved;
   });
@@ -1814,10 +1813,11 @@ app.whenReady().then(async () => {
   registerIpc();
   registerHarnessLauncher(() => mainWindow,{isBusy:() => hasActiveAgentRequests() || comfyHasActiveJobs(),stop:async () => { await cancelComfyJobs(); await stopAgentRuntime(); }});
   wireAutoUpdater(() => mainWindow, async () => {
+    await shutdownDesktopWorkers();
     await shutdownOwnedComfy("update");
     await stopHarnessForUpdate();
     await stopAgentRuntime();
-  },() => { resetHarnessExitAfterUpdateFailure(); resetComfyAfterUpdateFailure(); });
+  },() => { resetDesktopWorkers(); resetHarnessExitAfterUpdateFailure(); resetComfyAfterUpdateFailure(); });
   createWindow();
   if(!uiCapturePath&&!uiCaptureUserData){try{registerRelayProtocol(app,process.platform,process.execPath,process.env.PORTABLE_EXECUTABLE_FILE??process.env.APPIMAGE,os.tmpdir());}catch{/* Registration failure is handled by OS setup instructions; never log a launch URL. */}}
   relayLinks.ready();
@@ -1844,11 +1844,13 @@ app.on("before-quit", (event) => {
     void confirmHarnessExit(mainWindow).then(confirmed => { if (confirmed) app.quit(); });
     return;
   }
-  if (!comfyQuitCleanupFinished && comfyNeedsQuitCleanup()) {
+  if (!comfyQuitCleanupFinished && (comfyQuitCleanupStarted || comfyNeedsQuitCleanup() || desktopWorkersBusy())) {
     event.preventDefault();
     if (!comfyQuitCleanupStarted) {
       comfyQuitCleanupStarted = true;
-      void shutdownOwnedComfy("quit").catch(error => console.warn("[comfyui] quit cleanup failed", error)).finally(() => {
+      void Promise.allSettled([shutdownDesktopWorkers(), shutdownOwnedComfy("quit")]).then(results => {
+        for (const r of results) if (r.status === "rejected") console.warn("[quit] worker cleanup failed", r.reason);
+      }).finally(() => {
         comfyQuitCleanupFinished = true;
         app.quit();
       });
@@ -1856,6 +1858,7 @@ app.on("before-quit", (event) => {
     return;
   }
   quittingMainWindow = true;
+  preventDesktopWorkerStarts();
   void stopAgentRuntime();
   void mcpServer?.close();
 });

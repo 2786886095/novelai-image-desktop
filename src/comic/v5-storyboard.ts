@@ -15,15 +15,27 @@ function characterText(value:unknown):string {
  if(cards.length>100||!cards.every(c=>c!==null&&((typeof c==='object'&&!Array.isArray(c)&&Object.keys(c).length>0)||typeof c==='string')))return fail();
  return val(cards.map(c=>typeof c==='string'?c:JSON.stringify(c,null,2)).join('\n\n'),20000);
 }
+// A draft is editable: changing the desired page count or entering a fifth line
+// must not erase the saved storyboard. Submission still enforces the full limits.
 export function parseV5Storyboard(raw:string,count:number,single:boolean):V5Storyboard{
- if(raw.length>160000||!Number.isInteger(count)||count<1||count>30)fail();
+ return readStoryboard(raw,{count,single});
+}
+export function readStoryboardDraft(raw:string):V5Storyboard{return readStoryboard(raw);}
+function readStoryboard(raw:string,submission?:{count:number;single:boolean}):V5Storyboard{
+ const draft=!submission,single=submission?.single;
+ if(raw.length>160000||(submission&&(!Number.isInteger(submission.count)||submission.count<1||submission.count>30)))fail();
  const x=JSON.parse(raw.trim().replace(/^```(?:json)?\s*\n([\s\S]*)\n```$/i,'$1'));
- if(!x||!Array.isArray(x.pages)||x.pages.length!==count)fail();
+ if(!x||!Array.isArray(x.pages)||x.pages.length<1||x.pages.length>30||(submission&&x.pages.length!==submission.count))fail();
  const pages=x.pages.map((p:any)=>{
- if(!p||!layoutIds.includes(p.layout)||!Array.isArray(p.panels)||p.panels.length<(single?1:4)||p.panels.length>(single?1:8))fail();
+ if(!p||!layoutIds.includes(p.layout)||!Array.isArray(p.panels)||p.panels.length<(draft||single?1:4)||p.panels.length>(!draft&&single?1:8))fail();
  let bubbles=0;
- const panels=p.panels.map((a:any)=>{if(!a||!Array.isArray(a.dialogue)||a.dialogue.length>2)fail();bubbles+=a.dialogue.length;return{position:val(a.position),camera:val(a.camera),scene:val(a.scene),actors:val(a.actors),action:val(a.action),balloon:optionalText(a.balloon),sfx:optionalText(a.sfx),transition:val(a.transition),dialogue:a.dialogue.map((d:any)=>val(d,750))};});
- if(bubbles>4)fail();
+ const panels=p.panels.map((a:any)=>{if(!a)fail();
+ const lines=draft&&(a.dialogue==null||a.dialogue==='')?[]:a.dialogue;
+ if(!Array.isArray(lines))fail();
+ const dialogue=lines.map((d:unknown)=>val(d,draft?160000:750)).filter((line:string)=>line.trim()!=='');
+ if(!draft&&dialogue.length>2)fail();
+ bubbles+=dialogue.length;return{position:val(a.position),camera:val(a.camera),scene:val(a.scene),actors:val(a.actors),action:val(a.action),balloon:optionalText(a.balloon),sfx:optionalText(a.sfx),transition:val(a.transition),dialogue};});
+ if(!draft&&bubbles>4)fail();
  return {purpose:val(p.purpose),layout:p.layout,ending:val(p.ending),turn:val(p.turn),cuts:val(p.cuts),panels};});
  return {nodes:val(x.nodes,10000),pacing:val(x.pacing,10000),cuts:val(x.cuts,10000),characters:characterText(x.characters),pages};
 }

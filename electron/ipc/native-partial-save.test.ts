@@ -21,7 +21,7 @@ let root:string, images:Buffer[], zip:Buffer;
 const params={...DEFAULT_PARAMS,positivePrompt:'forest',seedMode:'fixed' as const,seed:42};
 beforeEach(async()=>{
  root=await fs.mkdtemp(path.join(os.tmpdir(),'native-partial-save-'));
- state.settings={outputDir:root,imageBaseUrl:'https://image.novelai.net',apiBaseUrl:'https://api.novelai.net',streamPreviewEnabled:false,keepImageMetadata:true,imageNameTemplate:'{date}-{seq}'};
+ state.settings={outputDir:root,allowCustomEndpoint:true,imageBaseUrl:'https://image.novelai.net',apiBaseUrl:'https://api.novelai.net',streamPreviewEnabled:false,keepImageMetadata:true,imageNameTemplate:'{date}-{seq}'};
  state.post.mockReset();state.get.mockReset().mockRejectedValue(Error('fixture account unavailable'));state.history.mockReset();state.write.mockReset();
  const real=await vi.importActual<typeof import('./image-output')>('./image-output');state.write.mockImplementation(real.writeUniqueImageFile);
  images=await Promise.all(['#abc','#def','#123'].map(background=>sharp({create:{width:8,height:8,channels:3,background}}).png().toBuffer()));

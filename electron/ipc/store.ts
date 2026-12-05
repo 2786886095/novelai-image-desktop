@@ -9,6 +9,7 @@ import {DEFAULT_OPENAI_IMAGE_EDIT,normalizeOpenAIImageEditSettings} from "../../
 import { isLangbaiRelay } from "./langbai-relay";
 import { currentNaiAccount, getNaiAccountSummary, rememberNaiAccountSummary, naiAccountsBusy, configureLegacyNaiBinding, boundLegacyNaiAccount, legacyNaiBindingAllowed, naiAccountRevision } from './nai-accounts-runtime';
 import { ensureNaiAccountsLoaded } from './nai-accounts';
+import {naiCredentialEndpoint,INVALID_NAI_ENDPOINT} from '../../src/nai-endpoint';
 import {normalizeNovelAiSettings,NOVELAI_ONLY_MESSAGE} from '../../src/novelai-only-settings';
 import {normalizePromptSkillSettings} from "../../src/prompt-skill-settings";
 import { refreshShippedTemplates } from "../../src/data/prompt-template-migration";
@@ -57,7 +58,7 @@ export interface PersistedData {
 }
 
 let cache: PersistedData | null = null;
-configureLegacyNaiBinding(()=>{const data=readStore();return {token:data.token,apiBaseUrl:data.settings.apiBaseUrl,imageBaseUrl:data.settings.imageBaseUrl,allowCustomEndpoint:data.settings.allowCustomEndpoint,allowCustomEndpointFallback:data.settings.allowCustomEndpointFallback};});
+configureLegacyNaiBinding(()=>{const data=readStore();return {token:data.token,apiBaseUrl:data.settings.apiBaseUrl,imageBaseUrl:data.settings.imageBaseUrl,allowCustomEndpoint:data.settings.allowCustomEndpoint};});
 
 function storePath() {
   return path.join(app.getPath("userData"), "novelai-image-desktop.json");
@@ -194,7 +195,6 @@ export function defaultSettings(): AppSettings {
     compatibleImage: { baseUrl: "", model: "", size: "1024x1024", responseFormat: "auto" },
     harnessAutoUpdatePlugins: true,
     allowCustomEndpoint: true,
-    allowCustomEndpointFallback: false,
     proxyMode: "auto",
     proxyUrl: "",
     proxyForNai: true,
@@ -322,6 +322,11 @@ function normalize(raw: Partial<PersistedData> | null): PersistedData {
   const defaults = defaultSettings();
   const rawSettings = (raw?.settings ?? {}) as Partial<AppSettings>;
   const settings = normalizeNovelAiSettings({ ...defaults, ...rawSettings });
+  for(const key of ['apiBaseUrl','imageBaseUrl'] as const){
+    // The defaults initialize a new installation, not an unknown credential binding.
+    if(typeof settings[key]!=='string' || (!Object.hasOwn(rawSettings,key) &&
+       (raw?.token || credentialVault.issues().includes('token'))))settings[key]='';
+  }
   settings.uiTypography=normalizeTypography(rawSettings.uiTypography);
   settings.automaticComparison=normalizeAutomaticComparison(rawSettings.automaticComparison);
   settings.copyImageMetadata = rawSettings.copyImageMetadata === true;
@@ -493,29 +498,10 @@ function normalize(raw: Partial<PersistedData> | null): PersistedData {
       settings.stylePromptPresetGroups.push(preset.group);
     }
   }
-  // Old releases allowed the two official subdomains to be swapped. Both are
-  // trusted hosts, but they do not serve the same routes; a stale API host in
-  // the image slot makes every generation fail until app data is reset.
-  if (!settings.allowCustomEndpoint) {
-    settings.apiBaseUrl = defaults.apiBaseUrl;
-    settings.imageBaseUrl = defaults.imageBaseUrl;
-  } else {
-    const repairOfficialRole = (value: string, fallback: string) => {
-      try {
-        const url = new URL(value);
-        const fallbackHost = new URL(fallback).hostname.toLowerCase();
-        const host = url.hostname.toLowerCase();
-        const official =
-          url.protocol === "https:" &&
-          (host === "novelai.net" || host.endsWith(".novelai.net"));
-        return official && host !== fallbackHost ? fallback : value;
-      } catch {
-        return value;
-      }
-    };
-    settings.apiBaseUrl = repairOfficialRole(settings.apiBaseUrl, defaults.apiBaseUrl);
-    settings.imageBaseUrl = repairOfficialRole(settings.imageBaseUrl, defaults.imageBaseUrl);
-  }
+  // Keep the configured addresses even if authorization was revoked. Replacing
+  // them with defaults here would rebind the saved key before request checks.
+  settings.allowCustomEndpoint = rawSettings.allowCustomEndpoint === undefined
+    ? defaults.allowCustomEndpoint : rawSettings.allowCustomEndpoint === true;
   if (!rawSettings.proxyMode) {
     const legacyProxy = rawSettings.proxyUrl?.trim() ?? "";
     if (!legacyProxy || legacyProxy.toLowerCase().replace(/\/$/, "") === "http://127.0.0.1:7890") {
@@ -677,6 +663,19 @@ export function credentialIssues() { return credentialVault.issues(); }
 
 export function writeStore(next: PersistedData, replaceCredentials: readonly string[] = []) {
   next={...next,settings:normalizeNovelAiSettings(next.settings)};
+  // Includes bulk Agent/configuration/backup writes. Never reinterpret a retained
+  // legacy key (including unavailable ciphertext) as a key for a new origin.
+  if(cache){
+    const retained=!!(cache.token && cache.token===next.token) ||
+      (!replaceCredentials.includes("token") && credentialVault.issues().includes("token"));
+    for(const key of ["apiBaseUrl","imageBaseUrl"] as const){
+      if(cache.settings[key]===next.settings[key])continue; // Keep unrelated writes possible while quarantined.
+      const dest=naiCredentialEndpoint(next.settings[key]);
+      if(!dest)throw Error(INVALID_NAI_ENDPOINT);
+      if(retained && naiCredentialEndpoint(cache.settings[key])?.origin!==dest.origin)
+        throw Error("无法确认与旧凭据同一来源。请从账户管理添加新地址和凭据，或先明确清除旧凭据。");
+    }
+  }
   const file = storePath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   rotateBackupsSync(file);
@@ -692,7 +691,7 @@ export function getSettings(): AppSettings {
   const selected=currentNaiAccount();
   const legacy=boundLegacyNaiAccount();
   if(legacy) { const {token:_token,...endpoints}=legacy; Object.assign(settings,endpoints); }
-  if(selected) Object.assign(settings,{apiBaseUrl:selected.apiBaseUrl,imageBaseUrl:selected.imageBaseUrl,allowCustomEndpoint:selected.legacyConfiguration?.allowCustomEndpoint??(selected.method==='relay'),allowCustomEndpointFallback:selected.legacyConfiguration?.allowCustomEndpointFallback??false});
+  if(selected) Object.assign(settings,{apiBaseUrl:selected.apiBaseUrl,imageBaseUrl:selected.imageBaseUrl,allowCustomEndpoint:selected.legacyConfiguration?.allowCustomEndpoint??(selected.method==='relay')});
   if(selected?.relayProtocol==='openai-images'){
     settings.imageProvider='openai-images';
     settings.compatibleImage={baseUrl:selected.apiBaseUrl,model:selected.relayModel!,size:'auto',responseFormat:'auto'};
@@ -710,13 +709,15 @@ export function getSetting<K extends SettingKey>(key: K): AppSettings[K] {
 }
 
 export function setSetting<K extends SettingKey>(key: K, value: AppSettings[K]): AppSettings[K] {
+  if (String(key) === "allowCustomEndpointFallback") throw Error("该设置已移除。");
+  if (key === "allowCustomEndpoint" && typeof value !== "boolean") throw Error("自定义接口授权必须是布尔值。");
   if (key === "mcpServerEnabled" && typeof value !== "boolean") throw new Error("Invalid MCP enabled setting");
   if (key === "mcpServerPort" && (typeof value !== "number" || !Number.isInteger(value) || value < 1024 || value > 65535)) throw new Error("Invalid MCP port");
   if (key === "mcpMaxAnlasPerCall" && (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100000)) throw new Error("Invalid MCP Anlas limit");
   if (key === "copyImageMetadata" && typeof value !== "boolean") throw new Error("Invalid image metadata copy setting");
   if (key === "closeToTray" && value !== null && typeof value !== "boolean") throw new Error("Invalid close-to-tray setting");
   if (key === "imageOutputFormat" && value !== "png" && value !== "webp") throw new Error("Invalid image output format");
-  if(['apiBaseUrl','imageBaseUrl','allowCustomEndpoint','allowCustomEndpointFallback'].includes(key) && (currentNaiAccount() || naiAccountsBusy())) throw Error('账户接口由所选账户绑定；操作期间不能修改。');
+  if(['apiBaseUrl','imageBaseUrl','allowCustomEndpoint'].includes(key) && (currentNaiAccount() || naiAccountsBusy())) throw Error('账户接口由所选账户绑定；操作期间不能修改。');
   if(key==='imageProvider'&&value!=='novelai'&&value!=='openai-images')throw Error(NOVELAI_ONLY_MESSAGE);
   if (key === "outputDir" && (typeof value !== "string" || !value.trim())) throw new Error("请选择图片保存目录，保存位置不可留空。");
   if ((PROTECTED_DIRECTORY_KEYS as readonly string[]).includes(key) && typeof value === "string") {
@@ -747,13 +748,17 @@ export function completeSetup() {
 export function getToken() {
   ensureNaiAccountsLoaded();
   const selected=currentNaiAccount(); if(selected) return selected.token;
-  const legacy=boundLegacyNaiAccount(); if(legacy) return legacy.token;
-  return legacyNaiBindingAllowed()?readStore().token:undefined;
+  const legacy=boundLegacyNaiAccount();
+  if(!legacy && !legacyNaiBindingAllowed())return undefined;
+  const data=legacy??readStore().settings;
+  if(!naiCredentialEndpoint(data.apiBaseUrl)||!naiCredentialEndpoint(data.imageBaseUrl))return undefined;
+  return legacy?legacy.token:readStore().token;
 }
 
 export function setToken(token: string) {
   if(currentNaiAccount()) throw Error('请通过账户管理新增 Token；不会覆盖已选账户。');
   const data = { ...readStore(), token };
+  if(token.trim() && (!naiCredentialEndpoint(data.settings.apiBaseUrl)||!naiCredentialEndpoint(data.settings.imageBaseUrl)))throw Error(INVALID_NAI_ENDPOINT);
   writeStore(data, ["token"]);
 }
 

@@ -140,8 +140,7 @@ class NovelAiCredentialSnapshot {
       AppSettings.fromJson(jsonDecode(jsonEncode(source.toJson())))
         ..apiBaseUrl = profile.apiBaseUrl
         ..imageBaseUrl = profile.imageBaseUrl
-        ..allowCustomEndpoint = profile.relay
-        ..allowCustomEndpointFallback = false;
+        ..allowCustomEndpoint = profile.relay;
   Uri imageRoute(String route) =>
       Uri.parse('${profile.imageBaseUrl.replaceAll(RegExp(r'/+$'), '')}$route');
 }
@@ -243,26 +242,26 @@ class NovelAiAccounts {
       final token = await legacyToken();
       if (token != null && token.trim().isNotEmpty) {
         final s = await legacySettings();
+        final api = NovelAiAccount.normalizeBase(s.apiBaseUrl);
         final image = NovelAiAccount.normalizeBase(s.imageBaseUrl);
-        final apiHost = Uri.tryParse(s.apiBaseUrl)?.host;
-        final apiOfficial = apiHost == 'novelai.net' ||
-            apiHost?.endsWith('.novelai.net') == true;
-        final relay = s.allowCustomEndpoint &&
-            Uri.tryParse(image)?.host != 'image.novelai.net';
+        bool custom(String value) {
+          if (value.isEmpty) return false;
+          final host = Uri.tryParse(value)?.host ?? '';
+          return host != 'novelai.net' && !host.endsWith('.novelai.net');
+        }
+        final customApi = custom(api), customImage = custom(image);
+        final relay = customApi || customImage;
+        // Either slot can contain the only saved relay address. The other
+        // slot's official default must never acquire that relay credential.
         final p = NovelAiAccount(
-            id: 'legacy-v1',
-            label: '用户1',
-            method: relay ? 'relay' : 'token',
-            // A legacy relay may have left the unused API slot at the official
-            // default. Never move its token to that host during migration.
-            apiBaseUrl: relay
-                ? (apiOfficial
-                    ? image
-                    : NovelAiAccount.normalizeBase(s.apiBaseUrl))
-                : 'https://api.novelai.net',
-            imageBaseUrl: relay ? image : 'https://image.novelai.net');
+            id: 'legacy-v1', label: '用户1', method: relay ? 'relay' : 'token',
+            apiBaseUrl: relay ? (customApi ? api : image) : 'https://api.novelai.net',
+            imageBaseUrl: relay ? (customImage ? image : api) : 'https://image.novelai.net');
         p.validate(token);
-        await _commit([NovelAiCredentialSnapshot(p, token.trim())], p.id);
+        // Retain a previously disabled relay, but require an explicit account
+        // selection before use. Never reinterpret the key as an official one.
+        await _commit([NovelAiCredentialSnapshot(p, token.trim())],
+            relay && !s.allowCustomEndpoint ? null : p.id);
       } else {
         await _commit([], null);
       }

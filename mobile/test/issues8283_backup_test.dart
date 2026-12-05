@@ -18,6 +18,23 @@ void main() {
  setUp(()=>root=Directory.systemTemp.createTempSync('issues8283-zip-'));
  tearDown(()=>root.deleteSync(recursive:true));
  File file(List<int> bytes) => File('${root.path}/fixture.zip')..writeAsBytesSync(bytes);
+ final desktopFixture=Platform.environment['STUDIO_TEST_BACKUP_OUTPUT'];
+ if (desktopFixture!=null) test('inspect actual Electron quick-card archive on mobile',() async {
+   final manifest=await validateBackupSnapshot(desktopFixture);
+   expect(manifest['version'],1);
+   final backing=await BoundedBackupArchive.open(desktopFixture);
+   try {
+     final cards=jsonDecode(utf8.decode(readBoundedBackupEntry(backing.archive.findFile('data/desktop-quick-cards.json')!))) as List;
+     final ref=(cards.firstWhere((row)=>row['data']['preciseReferences']!=null)['data']['preciseReferences'] as List).single;
+     expect(ref.containsKey('base64'),isFalse);expect(ref.containsKey('previewUrl'),isFalse);
+     expect(backing.archive.findFile(ref['imageAsset']['asset']),isNotNull);
+   } finally {backing.close();}
+ });
+ test('large legacy desktop-only cards do not block other categories; ordinary JSON still bounded',() async {
+   final legacy='["'+'a' * BoundedBackupArchive.maxJsonBytes+'"]';
+   expect((await validateBackupSnapshot(file(fixture(name:'data/desktop-quick-cards.json',content:legacy)).path))['version'],1);
+   await expectLater(validateBackupSnapshot(file(fixture(name:'data/configuration.json',content:legacy)).path),throwsFormatException);
+ });
  test('4GiB compressed boundary accepts exact limit but not one byte more',() {
    BoundedBackupArchive.validateFileLength(4*1024*1024*1024);
    expect(()=>BoundedBackupArchive.validateFileLength(4*1024*1024*1024+1),throwsFormatException);

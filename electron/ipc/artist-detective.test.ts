@@ -7,10 +7,11 @@ import { PassThrough } from "node:stream";
 const mock = vi.hoisted(() => ({ root: "", launch: vi.fn(), token: "FIXTURE_ONLY", open: vi.fn() }));
 vi.mock("electron", () => ({ app: { getPath: () => mock.root, getAppPath: () => mock.root }, dialog: { showOpenDialog: vi.fn() }, shell: { openPath: mock.open } }));
 vi.mock("node:child_process", () => ({ spawn: (...args: unknown[]) => mock.launch(...args) }));
-vi.mock("./store", () => ({ getToken: () => mock.token, getSetting: () => 'zh-CN', getSettings: () => ({imageBaseUrl:'https://image.novelai.net'}), atomicWriteFileSync: (file: string, text: string) => fs.writeFileSync(file, text) }));
+vi.mock("./store", () => ({ getToken: () => mock.token, getSetting: () => 'zh-CN', getSettings: () => ({apiBaseUrl:'https://api.novelai.net',imageBaseUrl:'https://image.novelai.net'}), atomicWriteFileSync: (file: string, text: string) => fs.writeFileSync(file, text) }));
 vi.mock("./local-media-protocol", () => ({ toLocalMediaUrl: (file: string) => "local:" + file }));
 vi.mock('./detective-runtime-check',()=>({detectiveRuntimeChecking:()=>false,detectiveRuntimeValidation:()=>({state:'passed'}),validateDetectiveRuntime:vi.fn()}));
-import { detectiveStart, detectiveStatus } from "./artist-detective";
+import { detectiveStart, detectiveStatus, detectiveStop, detectiveClearResults } from "./artist-detective";
+import { desktopWorkersBusy, resetDesktopWorkers, shutdownDesktopWorkers } from "./desktop-worker-lifetime";
 
 describe("desktop Artist Detective bridge", () => {
   let spawned: EventEmitter & { stdin: PassThrough; kill: ReturnType<typeof vi.fn>; pid: undefined };
@@ -28,6 +29,65 @@ describe("desktop Artist Detective bridge", () => {
   });
   afterEach(() => { spawned.emit("close", 0); fs.rmSync(mock.root, { recursive: true, force: true }); });
   const request = () => ({ image: path.join(mock.root, "reference.png"), prompt: "1girl, standing", style: "cel shading", budget: 300 });
+  it("stops only the owned run and preserves its in-flight result", async () => {
+    const {spawn} = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+    const script = `const fs=require('fs'),p=require('path');let input='';
+      process.stdin.on('data',c=>input+=c); process.stdin.on('end',()=>{
+        const dir=JSON.parse(input).output;const t=setInterval(()=>{
+          if(fs.existsSync(p.join(dir,'STOP'))){fs.writeFileSync(p.join(dir,'result.fixture'),'finished');clearInterval(t);}
+        },25);
+      });`;
+    const worker = spawn(process.execPath, ["-e", script], {windowsHide:true});
+    mock.launch.mockReturnValueOnce(worker);
+    try {
+      const {directory} = await detectiveStart(request());
+      await expect(detectiveClearResults({directory:directory!,deleteImages:false})).rejects.toThrow();
+      const cfg = path.join(mock.root,"artist-detective-runtime.json");
+      const foreign = path.join(mock.root,"not-ours"); fs.mkdirSync(foreign);
+      fs.writeFileSync(cfg, JSON.stringify({...JSON.parse(fs.readFileSync(cfg,"utf8")),directory:foreign,pid:process.pid}));
+      detectiveStop();
+      await vi.waitFor(()=>expect(worker.exitCode).toBe(0));
+      expect(fs.readFileSync(path.join(directory!,"result.fixture"),"utf8")).toBe("finished");
+      expect(fs.existsSync(path.join(foreign,"STOP"))).toBe(false);
+      expect(detectiveStatus().running).toBe(false);
+    } finally { worker.kill(); }
+  });
+  it("quit/update escalates a stuck real worker, awaits bridge cleanup and permits a failed-update reset", async () => {
+    const {spawn} = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+    const worker = spawn(process.execPath, ["-e","process.stdin.resume();setInterval(()=>{},1000)"], {windowsHide:true});
+    mock.launch.mockReturnValueOnce(worker);
+    try {
+      const {directory} = await detectiveStart(request());
+      await shutdownDesktopWorkers();
+      expect(fs.existsSync(path.join(directory!,"STOP"))).toBe(true);
+      expect(worker.signalCode ?? worker.exitCode).not.toBeNull();
+      expect(detectiveStatus().running).toBe(false);
+      expect(desktopWorkersBusy()).toBe(false);
+      await expect(detectiveStart(request())).rejects.toThrow("shutting down");
+      resetDesktopWorkers();
+      expect((await detectiveStart(request())).running).toBe(true);
+    } finally { resetDesktopWorkers(); worker.kill(); }
+  });
+  it("a repeated Stop cannot extend the grace period on a stuck worker", async () => {
+    await detectiveStart(request());
+    vi.useFakeTimers();
+    try {
+      detectiveStop(); vi.advanceTimersByTime(180_000);
+      detectiveStop(); expect(spawned.kill).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(10_000);
+      expect(spawned.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
+    } finally { vi.useRealTimers(); }
+  });
+  it("shutdown during bridge startup prevents the late worker spawn", async () => {
+    const starting = detectiveStart(request());
+    const stopped = shutdownDesktopWorkers();
+    try {
+      await expect(starting).rejects.toThrow();
+      await stopped;
+      expect(mock.launch).not.toHaveBeenCalled();
+      expect(desktopWorkersBusy()).toBe(false);
+    } finally { resetDesktopWorkers(); }
+  });
   it("keeps credentials out of argv, environment overrides and persistent config", async () => {
     const status = await detectiveStart(request());
     expect(status.ready).toBe(true);

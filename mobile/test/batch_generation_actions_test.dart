@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'dart:async';
+import 'batch_source_fixture.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -106,6 +107,7 @@ void deliver(BatchGenerationActions actions, Map<String, dynamic> args,
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(isolateBatchSources);
   late LaunchStorage storage;
   late LaunchApp app;
   late AgentSessionControls sessions;

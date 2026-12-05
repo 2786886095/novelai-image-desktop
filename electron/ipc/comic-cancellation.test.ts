@@ -6,7 +6,7 @@ import {DEFAULT_PARAMS,type TagComicGenerateRequest} from '../../src/types';
 const mock=vi.hoisted(()=>({references:vi.fn(),token:vi.fn(),group:vi.fn()}));
 vi.mock('electron',()=>({app:{getPath:()=>os.tmpdir()},dialog:{},nativeImage:{}}));
 vi.mock('./comic-assets',()=>({readComicReferences:mock.references,readComicImage:vi.fn(),buildComicSelectedZip:vi.fn(),writeComicZip:vi.fn()}));
-vi.mock('./store',()=>({getToken:mock.token,getSettings:()=>({}),ensureHistoryGroup:mock.group}));
+vi.mock('./store',()=>({getToken:mock.token,getSettings:()=>({imageBaseUrl:'https://image.novelai.net',apiBaseUrl:'https://api.novelai.net',allowCustomEndpoint:false}),ensureHistoryGroup:mock.group}));
 import {generateTagComicCandidate,cancelTagComicGeneration,generateImage,waitTagComicGeneration} from './nai';
 const request=(runId:string):TagComicGenerateRequest=>({runId,projectId:'project',projectTitle:'comic',panelId:'panel',panelIndex:1,params:{...DEFAULT_PARAMS,positivePrompt:'forest'},panelPrompt:'forest',globalStylePrompt:'',globalNegativePrompt:'',preciseReferences:[]});
 beforeEach(()=>{vi.clearAllMocks();mock.references.mockResolvedValue([]);mock.token.mockReturnValue('');mock.group.mockReturnValue({id:'group',name:'comic'});});

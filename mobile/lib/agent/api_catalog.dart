@@ -20,11 +20,6 @@ final Map<String,dynamic> apiProfiles=Map<String,dynamic>.from(jsonDecode(r'''{
         "key": "allowCustomEndpoint",
         "title": "允许自定义服务接收凭据",
         "type": "boolean"
-      },
-      "allowCustomEndpointFallback": {
-        "key": "allowCustomEndpointFallback",
-        "title": "自定义失败后尝试官方收费服务",
-        "type": "boolean"
       }
     }
   },

@@ -76,7 +76,7 @@ Future<void> _run()async{
   }catch(error,stack){_errors.add(error);print('FEATURE_FIXTURE_ERROR:$error\n$stack');r.response.statusCode=500;await r.response.close();}
  });
  final base='http://127.0.0.1:${server.port}';
- final app=AppState(api:api,storage:storage)..settings=AppSettings(imageBaseUrl:base,apiBaseUrl:base,visionApiUrl:base,visionApiModel:'fixture',allowCustomEndpoint:true,allowCustomEndpointFallback:false,proxyMode:'direct',saveToGallery:false,streamPreviewEnabled:false,imageOutputDir:root.path,reverseConvertDshEnabled:false,promptCodexEnhanceEnabled:false,promptRuleAutoRepairEnabled:false,reversePromptSkillVersion:'1.0.0',reversePromptTemplates:{'natural':'Neutral natural caption'})..params=GenerateParams(width:1024,height:1024,seed:42,seedMode:'fixed')..workbenchImage=source..i2iOriginalImage=source..inpaintSourceMode='latest';
+ final app=AppState(api:api,storage:storage)..settings=AppSettings(imageBaseUrl:base,apiBaseUrl:base,visionApiUrl:base,visionApiModel:'fixture',allowCustomEndpoint:true,proxyMode:'direct',saveToGallery:false,streamPreviewEnabled:false,imageOutputDir:root.path,reverseConvertDshEnabled:false,promptCodexEnhanceEnabled:false,promptRuleAutoRepairEnabled:false,reversePromptSkillVersion:'1.0.0',reversePromptTemplates:{'natural':'Neutral natural caption'})..params=GenerateParams(width:1024,height:1024,seed:42,seedMode:'fixed')..workbenchImage=source..i2iOriginalImage=source..inpaintSourceMode='latest';
  await storage.setSettings(app.settings);
  try{
   await storage.setToken('FIXTURE_ONLY_NOT_A_USER_TOKEN');await storage.setVisionKey('FIXTURE_ONLY_NOT_A_USER_KEY');

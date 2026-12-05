@@ -115,19 +115,9 @@ String resolveNovelAiBaseUrl(
   // dedicated upscaler use the image host. Older saved settings could put
   // api.novelai.net in the image slot and persist opaque HTTP failures.
   if (official) return host == expectedHost ? normalized : fallback;
-  return settings.allowCustomEndpoint ? normalized : fallback;
+  if (!settings.allowCustomEndpoint) throw const FormatException('未授权自定义接口；未发送密钥。');
+  return normalized;
 }
-
-bool shouldFallbackToOfficialImageEndpoint(
-  Uri requestUri,
-  int statusCode,
-  AppSettings settings,
-) =>
-    settings.allowCustomEndpoint &&
-    settings.allowCustomEndpointFallback &&
-    (statusCode == 401 || statusCode == 403) &&
-    (requestUri.scheme != 'https' ||
-        requestUri.host.toLowerCase() != 'image.novelai.net');
 
 const _upscaleModel = 'nai-diffusion-5-curated';
 const _upscaleDeclaredBlurSigma = 0;
@@ -917,9 +907,7 @@ class NaiApi {
         : _merge(modePrompt,tags);
     final effectiveNegative = _merge(
         params.negativePrompt, _ucPresetText(params.model, params.ucPreset));
-    final charCaptions = extras.charCaptions
-        .where((c) => c.enabled && c.prompt.trim().isNotEmpty)
-        .take(params.maxCharacterPrompts)
+    final charCaptions = activeCharacters
         .map((c) => {
               'char_caption': c.prompt.trim(),
               // The V4/V4.5 API requires a center even when placement is left
@@ -933,25 +921,16 @@ class NaiApi {
               ],
             })
         .toList();
-    final negativeCharCaptions =
-        !params.isMediumEffort && activeCharacters.any((c) => c.negativePrompt.trim().isNotEmpty)
-            ? activeCharacters
-                .map((c) => {
-                      'char_caption': c.negativePrompt.trim(),
-                      'centers': [
-                        {
-                          'x': c.useCoords ? c.x.clamp(0, 1) : 0.5,
-                          'y': c.useCoords ? c.y.clamp(0, 1) : 0.5,
-                        }
-                      ],
-                    })
-                .toList()
-            : <Map<String, Object>>[];
-    final hasCoords = structuredCharacters &&
-        extras.charCaptions
-            .where((caption) => caption.enabled && caption.prompt.trim().isNotEmpty)
-            .take(params.maxCharacterPrompts)
-            .any((caption) => caption.useCoords);
+    // Structured positive/negative role slots use the same order and centers.
+    final negativeCharCaptions = [
+      if (!params.isMediumEffort)
+        for (var i = 0; i < activeCharacters.length; i++)
+          {
+            'char_caption': activeCharacters[i].negativePrompt.trim(),
+            'centers': charCaptions[i]['centers'],
+          },
+    ];
+    final hasCoords = structuredCharacters && activeCharacters.any((c) => c.useCoords);
     final inputPrompt = structuredCharacters || charCaptions.isEmpty
         ? effectivePrompt
         : [
@@ -2072,21 +2051,19 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
     bool useMultipart,
   ) async {
     if (!useMultipart) {
-      return client.post(
-        uri,
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-          'Accept': 'application/zip, application/octet-stream',
-        },
-        body: jsonEncode(payload),
-      );
+      final request = http.Request('POST', uri)
+        ..followRedirects = false
+        ..headers.addAll({'Authorization': 'Bearer $token','Content-Type':'application/json',
+          'Accept':'application/zip, application/octet-stream'})
+        ..body = jsonEncode(payload);
+      return http.Response.fromStream(await client.send(request));
     }
     final params = Map<String, dynamic>.from(payload['parameters'] as Map);
     final images =
         ((params.remove('director_reference_images') as List?) ?? const [])
             .cast<String>();
     final request = http.MultipartRequest('POST', uri)
+      ..followRedirects = false
       ..headers['Authorization'] = 'Bearer $token'
       ..headers['Accept'] = 'application/zip, application/octet-stream';
 
@@ -2185,6 +2162,7 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
         if (cancelled()) throw const GenerationCancelledException();
         scope?.credentials(token,settings);
         final request = http.MultipartRequest('POST', uri)
+          ..followRedirects = false
           ..headers['Authorization'] = 'Bearer $token'
           ..headers['Accept'] =
               'application/x-msgpack, text/event-stream, application/zip'
@@ -2230,12 +2208,6 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
         }
         final errorBytes = await response.stream.toBytes();
         final message = utf8.decode(errorBytes, allowMalformed: true);
-        if (shouldFallbackToOfficialImageEndpoint(
-            uri, response.statusCode, settings)) {
-          uri = Uri.parse('https://image.novelai.net/ai/generate-image-stream');
-          attempt = -1;
-          continue;
-        }
         if ({404, 405, 415, 501}.contains(response.statusCode) ||
             _streamingUnavailable(message)) {
           if(settings.allowCustomEndpoint && uri.host!='image.novelai.net') {
@@ -2298,12 +2270,6 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
                   .timeout(const Duration(seconds: 180));
           if (response.statusCode == 200 || response.statusCode == 201) {
             return response.bodyBytes;
-          }
-          if (shouldFallbackToOfficialImageEndpoint(
-              uri, response.statusCode, settings)) {
-            uri = Uri.parse('https://image.novelai.net/ai/generate-image');
-            attempt = -1;
-            continue;
           }
           if (response.statusCode != 429 || attempt >= 3) {
             throw NaiHttpException(response.statusCode, response.statusCode==404 && settings.allowCustomEndpoint

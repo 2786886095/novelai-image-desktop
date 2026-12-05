@@ -86,6 +86,15 @@ it("creates and moves groups, previews exact metadata rules, and finds character
     expect(documented.length, "MCP inventory table is missing or contains duplicate entries").toBe(new Set(documented).size);
     expect([...list].sort(), "Update the MCP inventory in the same change as tools/list").toEqual(documented.sort());
     console.log("MCP_DOCUMENTED_INVENTORY=" + documented.length + "/" + list.length);
+    const jpegPath=path.join(fixture.dir,'rotated.jpg');
+    const sharp=(await import('sharp')).default;
+    await sharp({create:{width:192,height:128,channels:3,background:'red'}})
+      .jpeg().withMetadata({orientation:6}).toFile(jpegPath);
+    const camera=await data('import_image',{path:jpegPath});
+    expect(camera).toMatchObject({width:128,height:192});
+    const viewed=await call('view_image',{image:camera.attachmentId,region:{x:0.25,y:0.75,width:0.5,height:0.25}});
+    const cropPreview=viewed.result.content.find((item:{type:string})=>item.type==='image');
+    expect(await sharp(Buffer.from(cropPreview.data,'base64')).metadata()).toMatchObject({width:64,height:48});
     const live = await data("search_gallery_tags",{model:"v5",category:"character",query:"miku"});
     expect(live.items[0].id).toBe("v5:character/miku");
     expect((await data("read_gallery_tag",{id:live.items[0].id})).prompt).toBe("miku, solo");

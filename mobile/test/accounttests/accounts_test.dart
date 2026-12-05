@@ -191,7 +191,7 @@ void main() {
     app.account = const AccountSummary(hasToken: true, anlasBalance: 999);
     await app.activateNaiAccount(p.id);
     expect(app.settings.imageBaseUrl, 'https://relay.example/raw');
-    expect(app.settings.allowCustomEndpointFallback, false);
+    expect(app.settings.toJson().containsKey('allowCustomEndpointFallback'), false);
     expect(app.account.anlasBalance, isNull);
     expect(await app.storage.getToken(), 'relay-token');
   });

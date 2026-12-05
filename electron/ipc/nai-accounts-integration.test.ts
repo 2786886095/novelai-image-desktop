@@ -12,7 +12,7 @@ it('activates root getToken/getSettings atomically, preserves legacy bytes, migr
  const call=(name:string,...args:unknown[])=>fixture.handlers.get(name)!({},...args);
  const migration=call('naiAccounts:migrate');expect(migration.migrated).toBe(false);const legacy=call('naiAccounts:list').find((a:{label:string})=>a.label==='用户1');expect(legacy).toBeDefined();expect(call('naiAccounts:migrate').migrated).toBe(false);
  const relay=await call('naiAccounts:add',{label:'relay',method:'relay',token:'synthetic-relay-token',apiBaseUrl:'https://relay.invalid/prefix',imageBaseUrl:'https://relay.invalid/images'});
- call('naiAccounts:select',relay.id);expect(store.getToken()).toBe('synthetic-relay-token');expect(store.getSettings()).toMatchObject({apiBaseUrl:'https://relay.invalid/prefix',imageBaseUrl:'https://relay.invalid/images',allowCustomEndpoint:true,allowCustomEndpointFallback:false,streamPreviewEnabled:true});
+ call('naiAccounts:select',relay.id);expect(store.getToken()).toBe('synthetic-relay-token');expect(store.getSettings()).toMatchObject({apiBaseUrl:'https://relay.invalid/prefix',imageBaseUrl:'https://relay.invalid/images',allowCustomEndpoint:true,streamPreviewEnabled:true});
  expect(store.readStore().settings.imageBaseUrl).toBe('https://image.novelai.net');expect(fs.readFileSync(file)).toEqual(original);
  expect(fs.readFileSync(path.join(fixture.root,'nai-accounts-v1.json'),'utf8')).not.toContain('synthetic-relay-token');
  expect(await call('naiAccounts:probe',relay.id)).toMatchObject({status:200,subscription:'available',protocol:'unverified'});

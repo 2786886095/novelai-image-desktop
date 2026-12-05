@@ -19,9 +19,9 @@ void main() {
   test('intermediary prefixes follow the saved custom-endpoint setting', () {
     final s = AppSettings(allowCustomEndpoint: false);
     expect(
-        resolveNovelAiBaseUrl('https://proxy.example/nai/ai/generate-image',
+        () => resolveNovelAiBaseUrl('https://proxy.example/nai/ai/generate-image',
             'https://image.novelai.net', s),
-        'https://image.novelai.net');
+        throwsFormatException);
     s.allowCustomEndpoint = true;
     expect(
         resolveNovelAiBaseUrl('https://proxy.example/nai/ai/generate-image',

@@ -42,7 +42,7 @@ app.whenReady().then(async()=>{
  const reference=path.join(input.profile,'fixture-reference.png');
  if(phase==='prime'){
   mode({phase:'prime',packages:'cancel'});
-  for(const[k,v]of Object.entries({language:'zh-CN',proxyMode:'manual',proxyUrl:input.proxy,proxyForNai:true,proxyForAi:true,allowCustomEndpoint:true,allowCustomEndpointFallback:false,imageBaseUrl:input.endpoint,apiBaseUrl:input.endpoint,imageProvider:'novelai',streamPreview:false,keepImageMetadata:true,outputDir:path.join(input.profile,'output')}))store.setSetting(k,v);
+  for(const[k,v]of Object.entries({language:'zh-CN',proxyMode:'manual',proxyUrl:input.proxy,proxyForNai:true,proxyForAi:true,allowCustomEndpoint:true,imageBaseUrl:input.endpoint,apiBaseUrl:input.endpoint,imageProvider:'novelai',streamPreview:false,keepImageMetadata:true,outputDir:path.join(input.profile,'output')}))store.setSetting(k,v);
   store.setToken('ARTIST_LOOPBACK_FIXTURE_NOT_A_REAL_TOKEN');store.setAccountSummary({hasActiveSubscription:true,tierLevel:3,anlasBalance:100000});
   models.saveDetectiveConfig({selectedVariant:'full',models:{full:{python:input.python,assets:input.assets,downloadDirectory:path.join(input.profile,'model-downloads')}}});
   assert.equal((await invoke('artistDetectiveStatus')).runtimeValidation.state,'unchecked');gpuIdle('runtime-validation');const verified=await invoke('artistDetectiveVerifyRuntime');assert.equal(verified.runtimeValidation.state,'passed',verified.runtimeValidation.message);const validation=verified.runtimeValidation.details;

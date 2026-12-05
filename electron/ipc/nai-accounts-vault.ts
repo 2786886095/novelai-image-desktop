@@ -1,4 +1,5 @@
-import { validateAccountProfile, normalizeNaiAccountInput, relayOperationMismatch, type NaiAccountInput, type NaiAccountProfile } from '../../src/nai-accounts';
+import {naiCredentialEndpoint,INVALID_NAI_ENDPOINT} from '../../src/nai-endpoint';
+import { modelsOriginsDiffer,MODELS_ORIGIN_ERROR,validateAccountProfile, normalizeNaiAccountInput, relayOperationMismatch, type NaiAccountInput, type NaiAccountProfile } from '../../src/nai-accounts';
 import {stableNaiAccountSummary,type NaiAccountSummary} from './nai-account-summary';
 import crypto from 'node:crypto';
 import {rememberRelaySecret} from '../relay-import-redaction';
@@ -27,13 +28,14 @@ export function parsePortableNaiAccounts(value: unknown,allowLegacyForExport=fal
       !['id','label','method','apiBaseUrl','imageBaseUrl','token'].every(k=>typeof raw[k]==='string')||
       !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(raw.id)||ids.has(raw.id))return fail();
     ids.add(raw.id);
+    requireStoredRoute(raw as Pick<NaiAccountProfile,'apiBaseUrl'|'imageBaseUrl'|'relayProtocol'>);
     let normalized:ReturnType<typeof normalizeNaiAccountInput>;
     try{
       normalized=normalizeNaiAccountInput(raw as unknown as NaiAccountInput);
       if(allowLegacyForExport&&raw.legacyConfiguration){
         const legacy=raw.legacyConfiguration;
         if(!obj(legacy)||Object.keys(legacy).some(k=>!['allowCustomEndpoint','allowCustomEndpointFallback'].includes(k))||
-          typeof legacy.allowCustomEndpoint!=='boolean'||typeof legacy.allowCustomEndpointFallback!=='boolean'||
+          typeof legacy.allowCustomEndpoint!=='boolean'||
           !['token','official-login','relay'].includes(raw.method)||!raw.label.trim()||raw.label.length>120||!raw.token.trim()||raw.token.length>16384||/[\r\n]/.test(raw.token))return fail();
         for(const base of [raw.apiBaseUrl,raw.imageBaseUrl]){const u=new URL(base);if(u.username||u.password||u.search||u.hash||
           (u.protocol!=='https:'&&!(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))return fail();}
@@ -49,12 +51,22 @@ export function parsePortableNaiAccounts(value: unknown,allowLegacyForExport=fal
       (summary.expiresAt!==undefined&&(typeof summary.expiresAt!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(summary.expiresAt)))||
       (summary.hasActiveSubscription!==undefined&&typeof summary.hasActiveSubscription!=='boolean')))return fail();
     return {id:raw.id,label:raw.label.trim(),method:normalized.method,apiBaseUrl:normalized.apiBaseUrl,
-      imageBaseUrl:normalized.imageBaseUrl,...relayFields(normalized),token:raw.token.trim(),...(allowLegacyForExport&&raw.legacyConfiguration?{legacyConfiguration:{...raw.legacyConfiguration}}:{}),...(summary?{accountSummary:stableNaiAccountSummary(summary)}:{})};
+      imageBaseUrl:normalized.imageBaseUrl,...relayFields(normalized),token:raw.token.trim(),...(allowLegacyForExport&&raw.legacyConfiguration?{legacyConfiguration:{allowCustomEndpoint:raw.legacyConfiguration.allowCustomEndpoint===true}}:{}),...(summary?{accountSummary:stableNaiAccountSummary(summary)}:{})};
   });
   if(value.selectedId!==null&&!ids.has(value.selectedId))return fail();
   return {version:1,selectedId:value.selectedId,accounts};
 }
 
+// Persisted rows have two bound addresses. Only the new-account form may derive
+// an omitted image address; never infer a credential destination during restore.
+type StoredRoute=Pick<NaiAccountProfile,'apiBaseUrl'|'imageBaseUrl'|'relayProtocol'>;
+function requireStoredRoute(a:StoredRoute){
+ if(!naiCredentialEndpoint(a.apiBaseUrl)||!naiCredentialEndpoint(a.imageBaseUrl))throw Error(INVALID_NAI_ENDPOINT);
+ if(modelsOriginsDiffer(a.relayProtocol,a.apiBaseUrl,a.imageBaseUrl))throw Error(MODELS_ORIGIN_ERROR);
+}
+function accountIdentityEndpoint(a:StoredRoute){
+ try{requireStoredRoute(a);return new URL(a.apiBaseUrl).href.replace(/\/+$/,'');}catch{return undefined;}
+}
 function relayFields(a:Pick<NaiAccountProfile,'relayProtocol'|'relayModel'>) {
   return {...(a.relayProtocol?{relayProtocol:a.relayProtocol}:{}),...(a.relayModel?{relayModel:a.relayModel}:{})};
 }
@@ -65,7 +77,12 @@ function sameRelayInterface(a:Pick<NaiAccountProfile,'relayProtocol'|'relayModel
 /** Secrets never enter list results. Failed decryption does not rewrite ciphertext. */
 export class NaiAccountsVault {
   private leases = 0;
-  constructor(private document: AccountVaultDocument, private cipher: Cipher, private persist: (document: AccountVaultDocument) => void) {}
+  constructor(private document: AccountVaultDocument, private cipher: Cipher, private persist: (document: AccountVaultDocument) => void) {
+    // Accept old local vaults without rewriting or decrypting them on read.
+    // Subsequent writes and all snapshots contain only the surviving grant.
+    this.document = {...document, accounts:document.accounts.map(account => account.legacyConfiguration
+      ? {...account, legacyConfiguration:{allowCustomEndpoint:account.legacyConfiguration.allowCustomEndpoint===true}} : account)};
+  }
   list(): NaiAccountProfile[] { return this.document.accounts.map(a => ({id:a.id,label:a.label,method:a.method,apiBaseUrl:a.apiBaseUrl,imageBaseUrl:a.imageBaseUrl,...relayFields(a),...(a.legacyConfiguration?{legacyConfiguration:{...a.legacyConfiguration}}:{})})); }
   accountSummary(id:string){const value=this.document.accounts.find(a=>a.id===id)?.accountSummary;return value?stableNaiAccountSummary(value):undefined;}
   rememberAccountSummary(id:string,summary:NaiAccountSummary){
@@ -84,7 +101,7 @@ export class NaiAccountsVault {
         const {legacyConfiguration:legacy,...profile}=lease.snapshot;
         // Preserve ambiguous migrated routing in the archive rather than losing
         // its key or forwarding it to a guessed provider during restore.
-        let needsReview=false;try{validateAccountProfile(profile);}catch{needsReview=true;}
+        let needsReview=profile.method==='relay' && legacy?.allowCustomEndpoint===false;try{validateAccountProfile(profile);}catch{needsReview=true;}
         return {...profile,...(needsReview&&legacy?{legacyConfiguration:{...legacy}}:{}),...(a.accountSummary?{accountSummary:stableNaiAccountSummary(a.accountSummary)}:{})};
       }
       finally{lease.release();}
@@ -98,7 +115,7 @@ export class NaiAccountsVault {
     const accounts=[...this.document.accounts],mapping=new Map<string,string>();
     const endpoint=(value:string)=>new URL(value.trim()).href.replace(/\/+$/,'');
     for(const incoming of portable.accounts){
-      const duplicate=accounts.find(a=>endpoint(a.apiBaseUrl)===endpoint(incoming.apiBaseUrl)&&sameRelayInterface(a,incoming)&&
+      const duplicate=accounts.find(a=>accountIdentityEndpoint(a)===endpoint(incoming.apiBaseUrl)&&sameRelayInterface(a,incoming)&&
         this.cipher.decryptString(Buffer.from(a.encryptedToken,'base64')).trim()===incoming.token);
       const id=duplicate?.id??(accounts.some(a=>a.id===incoming.id)?crypto.randomUUID():incoming.id);
       mapping.set(incoming.id,id);
@@ -128,7 +145,7 @@ export class NaiAccountsVault {
     if(!accountCipherAvailable(this.cipher))throw Error('OS credential encryption unavailable');
     const address=new URL(normalized.apiBaseUrl).href.replace(/\/+$/,'');
     for(const account of this.list()){
-      if(new URL(account.apiBaseUrl).href.replace(/\/+$/,'')!==address||!sameRelayInterface(account,normalized))continue;
+      if(accountIdentityEndpoint(account)!==address||!sameRelayInterface(account,normalized))continue;
       const lease=this.bind(account.id);try{if(lease.snapshot.token.trim()===normalized.token.trim())return account;}finally{lease.release();}
     }
     return undefined;
@@ -138,6 +155,7 @@ export class NaiAccountsVault {
   /** Identity is the main API endpoint + key, not a display label, login method or ciphertext. */
   assertUnique(input: NaiAccountInput): void {
     if(input.method==='relay' && relayOperationMismatch(input.relayProtocol,input.apiBaseUrl,input.imageBaseUrl)) throw Error('NAI_ACCOUNT_VALIDATION:invalid-input:0');
+    if(modelsOriginsDiffer(input.relayProtocol,input.apiBaseUrl,input.imageBaseUrl))throw Error(MODELS_ORIGIN_ERROR);
     let candidate:ReturnType<typeof normalizeNaiAccountInput>;
     try{candidate=normalizeNaiAccountInput(input);validateAccountProfile(candidate);}
     catch{throw Error('NAI_ACCOUNT_VALIDATION:invalid-input:0');}
@@ -145,7 +163,7 @@ export class NaiAccountsVault {
     const endpoint=(value:string)=>new URL(value.trim()).href.replace(/\/+$/,'');
     const address=endpoint(candidate.apiBaseUrl),key=candidate.token.trim();
     for(const account of this.document.accounts){
-      if(endpoint(account.apiBaseUrl)!==address||!sameRelayInterface(account,candidate))continue;
+      if(accountIdentityEndpoint(account)!==address||!sameRelayInterface(account,candidate))continue;
       let storedKey:string;
       try{storedKey=this.cipher.decryptString(Buffer.from(account.encryptedToken,'base64')).trim();}
       catch{throw Error('Stored account key unavailable');}
@@ -156,9 +174,9 @@ export class NaiAccountsVault {
     if(this.leases)throw Error('Account operation in flight');
     if(this.document.legacyMigrated)throw Error('Legacy configuration already migrated');
     if(!input.token.trim()||/[\r\n]/.test(input.token)||input.token.length>16384)throw Error('Invalid legacy token');
-    for(const raw of [input.apiBaseUrl,input.imageBaseUrl!]){const url=new URL(raw);if((url.protocol!=='https:'&&!(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))||url.username||url.password||url.search||url.hash)throw Error('Invalid legacy endpoint');}
+    requireStoredRoute({...input,imageBaseUrl:input.imageBaseUrl??''});
     if(!accountCipherAvailable(this.cipher))throw Error('OS credential encryption unavailable');
-    const profile:NaiAccountProfile={id,label:input.label,method:input.method,apiBaseUrl:input.apiBaseUrl,imageBaseUrl:input.imageBaseUrl!,legacyConfiguration:{...configuration}};
+    const profile:NaiAccountProfile={id,label:input.label,method:input.method,apiBaseUrl:input.apiBaseUrl,imageBaseUrl:input.imageBaseUrl!,legacyConfiguration:{allowCustomEndpoint:configuration.allowCustomEndpoint===true}};
     const old=this.document.accounts.find(a=>a.id===id);if(old)throw Error('Duplicate legacy account');
     const account={...profile,encryptedToken:this.cipher.encryptString(input.token.trim()).toString('base64')};
     const next:AccountVaultDocument={...this.document,legacyMigrated:true,selectedId:this.document.selectedId??id,accounts:[...this.document.accounts,account]};
@@ -203,10 +221,11 @@ export class NaiAccountsVault {
     const account = this.document.accounts.find(a => a.id === id);
     if (!account) throw new Error('Unknown account');
     if (!accountCipherAvailable(this.cipher)) throw new Error('OS credential encryption unavailable');
+    requireStoredRoute(account);
     const token = this.cipher.decryptString(Buffer.from(account.encryptedToken, 'base64'));
     rememberRelaySecret(token);
     if(!account.legacyConfiguration)validateAccountProfile({ ...account, token });
-    else {if(!token.trim()||/[\r\n]/.test(token))throw Error('Invalid legacy token');for(const raw of [account.apiBaseUrl,account.imageBaseUrl]){const url=new URL(raw);if((url.protocol!=='https:'&&!(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))||url.username||url.password||url.search||url.hash)throw Error('Invalid legacy endpoint');}}
+    else if(!token.trim()||/[\r\n]/.test(token))throw Error('旧凭据格式无效，请重新填写。');
     this.leases++; let ended = false;
     const { encryptedToken: _secret, accountSummary: _summary, ...profile } = account;
     return { snapshot: Object.freeze({ ...profile, token }), release: () => { if (!ended) { ended = true; this.leases--; } } };

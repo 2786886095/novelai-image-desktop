@@ -70,7 +70,7 @@ class ToolsScreen extends StatelessWidget {
               const SizedBox(height: 16),
             ],
             if (kind == ToolPageKind.inpaint)
-              _InpaintPanel(key: ValueKey(state.workbenchImage?.filePath)),
+              _InpaintPanel(key: ValueKey(state.inpaintInputImage?.filePath)),
             if (kind == ToolPageKind.upscale) const _UpscalePanel(),
             if (kind == ToolPageKind.postprocess) const _PostprocessPanel(),
             const SizedBox(height: 12),
@@ -152,7 +152,7 @@ class _InpaintPanelState extends State<_InpaintPanel> {
   }
 
   Future<void> _runInpaint(AppState state) async {
-    final image = state.workbenchImage;
+    final image = state.inpaintInputImage;
     if (image == null || (!inverted && !_rasterFor(image).hasSelection)) return;
     state.setInpaintEditorData(strokes,inverted);
     final mask = await renderInpaintMask(
@@ -161,11 +161,11 @@ class _InpaintPanelState extends State<_InpaintPanel> {
       height: image.height,
       inverted: inverted,
     );
-    if (!mounted) return;
-    await context.read<AppState>().inpaint(mask);
+    if (!mounted || state.inpaintInputImage != image) return;
+    await state.inpaint(mask);
     // A successful run replaces workbenchImage with the new result — the old
     // mask strokes no longer apply to it and must not linger on the canvas.
-    if (mounted && state.workbenchImage?.filePath != image.filePath) {
+    if (mounted && state.inpaintInputImage?.filePath != image.filePath) {
       setState(() {
         strokes.clear();
         _maskRaster?.clear();
@@ -213,7 +213,7 @@ class _InpaintPanelState extends State<_InpaintPanel> {
         ),
       ),
     );
-    if (!mounted || result == null) return;
+    if (!mounted || result == null || context.read<AppState>().inpaintInputImage != workbench) return;
     context.read<AppState>().setInpaintRegion(result.region);
     context.read<AppState>().setInpaintEditorData(result.strokes,result.inverted);
     final nextStrokes = copyInpaintStrokes(result.strokes);
@@ -401,7 +401,7 @@ class _InpaintPanelState extends State<_InpaintPanel> {
     _syncEditor(state);
     final language = state.settings.language;
     String t(String key) => mobileUiTextFor(language, key);
-    final workbench = state.workbenchImage;
+    final workbench = state.inpaintInputImage;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -439,9 +439,7 @@ class _InpaintPanelState extends State<_InpaintPanel> {
             ),
             const SizedBox(height: 12),
             if(state.inpaintEngine=='novelai') InpaintSizeControls(mode: state.inpaintSizeMode, language: language, custom: state.inpaintCustomSize,
-              source: state.workbenchImage == null ? null :
-                (width: (state.inpaintSourceMode == 'original' ? state.i2iOriginalImage ?? state.workbenchImage! : state.workbenchImage!).width,
-                 height: (state.inpaintSourceMode == 'original' ? state.i2iOriginalImage ?? state.workbenchImage! : state.workbenchImage!).height),
+              source: workbench == null ? null : (width:workbench.width,height:workbench.height),
               region:state.inpaintRegion,onMode: state.setInpaintSizeMode, onSize: state.setInpaintCustomSize),
             const SizedBox(height: 16),
             Text(

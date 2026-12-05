@@ -2,6 +2,16 @@ import {describe, expect, it} from "vitest";
 import {capsuleTagUnits, capsuleWheelDirection, changeCapsuleWeight, removeCapsuleTag} from "./compact-prompt";
 
 describe("tag capsule weights", () => {
+  it("edits the angry-face capsule without swallowing its neighbors", () => {
+    const plain = 'solo, >:(,  rain';
+    const weighted = 'solo, 1.1::>:(::,  rain';
+    expect(capsuleTagUnits(plain).map(x=>x.core)).toEqual(['solo','>:(','rain']);
+    expect(changeCapsuleWeight(plain,1,1)).toBe(weighted);
+    expect(changeCapsuleWeight(weighted,1,-1)).toBe(plain);
+    expect(removeCapsuleTag(weighted,1)).toBe('solo,  rain');
+    expect(removeCapsuleTag(plain,2)).toBe('solo, >:(');
+    expect(removeCapsuleTag('1.2::>:(, smile::, name (a, b)',0)).toBe('1.2::smile::, name (a, b)');
+  });
   it("splits explicit weighted runs and leaves surrounding formatting intact", () => {
     const prompt = 'solo,  1.2::blue sky, clouds::,  best quality';
     expect(capsuleTagUnits(prompt).map(x=>[x.core,x.weight])).toEqual([

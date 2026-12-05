@@ -8,6 +8,14 @@ import {STUDIO_WRITABLE} from '../../src/studio-agent-contract';
 import {agentImageProviderState} from './agent-image-provider';
 import type {SettingKey,AppSettings} from '../../src/types';
 
+// Pi and the legacy agent use the same sender-checked renderer transaction.
+type ApplyPrompt = (args:Record<string,unknown>, signal?:AbortSignal)=>Promise<StudioAgentReply>;
+let applyPrompt:ApplyPrompt | undefined;
+export const applyStudioAgentPrompt:ApplyPrompt = (args, signal) => {
+  if (!applyPrompt) throw Error('生成工作台尚未就绪。');
+  return applyPrompt(args, signal);
+};
+
 export const STUDIO_DATA_TOOLS=['langbai_tasks','langbai_read_studio_state','langbai_list_studio_data','langbai_update_studio_config','langbai_save_style_preset','langbai_import_studio_data'] as const;
 export function createStudioDataTools(window:()=>BrowserWindow|null,timeoutMs=15000,approve:(request:AgentToolBridgeRequest)=>Promise<boolean>=async()=>false) {
   const pending=new Map<string,{sender:WebContents;action:StudioAgentRequest['action'];committed?:boolean;resolve:(value:StudioAgentReply)=>void;timer?:ReturnType<typeof setTimeout>;cleanup?:()=>void}>();
@@ -43,6 +51,15 @@ export function createStudioDataTools(window:()=>BrowserWindow|null,timeoutMs=15
     });
   }
   const response=(reply:StudioAgentReply):AgentToolBridgeResponse=>({ok:reply.ok,title:reply.ok?'Studio 数据':'Studio 数据操作未完成',output:JSON.stringify(reply.ok?reply.data:{error:reply.error}),...(reply.ok?{data:reply.data}:{})});
+  applyPrompt = async (args, signal) => {
+    signal?.throwIfAborted();
+    const read = await ask('read', {section:'generation'});
+    if (!read.ok) return read;
+    signal?.throwIfAborted();
+    const {positivePrompt,negativePrompt,stylePrompt,append} = args;
+    return ask('apply', {operation:'prompt',positivePrompt,negativePrompt,stylePrompt,append,
+      expectedRevision:(read.data as {revision:string}).revision});
+  };
   let queue:Promise<unknown>=Promise.resolve();
   async function execute(request:AgentToolBridgeRequest):Promise<AgentToolBridgeResponse> {
     try {

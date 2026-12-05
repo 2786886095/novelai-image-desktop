@@ -23,16 +23,17 @@ async function owned(work:(ctx:any)=>Promise<void>){
    const u=new URL(url),relay=String(config.headers.Authorization).includes('fixture-relay');
    requests.push({url,keyKind:relay?'relay':'official',method:'GET'});
    expect(u.hostname.endsWith('novelai.net')).toBe(!relay);
-   return relay?(u.pathname.endsWith('/models')?{status:200,data:{object:'list',data:[{id:'nai-diffusion-5-full'}]}}:{status:404,data:null}):
+   // The split-origin fixture must authenticate at its declared image origin without forwarding.
+   return relay?{status:200,data:{subscription:{tier:0,active:false}}}:
     {status:200,data:{subscription:{tier:0,active:false,trainingStepsLeft:{fixedTrainingStepsLeft:42,purchasedTrainingSteps:0}}}};
   });
   const post=vi.spyOn(axios,'post').mockImplementation(async()=>{throw Error('Paid request forbidden in backup');});
   const accounts=await import('./nai-accounts');accounts.registerNaiAccountsIpc();
   const call=(name:string,...args:unknown[])=>fixture.handlers.get(name)!({},...args);
   const backup=await import('./data-backup');
-  async function archive(value:unknown,settings:Record<string,unknown>={}){
+  async function archive(value:unknown,settings:Record<string,unknown>={},token=""){
    const zip=new JSZip();zip.file('manifest.json',JSON.stringify({format:'langbai-novelai-studio-backup',version:1,categories:['apiCredentials']}));
-   zip.file('data/api-credentials.json',JSON.stringify({novelAiAccounts:value,token:'',settings}));
+   zip.file('data/api-credentials.json',JSON.stringify({novelAiAccounts:value,token,settings}));
    const file=path.join(root,crypto.randomUUID()+'.naisbackup');fs.writeFileSync(file,await zip.generateAsync({type:'nodebuffer'}));return file;
   }
   const restore=(file:string)=>backup.importDataBackup({path:file,categories:['apiCredentials'],confirmConfigurationOverwrite:true});
@@ -44,7 +45,7 @@ it('public restore re-verifies all methods, retains relay cached Anlas and dedup
  expect(c.call('naiAccounts:list').length).toBe(3);expect(c.call('naiAccounts:state').selectedId).toBe('relay');
  const runtime=await import('./nai-accounts-runtime');expect(runtime.getNaiAccountSummary()).toMatchObject({anlasBalance:42,stale:true,hasActiveSubscription:false});
  const disk=fs.readFileSync(path.join(c.root,'nai-accounts-v1.json'),'utf8');expect(rows.every(r=>!disk.includes(r.token))).toBe(true);
- c.requests.length=0;expect((await c.restore(file)).ok).toBe(true);expect(c.call('naiAccounts:list').length).toBe(3);expect(c.requests.length).toBe(5);
+ c.requests.length=0;expect((await c.restore(file)).ok).toBe(true);expect(c.call('naiAccounts:list').length).toBe(3);expect(c.requests.map((r:any)=>new URL(r.url).origin)).toEqual(['https://image.novelai.net','https://image.novelai.net','https://images.example.invalid']);
  const exported=await c.backup.exportDataBackup({categories:['apiCredentials'],destination:'internal'});expect(exported.ok).toBe(true);
  if(process.env.ACCOUNT_VAULT_INTEROP){fs.mkdirSync(process.env.ACCOUNT_VAULT_INTEROP,{recursive:true});fs.copyFileSync(exported.path,path.join(process.env.ACCOUNT_VAULT_INTEROP,'desktop.naisbackup'));}
 }));
@@ -87,7 +88,7 @@ it('a concurrent verified save invalidates staged restore and retains the newer 
  const result=await c.restore(await c.archive(portable()));expect(result.ok).toBe(false);expect(result.message).toContain('Account vault changed');expect(c.call('naiAccounts:list').length).toBe(1);expect(c.call('naiAccounts:list')[0].label).toBe('newer saved');
 }));
 it('ambiguous migrated routing remains exportable but cannot silently bypass validation on restore',()=>owned(async c=>{
- c.store.setToken('fixture-legacy-unclassified');c.store.setSetting('allowCustomEndpoint',true);c.store.setSetting('imageBaseUrl','https://legacy-images.example.invalid/raw');
+ c.store.setSetting('allowCustomEndpoint',true);c.store.setSetting('imageBaseUrl','https://legacy-images.example.invalid/raw');c.store.setToken('fixture-legacy-unclassified');
  expect(c.call('naiAccounts:list').length).toBe(1);c.get.mockClear();const out=await c.backup.exportDataBackup({categories:['apiCredentials'],destination:'internal'});expect(out.ok,out.message).toBe(true);expect(c.get).not.toHaveBeenCalled();
  const bytes=await JSZip.loadAsync(fs.readFileSync(out.path)),api=JSON.parse(await bytes.file('data/api-credentials.json')!.async('string'));
  expect(api.novelAiAccounts.accounts.length).toBe(1);expect(!!api.novelAiAccounts.accounts[0].legacyConfiguration).toBe(true);
@@ -96,4 +97,79 @@ it('ambiguous migrated routing remains exportable but cannot silently bypass val
 it('actual mobile returned ZIP restores all methods and relay binding on fresh desktop',()=>owned(async c=>{
  const dir=process.env.ACCOUNT_VAULT_INTEROP;if(!dir||process.env.ACCOUNT_VAULT_INTEROP_STAGE!=='return')return;
  const result=await c.restore(path.join(dir,'mobile.naisbackup'));expect(result.ok,result.message).toBe(true);expect(c.call('naiAccounts:list').map((a:any)=>a.method).sort()).toEqual(['official-login','relay','token']);expect(c.store.getSettings().imageBaseUrl).toBe('https://images.example.invalid/raw');expect((await import('./nai-accounts-runtime')).getNaiAccountSummary().anlasBalance).toBe(42);
+}));
+
+it('never forwards a relay key to the second origin on discovery failure during verified restore',()=>owned(async c=>{
+ const relay=rows[2];c.get.mockResolvedValue({status:404,data:null});
+ const result=await c.restore(await c.archive({version:1,accounts:[relay],selectedId:relay.id}));
+ expect(result.ok).toBe(false);expect(result.message).toContain('unsupported:404:/user/data');
+ expect(c.get.mock.calls.map((entry:any[])=>entry[0])).toEqual([relay.imageBaseUrl+'/user/data']);
+ expect(c.call('naiAccounts:list')).toEqual([]);
+}));
+
+it('restores a verified vault without rebinding the retained legacy credential',()=>owned(async c=>{
+ const legacy='https://legacy.invalid/raw';
+ c.store.setSetting('apiBaseUrl',legacy);c.store.setSetting('imageBaseUrl',legacy);c.store.setToken('fixture-retained');
+ const result=await c.restore(await c.archive(portable(),{apiBaseUrl:rows[2].apiBaseUrl,imageBaseUrl:rows[2].imageBaseUrl,allowCustomEndpoint:false}));
+ expect(result.ok,result.message).toBe(true);
+ expect(c.store.readStore()).toMatchObject({token:'fixture-retained',settings:{apiBaseUrl:legacy,imageBaseUrl:legacy,allowCustomEndpoint:true}});
+ expect(c.store.getSettings()).toMatchObject({imageBaseUrl:rows[2].imageBaseUrl,allowCustomEndpoint:true});expect(c.store.getToken()).toBe(rows[2].token);
+}));
+
+it.each(['https://images.example.invalid','https://relay.example.invalid:8443'])('rejects split-origin models (%s) on real account IPC and backup import before any credential request',imageBaseUrl=>owned(async c=>{
+ const profile={...rows[2],relayProtocol:'models',imageBaseUrl};
+ await expect(c.call('naiAccounts:add',profile)).rejects.toThrow('同源');
+ const result=await c.restore(await c.archive({version:1,accounts:[rows[0],profile],selectedId:profile.id}));
+ expect(result.ok).toBe(false);expect(result.message).toContain('同源');
+ expect(c.get).not.toHaveBeenCalled();expect(c.post).not.toHaveBeenCalled();expect(c.call('naiAccounts:list')).toEqual([]);
+}));
+
+it.each(['', 'https:other.invalid', null])('quarantines broken selected vault routes (%j), then restores a verified account',bad=>owned(async c=>{
+ const file=path.join(c.root,'nai-accounts-v1.json');
+ c.store.setToken('fixture-independent-old');
+ const original={id:'damaged',label:'old saved',method:'relay',apiBaseUrl:bad,imageBaseUrl:'https://relay.invalid',encryptedToken:'YQ=='};
+ fs.writeFileSync(file,JSON.stringify({version:1,managed:true,legacyMigrated:true,selectedId:'damaged',accounts:[original]}));
+ const before=fs.readFileSync(file);
+ expect(c.call('naiAccounts:state')).toMatchObject({selectedId:undefined,migrationIssue:expect.any(String)});
+ expect(c.store.getToken()).toBeUndefined();expect(()=>c.store.getSettings()).not.toThrow();
+ expect(()=>c.call('naiAccounts:select','damaged')).toThrow('地址');
+ expect(c.get).not.toHaveBeenCalled();expect(fs.readFileSync(file)).toEqual(before);
+ const result=await c.restore(await c.archive(portable()));
+ expect(result.ok,result.message).toBe(true);expect(c.store.getToken()).toBe(rows[2].token);
+ expect(JSON.parse(fs.readFileSync(file,'utf8')).accounts.find((a:any)=>a.id==='damaged')).toEqual(original);
+ const rescue=await JSZip.loadAsync(fs.readFileSync(result.rescueBackupPath));
+ const envelope=JSON.parse(await rescue.file('data/api-credentials.json')!.async('string')).novelAiAccounts;
+ expect(Buffer.from(envelope.contentsBase64,'base64')).toEqual(before);
+ c.get.mockClear();const rejected=await c.restore(result.rescueBackupPath);
+ expect(rejected.ok).toBe(false);expect(rejected.message).toContain('本机加密恢复副本');
+ expect(c.get).not.toHaveBeenCalled();expect(c.store.getToken()).toBe(rows[2].token);
+}));
+it('rejects a standalone backup key with no image origin instead of inheriting the destination site',()=>owned(async c=>{
+ c.store.setToken('fixture-independent-old');
+ const bad=await c.archive(undefined,{apiBaseUrl:'https://relay.invalid'},'fixture-incoming-relay');
+ const before=c.store.readStore();const result=await c.restore(bad);
+ expect(result.ok).toBe(false);expect(result.message).toContain('地址');
+ expect(c.store.readStore()).toEqual(before);expect(c.get).not.toHaveBeenCalled();
+}));
+it('restores and probes same-origin models on independent API and image paths only',()=>owned(async c=>{
+ const profile={...rows[2],relayProtocol:'models',apiBaseUrl:'https://relay.example.invalid:443/discovery/v1',
+  imageBaseUrl:'https://relay.example.invalid/image-service'};
+ c.get.mockResolvedValue({status:200,data:{object:'list',data:[{id:'fixture-model'}]}});
+ const result=await c.restore(await c.archive({version:1,accounts:[profile],selectedId:profile.id}));
+ expect(result.ok,result.message).toBe(true);
+ expect(await c.call('naiAccounts:probe',profile.id)).toMatchObject({ok:true,route:'/v1/models'});
+ expect(c.get.mock.calls.map((e:any[])=>new URL(e[0]).href)).toEqual(Array(2).fill('https://relay.example.invalid/discovery/v1/models'));
+ expect(c.store.getSettings().imageBaseUrl).toBe(profile.imageBaseUrl);
+}));
+
+it('does not activate an older split-origin models selection or fall back to a legacy credential',()=>owned(async c=>{
+ const profile={...rows[2],relayProtocol:'models'},file=path.join(c.root,'nai-accounts-v1.json');
+ const {token,...fields}=profile;
+ c.store.setToken('fixture-independent-old');
+ fs.writeFileSync(file,JSON.stringify({version:1,managed:true,legacyMigrated:true,selectedId:profile.id,
+  accounts:[{...fields,encryptedToken:Buffer.from(token).map(x=>x^73).toString('base64')}]}));
+ const before=fs.readFileSync(file);
+ expect(c.call('naiAccounts:state')).toMatchObject({selectedId:undefined,migrationIssue:expect.stringContaining('同源')});
+ expect(c.store.getToken()).toBeUndefined();await expect(c.call('naiAccounts:probe',profile.id)).rejects.toThrow('同源');
+ expect(c.get).not.toHaveBeenCalled();expect(fs.readFileSync(file)).toEqual(before);
 }));

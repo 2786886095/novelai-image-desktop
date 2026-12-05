@@ -54,6 +54,8 @@ class BatchRedrawItem {
   String id;
   String name;
   String base64;
+  String sourceId;
+  int sourceSize;
   String sourcePath;
   int width;
   int height;
@@ -75,6 +77,8 @@ class BatchRedrawItem {
     required this.id,
     required this.name,
     required this.base64,
+    this.sourceId = '',
+    this.sourceSize = 0,
     this.sourcePath = '',
     this.width = 0,
     this.height = 0,
@@ -137,7 +141,9 @@ class BatchRedrawItem {
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
-        'base64': base64,
+        if (sourceId.isEmpty) 'base64': base64,
+        if (sourceId.isNotEmpty) 'sourceId': sourceId,
+        if (sourceId.isNotEmpty) 'sourceSize': sourceSize,
         'width': width,
         'height': height,
         'outputWidth': outputWidth,
@@ -183,6 +189,8 @@ class BatchRedrawItem {
       id: json['id']?.toString() ?? _id(),
       name: json['name']?.toString() ?? 'image',
       base64: json['base64']?.toString() ?? '',
+      sourceId: trustOutputs ? json['sourceId'] as String? ?? '' : '',
+      sourceSize: trustOutputs ? json['sourceSize'] as int? ?? 0 : 0,
       width: (json['width'] as num?)?.toInt() ?? 0,
       height: (json['height'] as num?)?.toInt() ?? 0,
       outputWidth: (json['outputWidth'] as num?)?.toInt(),
@@ -327,7 +335,7 @@ class BatchRedrawProject {
                 global,
                 trustOutputs: trustOutputs,
               ))
-          .where((item) => item.base64.isNotEmpty)
+          .where((item) => item.base64.isNotEmpty || item.sourceId.isNotEmpty)
           .toList(),
     );
   }

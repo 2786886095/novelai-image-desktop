@@ -2,7 +2,7 @@ import '../images/image_file_access.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:archive/archive.dart';
+import '../services/project_archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as path;
@@ -104,43 +104,50 @@ class ComicAssetStore {
   }
 
   Future<Map<String, dynamic>> exportSelected(ComicProject project,
-      Map<String, dynamic> portable, void Function() check,{bool shareResult=true}) async {
+      Map<String, dynamic> portable, void Function() check,
+      {bool shareResult = true}) async {
     check();
-    final archive = Archive(), prompts = StringBuffer('# ${project.title}\n\n');
-    final imageMap = <Map<String, dynamic>>[];
-    var count = 0, total = 0;
+    final prompts = StringBuffer('# ${project.title}\n\n');
+    final images = <ArchiveImage>[];
     for (final panel in project.panels) {
       final candidate = panel.selectedCandidate;
       if (candidate == null) continue;
-      final bytes = await _image(candidate.outputPath);
-      check();
-      total += bytes.length;
-      if (total > 256 * 1024 * 1024) throw StateError('导出图片超过256MiB，请减少分镜');
-      final name = 'images/${(++count).toString().padLeft(3, '0')}.png';
-      archive.addFile(ArchiveFile(name, bytes.length, bytes));
-      imageMap.add({
-        'panelId': panel.id,
-        'index': panel.index,
-        'file': name,
-        'sha256': sha256.convert(bytes).toString()
-      });
+      images.add((
+        stem: 'images/${(images.length + 1).toString().padLeft(3, '0')}',
+        source: candidate.outputPath,
+        mapping: {'panelId': panel.id, 'index': panel.index}
+      ));
       prompts
         ..writeln('## ${panel.index}. ${panel.title}')
         ..writeln(panel.prompt)
         ..writeln();
+      if (prompts.length > ProjectArchive.maxText ||
+          images.length > ProjectArchive.maxEntries) throw StateError('导出工程过大');
     }
-    if (count == 0) throw StateError('没有已选候选图可导出');
-    for (final entry in {
-      'project.json': jsonEncode(portable),
-      'prompts.md': prompts.toString(),
-      'images.json': jsonEncode(imageMap)
-    }.entries) {
-      final bytes = utf8.encode(entry.value);
-      archive.addFile(ArchiveFile(entry.key, bytes.length, bytes));
+    if (images.isEmpty) throw StateError('没有已选候选图可导出');
+    final stage = await Directory.systemTemp.createTemp('comic-zip-');
+    try {
+      final digest = await ProjectArchive.build(
+          stage,
+          images,
+          {
+            'project.json': jsonEncode(portable),
+            'prompts.md': prompts.toString()
+          },
+          {},
+          imageMap: true,
+          check: check);
+      final dir = await root();
+      await dir.create(recursive: true);
+      final id = 'comic-export-${comicId()}',
+          file = File(path.join(dir.path, '$id.zip'));
+      final staged = File(path.join(stage.path, 'archive.zip'));
+      final size = await staged.length();
+      await ProjectArchive.publish(staged, file, digest, check);
+      return _receipt(id, file, images.length, size, digest, shareResult);
+    } finally {
+      await stage.delete(recursive: true);
     }
-    final bytes = ZipEncoder().encode(archive);
-    ZipDecoder().decodeBytes(bytes, verify: true);
-    return _saveAndShare(bytes, 'zip', count, check,shareResult:shareResult);
   }
 
   Future<Map<String, dynamic>> exportProject(
@@ -151,24 +158,31 @@ class ComicAssetStore {
     return _saveAndShare(bytes, 'json', project.panels.length, check);
   }
 
-  Future<Map<String, dynamic>> _saveAndShare(List<int> bytes, String extension,
-      int count, void Function() check,{bool shareResult=true}) async {
+  Future<Map<String, dynamic>> _saveAndShare(
+      List<int> bytes, String extension, int count, void Function() check,
+      {bool shareResult = true}) async {
     final dir = await root();
     await dir.create(recursive: true);
     check();
-    final id = 'comic-export-${comicId()}',file=File(path.join(dir.path,'$id.$extension'));
-    await writeComicArchiveExclusive(file,bytes,check);
+    final id = 'comic-export-${comicId()}',
+        file = File(path.join(dir.path, '$id.$extension'));
+    await writeComicArchiveExclusive(file, bytes, check);
     final digest = sha256.convert(bytes).toString();
+    return _receipt(id, file, count, bytes.length, digest, shareResult);
+  }
+
+  Future<Map<String, dynamic>> _receipt(String id, File file, int count,
+      int size, String digest, bool shareResult) async {
     final receipt = <String, dynamic>{
       'id': id,
       'filePath': file.path,
       'count': count,
-      'bytes': bytes.length,
+      'bytes': size,
       'sha256': digest,
       'shared': false,
       'saved': true
     };
-    if(!shareResult)return receipt;
+    if (!shareResult) return receipt;
     try {
       await share(file);
       receipt['shared'] = true;
