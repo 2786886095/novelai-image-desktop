@@ -136,6 +136,9 @@ function decodeSseData(eventType: string, value: string): NaiStreamFrame | null 
  * some gateways return the same events as `event:` / `data:` records. */
 export class NaiSseFrameDecoder {
   private pending = "";
+  private tail: string[] = [];
+  private tailSize = 0;
+  private eventSize = 0;
   private eventType = "";
   private dataLines: string[] = [];
   private readonly textDecoder = new TextDecoder("utf-8");
@@ -148,6 +151,7 @@ export class NaiSseFrameDecoder {
     const frame = decodeSseData(this.eventType, this.dataLines.join("\n"));
     this.eventType = "";
     this.dataLines = [];
+    this.eventSize = 0;
     return frame ? [frame] : [];
   }
 
@@ -166,7 +170,7 @@ export class NaiSseFrameDecoder {
         let value = colon < 0 ? "" : line.slice(colon + 1);
         if (value.startsWith(" ")) value = value.slice(1);
         if (field === "event") this.eventType = value.trim();
-        else if (field === "data") this.dataLines.push(value);
+        else if (field === "data") this.addData(value);
       }
       newline = this.pending.indexOf("\n");
     }
@@ -178,7 +182,7 @@ export class NaiSseFrameDecoder {
         let value = colon < 0 ? "" : line.slice(colon + 1);
         if (value.startsWith(" ")) value = value.slice(1);
         if (field === "event") this.eventType = value.trim();
-        else if (field === "data") this.dataLines.push(value);
+        else if (field === "data") this.addData(value);
       }
       this.pending = "";
       frames.push(...this.dispatch());
@@ -186,15 +190,36 @@ export class NaiSseFrameDecoder {
     return frames;
   }
 
+  private addData(value: string) {
+    this.eventSize += value.length + 1;
+    if (this.eventSize > MAX_FRAME_BYTES) throw Error("NovelAI SSE event too large");
+    this.dataLines.push(value);
+  }
+
+  private appendText(text: string, final = false): NaiStreamFrame[] {
+    const frames: NaiStreamFrame[] = [];
+    let start = 0;
+    do {
+      const end = text.indexOf("\n", start);
+      const part = text.slice(start, end < 0 ? undefined : end+1);
+      this.tailSize += part.length;
+      if (this.tailSize > MAX_FRAME_BYTES) throw Error("NovelAI SSE line too large");
+      if (part) this.tail.push(part);
+      if (end < 0 && !final) break;
+      this.pending = this.tail.join(""); this.tail=[]; this.tailSize=0;
+      frames.push(...this.consumeLines(final && end < 0));
+      if (end < 0) break;
+      start=end+1;
+    } while(start<=text.length);
+    return frames;
+  }
+
   push(chunk: Uint8Array): NaiStreamFrame[] {
-    if (chunk.byteLength === 0) return [];
-    this.pending += this.textDecoder.decode(chunk, { stream: true });
-    return this.consumeLines();
+    return this.appendText(this.textDecoder.decode(chunk, {stream:true}));
   }
 
   finish(): NaiStreamFrame[] {
-    this.pending += this.textDecoder.decode();
-    return this.consumeLines(true);
+    return this.appendText(this.textDecoder.decode(), true);
   }
 }
 
@@ -203,30 +228,47 @@ export class NaiSseFrameDecoder {
  * a four-byte big-endian message length followed by one MessagePack object.
  */
 export class NaiStreamFrameDecoder {
-  private pending = Buffer.alloc(0);
+  private readonly header = Buffer.alloc(4);
+  private headerBytes = 0;
+  private length = 0;
+  private parts: Buffer[] = [];
+  private received = 0;
 
   push(chunk: Uint8Array): NaiStreamFrame[] {
-    if (chunk.byteLength === 0) return [];
     const incoming = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-    this.pending = this.pending.length
-      ? Buffer.concat([this.pending, incoming])
-      : Buffer.from(incoming);
     const frames: NaiStreamFrame[] = [];
-    while (this.pending.length >= 4) {
-      const length = this.pending.readUInt32BE(0);
-      if (length <= 0 || length > MAX_FRAME_BYTES) {
-        throw new Error(`Invalid NovelAI stream frame length: ${length}`);
+    for (let i = 0; i < incoming.length;) {
+      if (this.headerBytes < 4) {
+        const n = Math.min(4-this.headerBytes, incoming.length-i);
+        incoming.copy(this.header, this.headerBytes, i, i+n);
+        i += n; this.headerBytes += n;
+        if (this.headerBytes < 4) break;
+        this.length = this.header.readUInt32BE(0);
+        if (!this.length || this.length > MAX_FRAME_BYTES) throw Error('Invalid NovelAI stream frame length: '+this.length);
       }
-      if (this.pending.length < 4 + length) break;
-      const frame = decodeNaiStreamFrame(this.pending.subarray(4, 4 + length));
-      this.pending = this.pending.subarray(4 + length);
+      const n = Math.min(this.length-this.received, incoming.length-i);
+      if (n) {
+        // Fill bounded blocks; never repeatedly copy a growing partial frame.
+        let offset = i;
+        while (offset < i+n) {
+          const pos = this.received % 65536;
+          if (!pos) this.parts.push(Buffer.allocUnsafe(Math.min(65536,this.length-this.received)));
+          const block = this.parts[this.parts.length-1];
+          const copied = incoming.copy(block,pos,offset,offset+Math.min(block.length-pos,i+n-offset));
+          offset += copied; this.received += copied;
+        }
+        i += n;
+      }
+      if (this.received !== this.length) break;
+      const frame = decodeNaiStreamFrame(this.parts.length === 1 ? this.parts[0] : Buffer.concat(this.parts,this.length));
+      this.parts=[]; this.received=0; this.headerBytes=0; this.length=0;
       if (frame) frames.push(frame);
     }
     return frames;
   }
 
   remainingBytes(): Buffer {
-    return Buffer.from(this.pending);
+    return Buffer.concat([this.header.subarray(0,this.headerBytes),...this.parts],this.headerBytes+this.received);
   }
 }
 

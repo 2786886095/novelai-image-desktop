@@ -51,7 +51,7 @@ import type {
   PreciseReferenceImage,
   WorkingImage,
 } from "./types";
-import { createDefaultBatchRedraw, DEFAULT_AUGMENT_OPTIONS, DEFAULT_I2I_PARAMS, DEFAULT_PARAMS, DIRECTOR_TOOLS, EMOTION_OPTIONS, isNAIV5Model, maxNAICharacterPrompts, NAI_INPAINT_MODELS, normalizeGenerateParams, normalizeNAIBaseModel, seedForBatch } from "./types";
+import { createDefaultBatchRedraw, DEFAULT_AUGMENT_OPTIONS, DEFAULT_I2I_PARAMS, DEFAULT_PARAMS, DIRECTOR_TOOLS, EMOTION_OPTIONS, isNAIV5Model, supportsNAIPreciseReference, maxNAICharacterPrompts, NAI_INPAINT_MODELS, normalizeGenerateParams, normalizeNAIBaseModel, seedForBatch } from "./types";
 import { normalizeAppLanguage } from "./i18n";
 import { expandWildcards } from "./wildcards";
 import { adaptiveNAIImageSize } from "./nai-dimensions";
@@ -375,6 +375,7 @@ interface AppState {
   updateCharCaption: (id: string, patch: Partial<Omit<CharCaption, "id">>) => void;
   clearCharCaptions: () => void;
   setCharCaptions: (captions: CharCaptionItem[]) => void;
+  applyQuickCard: (data: import('./quick-cards').CardData) => boolean;
   // Batch img2img project
   setBatchRedraw: (updater: (prev: BatchRedrawProject) => BatchRedrawProject) => void;
   resetBatchRedraw: () => void;
@@ -1185,7 +1186,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const repairedTools = normalizedLastToolState(last, get());
       set((state) => ({
         params: settings.persistGenerateParams ? normalizeGenerateParams({ ...state.params, ...last.params }) : state.params,
-        charCaptions: settings.persistGenerateParams ? normalizeCharacterCaptions(last.charCaptions) : state.charCaptions,
+        // Paused characters are authored drafts, not transient generation inputs.
+        charCaptions: normalizeCharacterCaptions(last.charCaptions).filter(c => settings.persistGenerateParams || c.enabled === false),
         batchCount: settings.persistGenerateParams
           ? Math.max(1, Math.min(999, last.batchCount ?? state.batchCount))
           : state.batchCount,
@@ -1970,6 +1972,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     persistGenerationState(get);
   },
 
+  applyQuickCard(data) {
+    const s=get(); if(s.isGenerating) return false;
+    const params=normalizeGenerateParams({...s.params,...data.params});
+    if ((data.charCaptions?.length??0)>maxNAICharacterPrompts(params.model) ||
+        (data.preciseReferences?.length && (data.refModel!==params.model || !supportsNAIPreciseReference(params.model,params.effort)))) return false;
+    set({params,...(data.charCaptions?{charCaptions:normalizeCharacterCaptions(data.charCaptions)}:{}),
+      ...(data.preciseReferences?{preciseReferences:data.preciseReferences.map(r=>({...r}))}:{})});
+    persistGenerationState(get);return true;
+  },
   setCharCaptions(captions) {
     set({charCaptions: normalizeCharacterCaptions(captions)});
     persistGenerationState(get);

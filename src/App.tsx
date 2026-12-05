@@ -28,6 +28,7 @@ import { AppMenuBar, AppTitleBar } from "./app/AppChrome";
 import AppTabBar from "./app/AppTabBar";
 import { HistoryRailControls, HistoryRailPane } from './components/HistoryRailControls';
 import { HISTORY_MIN_WIDTH } from './workspace-history';
+import {QuickCards,quickCopy} from './QuickCards';
 import {TranslationPreview} from './components/TranslationPreview';
 import {TRANSLATION_LANGUAGES,translationEditorText,normalizeTranslationPreference,translationText} from './translation';
 import {favoritesText} from './favorites-text';
@@ -5835,6 +5836,7 @@ function TokenGuideModal({ onClose }: { onClose: () => void }) {
 
 // ── History panel ─────────────────────────────────────────────────────────────
 function HistoryPanel({ redesign }: { redesign: boolean }) {
+  const [quick,setQuick]=useState(false);
   const history = useAppStore((state) => state.history);
   const isGenerating = useAppStore((state) => state.isGenerating);
   const generationPhase = useAppStore((state) => state.generationPhase);
@@ -5986,11 +5988,12 @@ function HistoryPanel({ redesign }: { redesign: boolean }) {
 
   const dt = dockText(language);
 
+  if(quick)return <QuickCards language={language} back={()=>setQuick(false)}/>;
   return (
     <aside className="history-panel">
       <div className="history-title">
         <div className={redesign ? "history-title-copy" : undefined}>
-          <strong>{t("history.title")}</strong>
+          <strong>{t("history.title")}</strong> <button className="quick-rail-button" onClick={()=>setQuick(true)}>{quickCopy(language)[0]}</button>
           <small>{history.length > 0 ? f("history.count", { count: history.length }) : t("history.emptySubtitle")}</small>
         </div>
         {redesign ? <div className="history-title-actions">
