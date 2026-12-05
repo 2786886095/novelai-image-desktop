@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+桌面快捷卡可按项填入画师串、角色、参考图和画面设置。手机批量工程备份独立保存原图，恢复时可选保留或替换现有工程。
+
 桌面端在 nai.pkppkq.bond 使用 V5 时可保留原图风格，不再因导入关闭的 quality_boost 参数而被拒绝。
 
 使用 nai.pkppkq.bond 的原生账号时，氛围参考编码最多等待 10 分钟；未确认编码结果不会自动重发或继续生图。

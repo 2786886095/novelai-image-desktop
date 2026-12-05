@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+桌面快捷卡可依選項套用畫師串、角色、參考圖及畫面設定。手機批次專案備份會獨立儲存原圖，還原時可選擇保留或取代現有專案。
+
 桌面端在 nai.pkppkq.bond 使用 V5 時可保留原圖風格，不再因匯入已關閉的 quality_boost 參數而遭拒。
 
 使用 nai.pkppkq.bond 的原生帳戶時，氛圍參考編碼最多等待 10 分鐘；未確認編碼結果不會自動重送或繼續生圖。

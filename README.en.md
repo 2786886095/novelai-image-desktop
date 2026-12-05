@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Desktop quick cards can apply selected artists, characters, references and image settings. Mobile batch backups store the original images separately and let you keep or replace an existing project on restore.
+
 On desktop, V5 requests to nai.pkppkq.bond omit a disabled quality_boost flag imported from image metadata, preserving the original style.
 
 For native accounts on nai.pkppkq.bond, Vibe encoding can wait up to 10 minutes. An unconfirmed result is not resubmitted and does not start image generation.
