@@ -35,3 +35,21 @@ it('Windows prompt preset archive preserves quick cards/disabled roles and valid
  expect((await importDataBackup(opts)).ok).toBe(false);
  zip.remove(entry);await fs.writeFile(out.path!,await zip.generateAsync({type:'nodebuffer'}));const older=await importDataBackup(opts);expect(older.ok).toBe(true);expect(older.quickCards).toBeUndefined();
 });
+
+it('keeps concurrent new images, local edits and removals during a backup restore',async()=>{
+ const {preserveConcurrentChanges}=await import('./data-backup');
+ const base={...fixture.store,settings:{a:1,b:1}, history:[{id:'old'},{id:'deleted'}]};
+ const planned={...structuredClone(base),settings:{a:2,b:2},history:[...base.history,{id:'imported'}]};
+ const live={...structuredClone(base),settings:{a:3,b:1},history:[{id:'paid'},{id:'old',name:'edit'}]};
+ preserveConcurrentChanges(base,planned,live);expect(planned.history).toEqual([{id:'paid'},{id:'old',name:'edit'},{id:'imported'}]);expect(planned.settings).toEqual({a:3,b:2});
+});
+
+it('real backup import keeps a paid image completed between snapshot and commit',async()=>{
+ const projects=await import('./portable-projects');
+ const original=projects.restorePortableProjects;
+ const hook=vi.spyOn(projects,'restorePortableProjects').mockImplementationOnce(async(...args)=>{
+   const result=await original(...args); fixture.store.history.push({id:'paid-during-restore',createdAt:'2026-12-05T00:00:00Z'});fixture.store.settings.liveEdit='preserved';return result;
+ });
+ try{await restore([preset()]);expect(fixture.store.history.map((v:any)=>v.id)).toContain('paid-during-restore');expect(fixture.store.settings.liveEdit).toBe('preserved');expect(fixture.store.settings.positivePromptPresets).toHaveLength(1);}
+ finally{hook.mockRestore()}
+});

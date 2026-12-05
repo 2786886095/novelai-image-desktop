@@ -7,7 +7,7 @@ beforeEach(async()=>{root=await fs.mkdtemp(path.join(os.tmpdir(),'agent-backup-f
 afterEach(async()=>fs.rm(root,{recursive:true,force:true}));
 function fixture(){
  let revision='1';const approve=vi.fn(async()=>true);
- const restore=vi.fn(async()=>({ok:true,message:'restored',imported:1,skipped:0,renamed:0,rescueBackupPath:path.join(root,'before-import.naisbackup'),workspaceData:{'langbai.private':'synthetic-never-to-model'}}));
+ const restore=vi.fn(async()=>({ok:true,message:'restored',imported:1,skipped:0,renamed:0,rescueBackupPath:path.join(root,'before-import.naisbackup'),quickCards:[{label:{id:'a',name:'test',sections:['positive'] as ['positive']},data:{params:{positivePrompt:'private-card-secret'}}}],workspaceData:{'langbai.private':'synthetic-never-to-model'}}));
  const adapter:BackupAdapter={directory:async()=>root,capture:async()=>({revision,workspaceData:{}}),inspect:async file=>({ok:true,path:file,categories:[{category:'workspaceData',items:1,bytes:8}]}),create:async()=>({ok:true,message:'created',path:path.join(root,'one.naisbackup')}),restore,refresh:vi.fn(async()=>{})};
  const service=createBackupTools(adapter,approve);
  const call=(args:Record<string,unknown>,sessionId='session-a')=>service.execute({tool:'langbai_backup',args,sessionId});
@@ -17,7 +17,7 @@ function fixture(){
 it('backup workflow returns paths, locks inspected categories and confirms once without leaking workspace',async()=>{
  const f=fixture();const created=await f.call({action:'create'});expect(created.ok).toBe(true);expect(f.approve).not.toHaveBeenCalled();
  const check=await f.prepare();const result=await f.call({action:'restore',inspectionId:(check.data as any).inspectionId});
- expect(result.ok,result.output).toBe(true);expect(f.approve).toHaveBeenCalledTimes(1);expect(f.restore).toHaveBeenCalledTimes(1);expect(result.output).not.toContain('synthetic-never-to-model');expect((result.data as any).rescueBackupPath).toContain('before-import');
+ expect(result.ok,result.output).toBe(true);expect(f.approve).toHaveBeenCalledTimes(1);expect(f.restore).toHaveBeenCalledTimes(1);expect(result.output).not.toContain('synthetic-never-to-model');expect(JSON.stringify(result)).not.toContain('private-card-secret');expect(f.adapter.refresh).toHaveBeenCalledWith(expect.anything(),expect.arrayContaining([expect.objectContaining({data:{params:{positivePrompt:'private-card-secret'}}})]));expect((result.data as any).rescueBackupPath).toContain('before-import');
  const again=await f.call({action:'restore',inspectionId:(check.data as any).inspectionId});expect(again.ok).toBe(false);expect(f.restore).toHaveBeenCalledTimes(1);
 });
 it('cancellation and wrong session never restore',async()=>{

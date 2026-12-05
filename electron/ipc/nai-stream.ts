@@ -77,7 +77,7 @@ function frameFromRecord(
     stepIndex: optionalInteger(source.step_ix ?? source.stepIndex ?? source.step_index),
     image: decodeImage(source.image ?? source.data ?? source.image_data ?? source.imageData),
     error:
-      eventType === "error" || source.error !== undefined
+      eventType === "error" || (source.error != null && source.error !== false && source.error !== "")
         ? String(errorValue ?? "Stream generation failed")
         : undefined,
   };

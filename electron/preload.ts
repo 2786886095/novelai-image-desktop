@@ -384,7 +384,7 @@ contextBridge.exposeInMainWorld("naiDesktop", {
     strength: number,
     noise: number,
     region?: import("../src/focused-inpaint").InpaintRegion,
-    extras?: GenerateExtras,
+    extras?: GenerateExtras, sourceFilePath?:string,
   ) =>
     ipcRenderer.invoke(
       "nai:inpaint",
@@ -394,12 +394,12 @@ contextBridge.exposeInMainWorld("naiDesktop", {
       strength,
       noise,
       region,
-      extras,
+      extras,...(sourceFilePath===undefined?[]:[sourceFilePath]),
     ),
-  upscaleImage: (scale: UpscaleScale, model: string) =>
-    ipcRenderer.invoke("nai:upscale", scale, model),
-  augmentImage: (tool: DirectorTool, options: AugmentOptions) =>
-    ipcRenderer.invoke("nai:augment", tool, options),
+  upscaleImage: (scale: UpscaleScale, model: string,sourceFilePath?:string) =>
+    ipcRenderer.invoke("nai:upscale", scale, model,sourceFilePath),
+  augmentImage: (tool: DirectorTool, options: AugmentOptions,sourceFilePath?:string) =>
+    ipcRenderer.invoke("nai:augment", tool, options,sourceFilePath),
   cancel: () => ipcRenderer.invoke("nai:cancel"),
   reversePrompt: (
     imageBase64: string,

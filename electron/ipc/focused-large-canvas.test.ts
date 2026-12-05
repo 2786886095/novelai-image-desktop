@@ -97,3 +97,12 @@ it('oversized programmatic focused ROI is rejected explicitly before POST rather
 it('nonfocused whole-image 1600 output guard remains in force',()=>{
  const f=sourceAndMask(1152,1728);expect(()=>prepareInpaintAssets(f.sourceBytes,f.maskBytes.toString('base64'),{width:1152,height:1728})).toThrow(/1600/);
 });
+
+it('paid upscale reads the bound A even when B is selected; clearing on round two preserves paid 2x',async()=>{
+ const {upscaleImg}=await import('./nai');
+ const png=(w:number,h:number)=>PNG.sync.write(new PNG({width:w,height:h}));
+ const a=path.join(fixture.root,'bound-A.png'),b=path.join(fixture.root,'selected-B.png');fs.writeFileSync(a,png(64,64));fs.writeFileSync(b,png(128,64));await loadImageFromPath(b);
+ fixture.post.mockImplementationOnce(async(_url,body)=>{expect(body.width).toBe(64);return {data:png(128,128)}})
+ .mockImplementationOnce(async()=>{clearWorkbenchImage();throw Error('offline simulated failure')});
+ const res=await upscaleImg(4,DEFAULT_PARAMS.model,a);expect(res.ok,res.message).toBe(true);expect(res.message).toContain('第一轮');expect(fixture.post).toHaveBeenCalledTimes(2);expect(res.item?.width).toBe(128);expect(res.item?.filePath).toContain('bound-A');expect(fixture.history.some(h=>h.id===res.item?.id)).toBe(true);expect(fs.existsSync(res.item!.filePath)).toBe(true);
+});

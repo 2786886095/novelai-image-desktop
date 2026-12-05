@@ -334,6 +334,7 @@ export interface LastGenerationState {
   inpaintCustomSize?: { width: number; height: number };
   inpaintStrength: number;
   inpaintNoise: number;
+  openaiEditPrompt?: string;
   inpaintPositivePrompt: string;
   brushSize: number;
   brushOpacity: number;
@@ -1468,6 +1469,7 @@ export interface CompatibleImageSettings {
 }
 
 export interface OpenAIInpaintRequest {
+  sourceFilePath?: string;
   /** Natural-language edit instruction. */
   prompt: string;
   maskBase64: string;
@@ -2127,12 +2129,13 @@ export interface NaiDesktopApi {
     noise: number,
     region?: import("./focused-inpaint").InpaintRegion,
     extras?: GenerateExtras,
+    sourceFilePath?:string,
   ) => Promise<GenerateResult>;
   openaiInpaint: (request: OpenAIInpaintRequest) => Promise<GenerateResult>;
-  upscaleImage: (scale: UpscaleScale, model: string) => Promise<SingleImageResult>;
+  upscaleImage: (scale: UpscaleScale, model: string, sourceFilePath?:string) => Promise<SingleImageResult>;
   augmentImage: (
     tool: DirectorTool,
-    options: AugmentOptions,
+    options: AugmentOptions, sourceFilePath?:string,
   ) => Promise<GenerateResult>;
   cancel: () => Promise<{ ok: boolean }>;
   readAgentClipboardFiles: () => Promise<Array<{name:string;bytes:Uint8Array}>>;

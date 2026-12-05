@@ -10,7 +10,7 @@ export const scopedImageTools=new Set(['langbai_generate_image','langbai_redraw_
 type Selection={id:string;name:string;prompt:string};
 type State={style:Selection|null;mode:'confirm'|'auto';remaining:number;limit:number};
 const empty=():State=>({style:null,mode:'auto',remaining:0,limit:0});
-export function createSessionControls(directory:string,presets:()=>StylePromptPreset[],stop:()=>void=()=>{},imagesFor:(preset:StylePromptPreset)=>NonNullable<StylePromptPreset['previewImages']>=p=>p.previewImages??[]) {
+export function createSessionControls(directory:string,presets:()=>StylePromptPreset[],stop:(id:string)=>void=()=>{},imagesFor:(preset:StylePromptPreset)=>NonNullable<StylePromptPreset['previewImages']>=p=>p.previewImages??[]) {
   let tail:Promise<unknown>=Promise.resolve();
   let activeSession:string|null=null;
   let controller:AbortController|null=null;
@@ -61,7 +61,7 @@ export function createSessionControls(directory:string,presets:()=>StylePromptPr
             }else throw Error('请选择确认生成或全自动');
             return write(id,state);
           }
-          if(req.tool==='studio_stop_generation'){state.mode='confirm';state.remaining=0;await write(id,state);if(activeSession===id){controller?.abort();if(ownedStop)await ownedStop();else stop();}return state;}
+          if(req.tool==='studio_stop_generation'){state.mode='confirm';state.remaining=0;await write(id,state);if(activeSession===id){controller?.abort();if(ownedStop)await ownedStop();else stop(id);}return state;}
           return state;
         });
         return {ok:true,title:'当前会话生图设置',output:JSON.stringify(data),data};

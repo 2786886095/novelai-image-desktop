@@ -1,3 +1,4 @@
+import {withJobOwner} from './ipc/job-registry';
 import {browseMultilingualTags,relatedMultilingualTags,installMultilingualTagPack,multilingualTagStatus,searchMultilingualTags,lookupMultilingualTags} from "./ipc/multilingual-tags";
 import { windowTrayText } from "../src/window-tray-text";
 import {runComicPromptRequest, cancelComicPromptRequest} from './ipc/nai';
@@ -1228,7 +1229,7 @@ ipcMain.handle("artistDetective:downloadDirectory", () => detectiveDownloadDirec
   accountBoundHandle("nai:batchRedrawPrepare", (_event, requests: BatchRedrawRequest[]) => prepareBatchImageService(requests));
   accountBoundHandle("nai:batchRedrawCancel", (_event, runId: string) => cancelBatchRedraw(runId));
   accountBoundHandle("nai:redrawImage", (_event, request: BatchRedrawRequest) =>
-    redrawImage(request),
+    withJobOwner('batch',()=>redrawImage(request)),
   );
   accountBoundHandle(
     "nai:inpaint",
@@ -1240,16 +1241,16 @@ ipcMain.handle("artistDetective:downloadDirectory", () => detectiveDownloadDirec
       strength: number,
       noise: number,
       region?: import('../src/focused-inpaint').InpaintRegion,
-      extras?: GenerateExtras,
-    ) => inpaintImage(params, inpaintModel, maskBase64, strength, noise, region, extras),
+      extras?: GenerateExtras, sourceFilePath?:string,
+    ) => inpaintImage(params, inpaintModel, maskBase64, strength, noise, region, extras,...(sourceFilePath===undefined?[]:[sourceFilePath])),
   );
-    accountBoundHandle("nai:upscale", (_event, scale: UpscaleScale, model: string) =>
-      upscaleImg(scale, model),
+    accountBoundHandle("nai:upscale", (_event, scale: UpscaleScale, model: string,sourceFilePath?:string) =>
+      upscaleImg(scale, model,sourceFilePath),
     );
   accountBoundHandle(
     "nai:augment",
-    (_event, tool: DirectorTool, options: AugmentOptions) =>
-      augmentImg(tool, options),
+    (_event, tool: DirectorTool, options: AugmentOptions,sourceFilePath?:string) =>
+      augmentImg(tool, options,sourceFilePath),
   );
   accountBoundHandle("agent:readClipboardFiles", () => readAgentClipboardFiles());
   ipcMain.handle("imageInput:readClipboard", () => readClipboardImageFiles());
@@ -1345,14 +1346,14 @@ ipcMain.handle("artistDetective:downloadDirectory", () => detectiveDownloadDirec
   );
   accountBoundHandle(
     "comic:generatePanel",
-    (_event, request: ComicGeneratePanelRequest) => generateComicPanel(request),
+    (_event, request: ComicGeneratePanelRequest) => withJobOwner('comic',()=>generateComicPanel(request)),
   );
   accountBoundHandle("tagComic:prepareImageService", (_event, requests: import("../src/types").TagComicGenerateRequest[]) => prepareComicImageService(requests));
   accountBoundHandle("tagComic:cancelGeneration", (_event, runId: string) => cancelTagComicGeneration(runId));
   accountBoundHandle(
     "tagComic:generateCandidate",
     (_event, request: TagComicGenerateRequest) =>
-      generateTagComicCandidate(request),
+      withJobOwner('comic',()=>generateTagComicCandidate(request)),
   );
   accountBoundHandle(
     "tagComic:importReference",

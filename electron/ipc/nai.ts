@@ -5232,13 +5232,14 @@ export async function inpaintImage(
   noise = 0,
   region?: import("../../src/focused-inpaint").InpaintRegion,
   extras?: GenerateExtras,
+  sourcePath = workbenchImagePath,
 ): Promise<GenerateResult> {
   // Inpaint has its own model selector, independent of text-to-image.
   const token = getToken();
   if (!token) return { ok: false, message: "请先配置 API Token。", items: [] };
   if (typeof params.positivePrompt !== "string" || !params.positivePrompt.trim())
     return { ok: false, message: "请输入正面提示词。", items: [] };
-  if (!workbenchImagePath)
+  if (!sourcePath)
     return { ok: false, message: "请先加载原图。", items: [] };
   if (!maskBase64)
     return { ok: false, message: "请先绘制需要重绘的蒙版区域。", items: [] };
@@ -5252,7 +5253,7 @@ export async function inpaintImage(
     if (extras?.preciseReferences?.length && !supportsNAIPreciseReference(inpaintModel)) {
       throw new Error("所选局部重绘模型不支持精准参考。");
     }
-    const { buffer } = await readWorkbenchImage();
+    const { buffer } = await readWorkbenchImage(sourcePath);
     const focused = region ? prepareFocusedInpaintInput(bufferToPng(buffer),Buffer.from(stripBase64Prefix(maskBase64),'base64'),region) : null;
     params = {
       ...normalizeGenerateParams({
@@ -5377,10 +5378,11 @@ export async function inpaintImage(
 export async function upscaleImg(
   scale: UpscaleScale,
   model: string,
+  sourcePath = workbenchImagePath,
 ): Promise<SingleImageResult> {
   const token = getToken();
   if (!token) return { ok: false, message: "请先配置 API Token。" };
-  if (!workbenchImagePath) return { ok: false, message: "请先加载图片。" };
+  if (!sourcePath) return { ok: false, message: "请先加载图片。" };
   logInfo(`upscale: scale=${scale}x`);
 
   const job = beginJob();
@@ -5388,7 +5390,7 @@ export async function upscaleImg(
   let requestDiagnostic = "";
 
   try {
-    const { buffer, image } = await readWorkbenchImage();
+    const { buffer, image } = await readWorkbenchImage(sourcePath);
     if (!image.width || !image.height) {
       return { ok: false, message: "无法读取图片尺寸，请重新加载图片。" };
     }
@@ -5406,6 +5408,7 @@ export async function upscaleImg(
     let outBuffer: Buffer = passInput;
     let sizeNote = "";
     for (let pass = 0; pass < passes; pass += 1) {
+      try {
       const payload = buildUpscalePayload(passInput, upscaleModel);
       requestDiagnostic = describeUpscaleRequest(imageBaseUrl, payload.width, payload.height, pass + 1);
       logInfo(requestDiagnostic);
@@ -5447,6 +5450,12 @@ export async function upscaleImg(
       }
       if (outBuffer.length === 0) break;
       passInput = outBuffer;
+      } catch(error){
+        if(pass===0)throw error;
+        outBuffer=passInput;
+        sizeNote="后续超分未完成，已保留第一轮 2× 结果；不会自动重新提交。";
+        break;
+      }
     }
     if (outBuffer.length === 0) {
       return { ok: false, message: "超分返回了空数据。" };
@@ -5460,14 +5469,14 @@ export async function upscaleImg(
       : path.join(settings.outputDir, date);
     await fs.mkdir(dir, { recursive: true });
     const baseName = path
-      .basename(workbenchImagePath, path.extname(workbenchImagePath))
+      .basename(sourcePath, path.extname(sourcePath))
       .replace(/[^\w.-]+/g, "-");
     // Upscale has its own save path, so apply the same metadata and format
     // preferences used by generation, img2img, inpaint, batch redraw, and Director tools.
     const savedBuffer = await encodeImageForSave(outBuffer, settings.keepImageMetadata !== false, settings.imageOutputFormat);
     const filePath = path.join(
       dir,
-      `${now.getTime()}-upscale${scale}x-${baseName}.${detectExt(savedBuffer)}`,
+      `${now.getTime()}-upscale${sizeNote.includes('第一轮') ? 2 : scale}x-${baseName}.${detectExt(savedBuffer)}`,
     );
     await fs.writeFile(filePath, savedBuffer);
     const outDims = readImageDimensions(outBuffer);
@@ -5518,17 +5527,18 @@ export async function upscaleImg(
 export async function augmentImg(
   tool: DirectorTool,
   options: AugmentOptions,
+  sourcePath = workbenchImagePath,
 ): Promise<GenerateResult> {
   const token = getToken();
   if (!token) return { ok: false, message: "请先配置 API Token。", items: [] };
-  if (!workbenchImagePath)
+  if (!sourcePath)
     return { ok: false, message: "请先加载图片。", items: [] };
   logInfo(`director: tool=${tool}`);
 
   const job = beginJob();
 
   try {
-    const { buffer, image } = await readWorkbenchImage();
+    const { buffer, image } = await readWorkbenchImage(sourcePath);
     if (!image.width || !image.height) {
       return {
         ok: false,
@@ -5677,7 +5687,7 @@ function handleGenerateError(error: any, prefix: string): GenerateResult {
     return { ok: false, message: error.message, items: error.items,
       actualSeed: error.actualSeed, failureKind: "storage" };
   }
-  if (axios.isCancel(error) || error?.code === "ERR_CANCELED") {
+  if (error?.name==="AbortError" || axios.isCancel(error) || error?.code === "ERR_CANCELED") {
     return {
       ok: false,
       message: "操作已取消。",
@@ -5727,8 +5737,8 @@ function handleGenerateError(error: any, prefix: string): GenerateResult {
   };
 }
 
-export function cancelGeneration() {
-  cancelAllJobs();
+export function cancelGeneration(owner="ui") {
+  cancelAllJobs(owner);
   return { ok: true };
 }
 

@@ -23,9 +23,9 @@ if(process.type==='browser'){
  window.addEventListener('DOMContentLoaded',()=>void (async()=>{
  const {writeCard,snapshotCards,mergeCardRecords,readCard}=require(resolve('src/quick-cards.js'));
  const l1={id:'prompt',name:'Draft',sections:['positive','characters']}, d1={params:{positivePrompt:'blue'},charCaptions:[{id:'role',enabled:false,prompt:'red',useCoords:false,x:.5,y:.5}]};
- const l2={id:'image',name:'Reference',sections:['precise']}, b='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=',d2={params:{},refModel:'nai-diffusion-5-full',preciseReferences:[{id:'r',base64:b,previewUrl:'data:image/png;base64,'+b,type:'character',strength:1,fidelity:1}]};
+ const l2={id:'image',name:'Reference',sections:['precise']}, b='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=',d2={params:{},refModel:'nai-diffusion-5-full',preciseReferences:[{id:'r',base64:b,previewUrl:'file:///PRIVATE/never-archive-this-path.png',type:'character',strength:1,fidelity:1}]};
  await writeCard(l1,d1);await writeCard(l2,d2);assert.deepEqual((await snapshotCards(false)).map(r=>r.label.id),['prompt']);
- const rows=await snapshotCards();assert.equal(rows.length,2);const restored=await electron.ipcRenderer.invoke('roundtrip',rows);
+ const {portableLocalCards}=require(resolve('src/quick-card-backup.js'));const {records:rows,skipped}=portableLocalCards(await snapshotCards());assert.equal(skipped,0);assert.ok(!JSON.stringify(rows).includes('PRIVATE'));assert.equal(rows.length,2);const restored=await electron.ipcRenderer.invoke('roundtrip',rows);
  await writeCard(l1);await writeCard(l2);assert.deepEqual(await snapshotCards(),[]);
  assert.deepEqual(await mergeCardRecords(restored),{imported:2,skipped:0});assert.deepEqual(await snapshotCards(),rows);
  await writeCard(l1,{...d1,params:{positivePrompt:'new local edit'}});assert.deepEqual(await mergeCardRecords(restored),{imported:0,skipped:2});

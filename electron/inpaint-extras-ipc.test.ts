@@ -17,7 +17,7 @@ const args=[DEFAULT_PARAMS,'nai-diffusion-4-5-full-inpainting','fixture-mask',0.
 
 it('real preload inpaint bridge forwards the seventh extras argument after region',async()=>{
  bridge.invoke.mockClear();await bridge.apis.naiDesktop.inpaint(...args);
- expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('nai:inpaint',...args);
+ expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('nai:inpaint',...args);bridge.invoke.mockClear();await bridge.apis.naiDesktop.inpaint(...args,'fixture-A.png');expect(bridge.invoke).toHaveBeenCalledExactlyOnceWith('nai:inpaint',...args,'fixture-A.png');
 });
 
 it('actual main-process registered inpaint callback forwards extras without booting Electron or reading a profile',async()=>{
@@ -28,7 +28,7 @@ it('actual main-process registered inpaint callback forwards extras without boot
  const compiled=ts.transpileModule('const handler = '+callback!.getText(ast)+';',{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
  const called=vi.fn().mockResolvedValue({ok:false,items:[]});
  const handler=Function('inpaintImage',compiled+'; return handler;')(called);
- await handler({},...args);expect(called).toHaveBeenCalledExactlyOnceWith(...args);
+ await handler({},...args);expect(called).toHaveBeenCalledExactlyOnceWith(...args);called.mockClear();await handler({},...args,'fixture-A.png');expect(called).toHaveBeenCalledExactlyOnceWith(...args,'fixture-A.png');
 });
 
 it('inpaint quote includes the selected V4.5 precise reference fee instead of clearing extras',()=>{

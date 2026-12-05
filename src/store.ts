@@ -793,7 +793,14 @@ async function refreshAfterImageInBackground(
   // once after the whole run rather than once per image.
   void get().refreshHistory(item.date).catch(() => undefined);
   if (options.loadWorkbench) {
-    void get().loadWorkbenchFromPath(item.filePath, { silent: true }).catch(() => undefined);
+    if(item.filePath&&item.fileUrl&&item.width>0&&item.height>0){
+      ++workbenchLoadRevision;
+      const image={filePath:item.filePath,fileUrl:item.fileUrl,width:item.width,height:item.height};
+      set(s=>({workbenchImage:image,i2iLatestImage:s.i2iLatestImage?.filePath===item.filePath?image:null,inpaintMask:null,inpaintRegion:null,maskRevision:s.maskRevision+1}));
+    }else{
+      set({inpaintMask:null,inpaintRegion:null});
+      await get().loadWorkbenchFromPath(item.filePath,{silent:true}).catch(()=>undefined);
+    }
   }
 }
 
@@ -805,8 +812,8 @@ function finishToolRun(set:(p:Partial<AppState>)=>void,get:()=>AppState,revision
   void get().refreshAccount().then(account=>{
     if(revision!==generationSettlementRevision || get().isGenerating || !naiAccountSummaryMatches(account,get().settings?.naiAccountId))return;
     const spent=anlasSpent(before,account.anlasBalance),message=withAnlasSpent(get().settings,raw,spent);
-    set({lastAnlasSpent:spent,statusText:failureKey?status:message,toast:message});
-  }).catch(()=>{});
+    set({lastAnlasSpent:spent,statusText:failureKey?status:message});
+  }).catch(()=>{if(revision===generationSettlementRevision&&!get().isGenerating)set({statusText:withAnlasSpent(get().settings,raw,null)});});
 }
 
 async function invokePaidRequest<T>(set:(p:Partial<AppState>)=>void,get:()=>AppState,request:()=>Promise<T>,before:number|undefined,key:string):Promise<T|null>{
@@ -920,6 +927,7 @@ function buildLastGenerationState(state: AppState): LastGenerationState {
     inpaintNoise: state.inpaintNoise,
     inpaintSizeMode: state.inpaintSizeMode,
     inpaintCustomSize: { ...state.inpaintCustomSize },
+    openaiEditPrompt:state.openaiEditPrompt,
     inpaintPositivePrompt: state.inpaintPositivePrompt,
     brushSize: state.brushSize,
     brushOpacity: state.brushOpacity,
@@ -1131,7 +1139,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((state) => ({
         params: settings.persistGenerateParams ? normalizeGenerateParams({ ...state.params, ...last.params }) : state.params,
         // Paused characters are authored drafts, not transient generation inputs.
-        charCaptions: normalizeCharacterCaptions(last.charCaptions).filter(c => settings.persistGenerateParams || c.enabled === false),
+        charCaptions: state.bootDone && !settings.persistGenerateParams ? state.charCaptions : normalizeCharacterCaptions(last.charCaptions).filter(c => settings.persistGenerateParams || c.enabled === false),
         batchCount: settings.persistGenerateParams
           ? Math.max(1, Math.min(999, last.batchCount ?? state.batchCount))
           : state.batchCount,
@@ -1146,6 +1154,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           ? repairedTools.inpaintStrength
           : state.inpaintStrength,
         inpaintNoise: settings.persistInpaintParams ? repairedTools.inpaintNoise : state.inpaintNoise,
+        openaiEditPrompt:settings.persistInpaintParams ? (typeof last.openaiEditPrompt==="string"?last.openaiEditPrompt:"") : state.openaiEditPrompt,
         inpaintPositivePrompt: settings.persistInpaintParams
           ? repairedTools.inpaintPositivePrompt
           : state.inpaintPositivePrompt,
@@ -1483,7 +1492,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   async refreshAccount() {
     const revision=generationSettlementRevision;
     const account = await window.naiDesktop.hasToken();
-    if(revision!==generationSettlementRevision)return get().account;
+    if(revision!==generationSettlementRevision && naiAccountSummaryMatches(account,get().settings?.naiAccountId))return account;
     const settings = get().settings;
     if(!naiAccountSummaryMatches(account,settings?.naiAccountId))return get().account;
     set({ account, statusText: account.hasToken ? storeText(settings, "status.apiConfigured") : storeText(settings, "status.needApiToken") });
@@ -1773,7 +1782,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setOpenaiEditPrompt(value) {
-    set({ openaiEditPrompt: value });
+    set({ openaiEditPrompt: value });persistGenerationState(get);
   },
 
   setInpaintPositivePrompt(value) {
@@ -1932,7 +1941,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     if(edit && patch.width!==undefined && patch.height!==undefined){
       fields.inpaintSizeMode=data.inpaintSizeMode??'custom';
-      fields.inpaintCustomSize={width:patch.width,height:patch.height};
+      if(fields.inpaintSizeMode==='custom'){if(![patch.width,patch.height].every(v=>Number.isInteger(v)&&v>=64&&v<=1600&&v%64===0))return false;fields.inpaintCustomSize={width:patch.width,height:patch.height};}
       delete patch.width;delete patch.height;
     }
     const params=normalizeGenerateParams({...s.params,...patch});
@@ -3043,7 +3052,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         state.inpaintStrength,
         0,
         ('region' in sizePlan ? sizePlan.region : state.inpaintRegion) ?? undefined,
-        inpaintExtras,
+        inpaintExtras, sourceImage.filePath,
       ),
       anlasBefore,
       "status.inpaintFailed",
@@ -3110,6 +3119,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     let result: GenerateResult;
     try {
       result = await window.naiDesktop.openaiInpaint({
+        sourceFilePath:sourceImage.filePath,
         prompt,
         maskBase64: state.inpaintMask,
         region: state.inpaintRegion ?? undefined,
@@ -3185,7 +3195,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const result = await invokePaidRequest(
       set,
       get,
-      () => window.naiDesktop.upscaleImage(state.upscaleScale, state.params.model),
+      () => window.naiDesktop.upscaleImage(state.upscaleScale, state.params.model,state.workbenchImage!.filePath),
       anlasBefore,
       "status.upscaleFailed",
     );
@@ -3252,7 +3262,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const result = await invokePaidRequest(
       set,
       get,
-      () => window.naiDesktop.augmentImage(state.directorTool, state.augmentOptions),
+      () => window.naiDesktop.augmentImage(state.directorTool, state.augmentOptions,state.workbenchImage!.filePath),
       anlasBefore,
       "status.postFailed",
     );

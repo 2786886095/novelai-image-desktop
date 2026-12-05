@@ -88,3 +88,8 @@ describe("NaiSseFrameDecoder", () => {
     expect(frames[0].error).toBe("quota exceeded");
   });
 });
+
+it.each([null,false,''])('preserves final frame for empty relay error %j',error=>{
+ const frame=new NaiStreamFrameDecoder().push(frameNaiStreamMessage(encode({event_type:'final',image:new Uint8Array([42]),error})))[0];
+ expect(frame.image).toEqual(Buffer.from([42]));expect(frame.error).toBeFalsy();
+});

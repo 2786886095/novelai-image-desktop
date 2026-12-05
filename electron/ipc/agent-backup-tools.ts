@@ -12,7 +12,7 @@ export interface BackupAdapter {
  inspect(file:string):Promise<DataBackupInspectResult>;
  create(categories:DataBackupCategory[],workspace:Record<string,string>):Promise<DataBackupOperationResult>;
  restore(file:string,categories:DataBackupCategory[],workspace:Record<string,string>):Promise<DataBackupImportResult>;
- refresh(workspace:Record<string,string>):Promise<unknown>;
+ refresh(workspace:Record<string,string>,cards?:DataBackupImportResult["quickCards"]):Promise<unknown>;
 }
 async function digest(file:string) {
  const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');
@@ -69,9 +69,9 @@ export function createBackupTools(adapter:BackupAdapter,approve:(request:AgentTo
     inspected.delete(args.inspectionId!);request.signal?.throwIfAborted();
     const result=await adapter.restore(check.file,check.categories,captured.workspaceData);
     let refreshed=false;let refreshError='';
-    if(result.ok)try{await adapter.refresh(result.workspaceData??{});refreshed=true;}catch{refreshError='资料已恢复，但界面刷新失败；重新打开软件后查看，不要重复恢复。';}
+    if(result.ok)try{await adapter.refresh(result.workspaceData??{},result.quickCards);refreshed=true;}catch{refreshError='资料已恢复，但界面刷新失败；重新打开软件后查看，不要重复恢复。';}
     // Never put portable workspace payload (possibly private settings) in model output.
-    const {workspaceData:_,...summary}=result;
+    const summary={ok:result.ok,message:result.message,imported:result.imported,skipped:result.skipped,renamed:result.renamed,rescueBackupPath:result.rescueBackupPath};
     data={...summary,restored:result.ok,refreshed,...(refreshError?{notice:refreshError}:{}),restoreInstructions:'如需撤销本次恢复，在「备份与恢复」中选择 rescueBackupPath 指向的恢复前备份。'};
     return {ok:result.ok,title:result.ok?'备份恢复完成':'恢复未完成',output:JSON.stringify(data),data};
    }

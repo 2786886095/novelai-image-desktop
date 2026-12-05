@@ -4,7 +4,7 @@ import {getComicGenerationQueue} from './comic/use-comic-generation';
 import {mergeFullSettings} from "./compatible-image-settings-sync";
 import {getComicProjectStore} from './comic/use-comic-project';
 import {createComicProjectActions} from './agent/comic-project-actions';
-import {collectPortableWorkspaceData,mergePortableWorkspaceData} from './features/settings/data-backup-workspace';
+import {collectBackupWorkspace,mergePortableWorkspaceData} from './features/settings/data-backup-workspace';
 import {flushArtistFavoritePersistence,hydrateArtistFavoriteLibrary} from './artist-favorite-library';
 import {validateTaskRequest} from './agent/task-contract';
 import {useAppStore} from './store';
@@ -118,9 +118,10 @@ export function createStudioAgentService(deps:StudioAgentDependencies) {
         if(state.isGenerating||state.isGenerateQueueRunning||state.batchRunning||state.showSettings)throw Error('请先结束生成任务并保存设置，再执行备份恢复');
         await flushArtistFavoritePersistence();
         const fresh=await current();
-        return {ok:true,data:{workspaceData:collectPortableWorkspaceData(),revision:fresh.revision}};
+        return {ok:true,data:{workspaceData:await collectBackupWorkspace(),revision:fresh.revision}};
       }
       if(request.action==='backup-restore') {
+        if(args.quickCards){const {mergeCardRecords}=await import('./quick-cards');const {checkCardRecords}=await import('./quick-card-backup');await mergeCardRecords(checkCardRecords(args.quickCards));}
         const merged=mergePortableWorkspaceData((args.workspaceData??{}) as Record<string,string>);
         await deps.getState().load();
         await hydrateArtistFavoriteLibrary();

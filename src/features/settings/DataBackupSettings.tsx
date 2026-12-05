@@ -248,12 +248,14 @@ export function DataPortabilitySettings({
   },[]);
   const performActivation = async () => {
     if(!activate)return;
+    const s=useAppStore.getState();if(s.isGenerating||s.isGenerateQueueRunning||s.batchRunning)return setMessage('请等待生成或批处理结束，再导入备份。');
     setBusy("import");
     try {
       const result=await window.naiDesktop.activatePortableRecovery(activate.kind,activate.id);
       setRecoveries(items=>items.map(item=>item.id===activate.id?{...item,status:"restored"}:item));
       setMessage(text.preserved+" "+result.preserved);
       window.dispatchEvent(new Event("langbai:workspace-imported"));
+
       setActivate(null);
     } catch(error) {setMessage(String(error));} finally {setBusy("");}
   };
@@ -304,22 +306,24 @@ export function DataPortabilitySettings({
         currentWorkspaceData: await collectBackupWorkspace(),
       });
       setRescuePath(result.rescueBackupPath ?? "");
-      if(result.ok && result.quickCards){const {mergeCardRecords}=await import('../../quick-cards');const merged=await mergeCardRecords(result.quickCards);result.imported+=merged.imported;result.skipped+=merged.skipped;}
-      if (result.workspaceData) {
+      const notices:string[]=[];
+      try{if(result.ok && result.quickCards){const {mergeCardRecords}=await import('../../quick-cards');const merged=await mergeCardRecords(result.quickCards);result.imported+=merged.imported;result.skipped+=merged.skipped;}}catch{notices.push("快捷卡未恢复");}
+      try{if (result.workspaceData) {
         const merged = mergePortableWorkspaceData(result.workspaceData);
         result.imported += merged.imported;
         result.skipped += merged.skipped;
       }
+      }catch{notices.push("工作区未完全恢复");}
       setMessage(result.ok ? text.importDone.replace("{i}",String(result.imported)).replace("{s}",String(result.skipped)).replace("{r}",String(result.renamed)) : result.message);
       setRecoveries(result.recoveries ?? []);
       setRescuePath(result.rescueBackupPath ?? "");
       if (result.ok) {
         // Rehydrate the live renderer instead of requiring a restart before
         // imported configuration, parameters, histories, and groups appear.
-        await useAppStore.getState().load();
-        await hydrateArtistFavoriteLibrary();
+        try{await useAppStore.getState().load();await hydrateArtistFavoriteLibrary();}catch{notices.push("界面刷新失败");}
         window.dispatchEvent(new Event("langbai:reference-presets-changed"));
         window.dispatchEvent(new Event("langbai:workspace-imported"));
+        if(notices.length)setMessage("主数据已恢复；"+notices.join("、")+"。请勿重复导入。");
       }
     } catch(error) { setMessage(String(error)); } finally {
       setBusy("");

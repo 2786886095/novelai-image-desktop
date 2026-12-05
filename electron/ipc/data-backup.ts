@@ -1,3 +1,5 @@
+import {isDeepStrictEqual as same} from 'node:util';
+import {hasActiveImageJobs} from './job-registry';
 import {preservedGenerationTime} from "./history-generation-time";
 import { app, dialog, shell } from "electron";
 import {exportImageSettings, readImageSettingsBackup} from "../../src/compatible-image-backup";
@@ -761,7 +763,14 @@ export async function exportDataBackup(
 async function loadArchive(filePath: string) {
   const stat = await fs.stat(filePath);
   if (!stat.isFile() || stat.size <= 0) throw new Error("备份文件为空。");
-  const zip = await JSZip.loadAsync(await fs.readFile(filePath), {
+  const bytes=await fs.readFile(filePath);
+  const directory=await JSZip.loadAsync(bytes,{createFolders:false});
+  for(const member of Object.values(directory.files)){
+    if(member.dir)continue;
+    const length=(member as unknown as {_data?:{uncompressedSize?:number}})._data?.uncompressedSize;
+    if(typeof length!=='number'||length<0||length>(member.name.endsWith('.json')?MAX_JSON_BYTES:MAX_ASSET_BYTES))throw Error('备份成员超出容量限制。');
+  }
+  const zip = await JSZip.loadAsync(bytes, {
     checkCRC32: true,
     createFolders: false,
   });
@@ -779,6 +788,7 @@ async function loadArchive(filePath: string) {
 async function readJsonEntry<T>(zip: JSZip, entryName: string, fallback: T): Promise<T> {
   const entry = zip.file(entryName);
   if (!entry) return fallback;
+  if((entry as unknown as {_data?:{uncompressedSize:number}})._data?.uncompressedSize! > MAX_JSON_BYTES)throw Error(entryName+" 过大");
   const text = await entry.async("string");
   if (Buffer.byteLength(text) > MAX_JSON_BYTES) throw new Error(`${entryName} 过大。`);
   return JSON.parse(text) as T;
@@ -840,6 +850,7 @@ async function readAsset(zip: JSZip, value: unknown) {
   if (!validAssetReference(value)) return null;
   const entry = zip.file(value.asset);
   if (!entry) return null;
+  if((entry as unknown as {_data?:{uncompressedSize:number}})._data?.uncompressedSize! > MAX_ASSET_BYTES)throw Error("备份资源过大");
   const bytes = await entry.async("nodebuffer");
   if (!bytes.length || bytes.length > MAX_ASSET_BYTES || sha256(bytes) !== value.sha256) {
     throw new Error(`资源校验失败：${value.originalName || value.asset}`);
@@ -1380,7 +1391,7 @@ async function restorePromptPresets(
     const sourceId = typeof raw.id === "string" ? raw.id : "";
     const collisionId = "backup-positive-" + crypto.createHash("sha256").update(
       JSON.stringify([sourceId, raw.name, raw.prompt, JSON.parse(captionIdentity)]),
-    ).digest("hex");
+    ).digest("hex").slice(0,40);
     let target = positivePrompts.find((item) =>
       item.prompt === raw.prompt
       && positiveCaptionIdentity(item.captions) === captionIdentity
@@ -1438,9 +1449,32 @@ async function restorePromptPresets(
   store.settings.promptChunks = promptChunks;
 }
 
-export async function importDataBackup(
+
+// Rebase the imported snapshot synchronously at commit. Concurrent local edits win.
+export function preserveConcurrentChanges(base:ReturnType<typeof readStore>,planned:ReturnType<typeof readStore>,live:ReturnType<typeof readStore>){
+ for(const key of ['history','historyGroups','reverseHistory','convertHistory'] as const){
+   const merge=<T extends {id:string}>(a:T[],b:T[],c:T[])=>{
+     const old=new Map(a.map(x=>[x.id,x])),now=new Map(c.map(x=>[x.id,x]));
+     const added=c.filter(x=>!old.has(x.id)),addedIds=new Set(added.map(x=>x.id));
+     return [...added,...b.filter(x=>!addedIds.has(x.id)&&(!old.has(x.id)||now.has(x.id))).map(x=>now.has(x.id)&&!same(now.get(x.id),old.get(x.id))?now.get(x.id)!:x)];
+   };
+   const combined=merge<{id:string}>(base[key],planned[key],live[key]);Object.assign(planned,{[key]:combined});
+ }
+ for(const k of new Set([...Object.keys(base.settings),...Object.keys(live.settings)])){
+   const key=k as keyof typeof live.settings;if(same(base.settings[key],live.settings[key]))continue;
+   if(Object.hasOwn(live.settings,k))Object.assign(planned.settings,{[k]:live.settings[key]});else delete planned.settings[key];
+ }
+ for(const k of ['token','account'] as const)if(!same(base[k],live[k]))Object.assign(planned,{[k]:live[k]});
+}
+let activeRestore=false;
+export async function importDataBackup(request:DataBackupImportRequest):Promise<DataBackupImportResult>{
+ if(activeRestore)return {ok:false,message:'另一个恢复操作正在进行。',imported:0,skipped:0,renamed:0};
+ activeRestore=true;try{return await performDataBackupImport(request)}finally{activeRestore=false}
+}
+async function performDataBackupImport(
   request: DataBackupImportRequest,
 ): Promise<DataBackupImportResult> {
+  if(hasActiveImageJobs())return {ok:false,message:'请等图像任务结束后再恢复备份。',imported:0,skipped:0,renamed:0};
   const categories = sanitizeCategories(request.categories);
   const requiresConfirmation = categories.includes("configuration") || categories.includes("apiCredentials");
   if (requiresConfirmation && request.confirmConfigurationOverwrite !== true) {
@@ -1465,6 +1499,15 @@ export async function importDataBackup(
   let templateBackup:Buffer|null=null,templateRevision:string|undefined;
   try {
     archive = await loadArchive(request.path);
+    if(categories.includes('configuration')){const cfg=await readJsonEntry(archive.zip,'data/configuration.json',null);if(!cfg||typeof cfg!=='object'||Array.isArray(cfg))throw Error('备份缺少有效的应用配置，未执行覆盖。');}
+    for(const member of Object.values(archive.zip.files)){
+      if(member.dir)continue;
+      if(member.name.startsWith('data/')&&member.name.endsWith('.json'))await readJsonEntry(archive.zip,member.name,null);
+      if(/^assets\/[0-9a-f]{64}(?:\.[^/]+)?$/.test(member.name)){
+        const expected=member.name.slice(7,71);
+        if(sha256(await member.async('nodebuffer'))!==expected)throw Error('备份素材校验失败，尚未导入。');
+      }
+    }
     portable = await inspectPortableProjects(archive.zip, new Set(categories));
     if(categories.includes("promptPresets")){
       if(archive.zip.file(QUICK_ENTRY))quickCards=checkCardRecords(await readJsonEntry(archive.zip,QUICK_ENTRY,[]));
@@ -1486,7 +1529,7 @@ export async function importDataBackup(
   // is touched and the user keeps their current data exactly as-is.
   let rescue: DataBackupOperationResult;
   try {
-    rescue = await createInternalBackup("before-import", request.currentWorkspaceData);
+    rescue = await createInternalBackup("before-import", request.currentWorkspaceData, ALL_CATEGORIES.filter(k=>(k!=="styleLab"&&k!=="tavernAgent")||categories.includes(k)));
   } catch (error: any) {
     return {
       ok: false,
@@ -1501,7 +1544,7 @@ export async function importDataBackup(
   const replaceCredentials: string[] = [];
   const counters = { count: 0, skipped: 0, renamed: 0 };
   try {
-    const current = readStore();
+    const current = cloneJson(readStore());
     const next = cloneJson(current);
     const outputDir = current.settings.outputDir;
     const portableHistoryPayload = await readJsonEntry<{
@@ -1694,6 +1737,7 @@ export async function importDataBackup(
       const result=mergePromptTemplateLibraryBackup(templateBackup,templateRevision);if(!result.ok)throw Error(result.message);
       counters.count+=result.addedIds?.length??0;next.settings.templateLibraryRevision=result.state.revision;
     }
+    preserveConcurrentChanges(current,next,readStore());
     if(accountRestore){const beforeWrite=readStore();accountRestore(()=>writeStore(next,replaceCredentials),()=>writeStore(beforeWrite,replaceCredentials));}
     else writeStore(next, replaceCredentials);
 
@@ -1715,7 +1759,7 @@ export async function importDataBackup(
   } catch (error: any) {
     return {
       ok: false,
-      message: `导入中止；当前数据的导入前备份已保留：${error?.message ?? String(error)}`,
+      message: `导入中止，部分文件可能已写入。请勿重复导入；可使用导入前救援备份恢复：${error?.message ?? String(error)}`,
       imported: counters.count,
       skipped: counters.skipped,
       renamed: counters.renamed,

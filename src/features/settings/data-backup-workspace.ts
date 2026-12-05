@@ -80,8 +80,9 @@ export function mergePortableWorkspaceData(incoming: Record<string, string>) {
 export async function collectBackupWorkspace(cards:'all'|'text'|'none'='all'){
  const values=collectPortableWorkspaceData();
  if(cards!=='none'){
-  const [{snapshotCards},{checkCardRecords,QUICK_BACKUP_KEY}]=await Promise.all([import('../../quick-cards'),import('../../quick-card-backup')]);
-  const rows=checkCardRecords(await snapshotCards(cards==='all'));
+  const [{snapshotCards},{portableLocalCards,QUICK_BACKUP_KEY}]=await Promise.all([import('../../quick-cards'),import('../../quick-card-backup')]);
+  const {records:rows,skipped}=portableLocalCards(await snapshotCards(cards==='all'));
+  if(skipped){window.dispatchEvent(new CustomEvent('studio:quick-backup-warning',{detail:skipped}));}
   if(rows.length){const json=JSON.stringify(rows);if(new Blob([json]).size>128*1024*1024)throw Error('快捷卡超过单次备份容量，备份未完成');values[QUICK_BACKUP_KEY]=json;}
  }
  return values;

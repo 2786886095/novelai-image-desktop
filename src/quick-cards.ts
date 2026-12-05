@@ -28,8 +28,8 @@ export async function snapshotCards(includeImages=true){
  const d=await db();try{return await new Promise<{label:CardLabel,data:CardData}[]>((ok,no)=>{
   const tx=d.transaction(['labels','cards']),rows:{label:CardLabel,data:CardData}[]=[];
   const cursor=tx.objectStore('labels').openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(!c)return;
-    const label=c.value as CardLabel;if(!includeImages&&label.sections.includes('precise')){c.continue();return}
-    const r=tx.objectStore('cards').get(label.id);r.onsuccess=()=>{if(!r.result){tx.abort();return}rows.push({label,data:r.result});c.continue()};};
+    const label=c.value as CardLabel;if(!includeImages&&Array.isArray(label?.sections)&&label.sections.includes('precise')){c.continue();return}
+    const r=tx.objectStore('cards').get(c.primaryKey);r.onsuccess=()=>{rows.push({label,data:r.result});c.continue()};};
   tx.oncomplete=()=>ok(rows);tx.onabort=()=>no(tx.error??Error('快捷卡数据不完整'));
  })}finally{d.close()}
 }

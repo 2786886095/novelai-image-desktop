@@ -1,3 +1,4 @@
+import {withJobOwner} from './job-registry';
 import {createPluginAutoUpdater} from './harness-plugin-auto';
 import {selectPluginChanges,planPluginUpgrades} from './harness-plugin-update';
 import {retainedPrompts} from "../../src/retained-prompts.js";
@@ -82,7 +83,7 @@ export function registerHarnessLauncher(window:()=>BrowserWindow|null,assistant?
     apply:token=>engine!.applyPreparedUpdate(token),uninstall:()=>engine!.uninstallComponent(),
     log:message=>engine!.log(message),
   },request=>approvals.wait(request));
-  const sessions=createSessionControls(path.join(root,'session-generation'),()=>getSetting('stylePromptPresets'),cancelGeneration,preset=>reconcileStylePromptPreviewImages(preset.id,preset.previewImages));
+  const sessions=createSessionControls(path.join(root,'session-generation'),()=>getSetting('stylePromptPresets'),id=>cancelGeneration('agent:'+id),preset=>reconcileStylePromptPreviewImages(preset.id,preset.previewImages));
   comicRun=createAgentComicRun(root,{...desktopComicRunAdapter(studioData.comicProject,studioData.comicRunSettled),source:()=>{const settings=getSettings();return comicSourceBinding(settings,settings.imageProvider==='openai-images'?'':getToken()??'');}},sessions,request=>approvals.wait(request));
   batchRun=createAgentBatchRun(root,{ask:studioData.batchProject,wait:studioData.batchRunSettled,source:currentBatchImageBinding,cancelNative:async id=>cancelBatchRedraw(id),waitNative:async id=>waitBatchRedraw(id)},sessions,request=>approvals.wait(request));
   void batchRun.initialize.catch(error=>engine?.log(String(error),'error'));
@@ -175,7 +176,7 @@ export function registerHarnessLauncher(window:()=>BrowserWindow|null,assistant?
         if(paid.has(request.tool))assertAgentImageProvider(getSettings(),request.imageProviderBinding);
         engine?.log(`Studio 工具：${request.tool}`);
         request.signal?.throwIfAborted();
-        const execute=(r:typeof request)=>executeAgentTool(r,event=>{const win=window();if(win && !win.isDestroyed())win.webContents.send('agent:event',event);});
+        const execute=(r:typeof request)=>withJobOwner('agent:'+(r.sessionId??''),()=>executeAgentTool(r,event=>{const win=window();if(win && !win.isDestroyed())win.webContents.send('agent:event',event);}));
         const result=templateInput?await runTemplateGeneration(request,templateInput,execute,()=>relevant()===workflowRevision):await execute(request);
         engine?.log(`${request.tool} · ${result.ok?'完成':'失败'}`,result.ok?'info':'warn');
         return result;

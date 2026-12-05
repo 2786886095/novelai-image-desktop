@@ -96,7 +96,7 @@ export function createStudioDataTools(window:()=>BrowserWindow|null,timeoutMs=15
     comicProject:async(args:Record<string,unknown>)=>{const reply=await ask('comic-project',args);if(!reply.ok)throw Error(reply.error);return reply.data as Record<string,unknown>;},
     collections:async(args:Record<string,unknown>)=>{const reply=await ask('collections',args);if(!reply.ok)throw Error(reply.error);return reply.data as Record<string,unknown>;},
     backupWorkspace:async()=>{const r=await ask('backup-capture',{});if(!r.ok)throw Error(r.error);return r.data as {workspaceData:Record<string,string>;revision:string};},
-    restoreWorkspace:async(workspaceData:Record<string,string>)=>{const r=await ask('backup-restore',{workspaceData});if(!r.ok)throw Error(r.error);return r.data;},
+    restoreWorkspace:async(workspaceData:Record<string,string>,quickCards?:import('../../src/types').DataBackupImportResult['quickCards'])=>{const r=await ask('backup-restore',{workspaceData,quickCards});if(!r.ok)throw Error(r.error);return r.data;},
     handles:(tool:string)=>tool==='langbai_get_generation_state'||(STUDIO_DATA_TOOLS as readonly string[]).includes(tool),
     execute:(request:AgentToolBridgeRequest)=>{
       if(request.tool==='langbai_tasks'&&['list','cancel','pause'].includes(String(request.args.action)))return execute(request);

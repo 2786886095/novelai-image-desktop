@@ -67,7 +67,7 @@ export async function openAIInpaintWorkbench(request: OpenAIInpaintRequest): Pro
     if (!configured) return { ok: false, items: [], message: "请先在 设置 → API 配置 → OpenAI 图像编辑 中填写接口地址、模型和密钥。" };
     if (!request.prompt?.trim()) return { ok: false, items: [], message: "请输入重绘指令。" };
     if (!request.maskBase64) return { ok: false, items: [], message: "请先绘制需要重绘的蒙版区域。" };
-    const { buffer } = await readWorkbenchImage();
+    const { buffer } = await readWorkbenchImage(request.sourceFilePath);
     const full = await rgba(buffer);
     const maskBuffer = Buffer.from(request.maskBase64.replace(/^data:[^,]+,/, ""), "base64");
     let source = await sharp(full.data, { raw: { width: full.width, height: full.height, channels: 4 } }).png().toBuffer();

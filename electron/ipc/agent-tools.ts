@@ -47,7 +47,6 @@ import {
   convertPromptText,
   generateImage,
   inpaintImage,
-  loadImageFromPath,
   redrawImage,
   reversePromptImage,
   upscaleImg,
@@ -561,8 +560,6 @@ export async function executeAgentTool(
         const maskPath = attachmentForRequest(request, args.maskAttachmentId).filePath;
         const { params, extras, inpaintModel } = agentInpaintInput(request, args);
         const result = await serializedWorkbench(async () => {
-          const loaded = await loadImageFromPath(sourcePath);
-          if (!loaded.ok) throw new Error(loaded.message || "无法加载原图。");
           return inpaintImage(
             params,
             inpaintModel,
@@ -570,7 +567,7 @@ export async function executeAgentTool(
             finite(args.strength, 1, 0, 1),
             finite(args.noise, 0, 0, 1),
             undefined,
-            extras,
+            extras,sourcePath,
           );
         });
         const images = result.items.map(imageAttachment);
@@ -581,9 +578,7 @@ export async function executeAgentTool(
         const scale = Number(args.scale) === 2 ? 2 : 4 as UpscaleScale;
         const model = generationInput(request, args).params.model;
         const result = await serializedWorkbench(async () => {
-          const loaded = await loadImageFromPath(sourcePath);
-          if (!loaded.ok) throw new Error(loaded.message || "无法加载图片。");
-          return upscaleImg(scale, model);
+          return upscaleImg(scale, model,sourcePath);
         });
         const images = result.item ? [imageAttachment(result.item)] : [];
         return response(result.ok, result.ok ? "超分完成" : "超分失败", result, images);
@@ -601,9 +596,7 @@ export async function executeAgentTool(
           emotionLevel: finite(args.emotionLevel, 0, 0, 1),
         };
         const result = await serializedWorkbench(async () => {
-          const loaded = await loadImageFromPath(sourcePath);
-          if (!loaded.ok) throw new Error(loaded.message || "无法加载图片。");
-          return augmentImg(tool, options);
+          return augmentImg(tool, options,sourcePath);
         });
         const images = result.items.map(imageAttachment);
         return response(result.ok, result.ok ? "导演工具完成" : "导演工具失败", result, images);

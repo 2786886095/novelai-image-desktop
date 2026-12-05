@@ -8092,6 +8092,8 @@ export default function App() {
     let lastInteractionAt = Date.now();
     let automaticBackupTimer: number | undefined;
     let automaticBackupStarted = false;
+    const warnSkipped=(e:Event)=>useAppStore.getState().setToast('备份中跳过 '+(e as CustomEvent<number>).detail+' 张无效快捷卡；本地原卡未修改。');
+    window.addEventListener('studio:quick-backup-warning',warnSkipped);
     const markInteraction = () => { lastInteractionAt = Date.now(); };
     const attemptAutomaticBackup = () => {
       if (cancelled || automaticBackupStarted) return;
@@ -8111,7 +8113,9 @@ export default function App() {
       void flushArtistFavoritePersistence().then(async()=>{
         const s=useAppStore.getState().settings;if(!s?.autoBackupEnabled || !(await window.naiDesktop.getDataBackupStatus()).due)return;
         await window.naiDesktop.runAutomaticBackup(await collectBackupWorkspace(s.autoBackupIncludeImages?'all':'text'));
-      }).catch(e=>useAppStore.getState().setToast(String(e)));
+      }).catch(e=>useAppStore.getState().setToast(String(e))).finally(()=>{
+        automaticBackupStarted=false;if(!cancelled)automaticBackupTimer=window.setTimeout(attemptAutomaticBackup,300_000);
+      });
     };
     window.addEventListener("pointerdown", markInteraction, { passive: true });
     window.addEventListener("keydown", markInteraction);
@@ -8126,6 +8130,7 @@ export default function App() {
       cancelled = true;
       if (deferredWarmTimer !== undefined) window.clearTimeout(deferredWarmTimer);
       if (deferredWarmIdleId !== undefined) idleWindow.cancelIdleCallback?.(deferredWarmIdleId);
+      window.removeEventListener('studio:quick-backup-warning',warnSkipped);
       if (automaticBackupTimer !== undefined) window.clearTimeout(automaticBackupTimer);
       window.removeEventListener("pointerdown", markInteraction);
       window.removeEventListener("keydown", markInteraction);
