@@ -684,10 +684,12 @@ Uint8List compositeInpaintResult(
         final dest=output.getPixel(region.x+x,region.y+y);
         var a=(1-weight)*dest.aNormalized;
         var r=a*dest.rNormalized,g=a*dest.gNormalized,b=a*dest.bNormalized;
-        for(var j=0;j<2;j++)for(var i=0;i<2;i++){
-          final p=generated.getPixel(min(ix+i,generated.width-1),min(iy+j,generated.height-1));
-          final fraction=weight*(i==0?1-dx:dx)*(j==0?1-dy:dy)*p.aNormalized;
-          a+=fraction;r+=fraction*p.rNormalized;g+=fraction*p.gNormalized;b+=fraction*p.bNormalized;
+        for(var j=0;j<2;j++){
+          for(var i=0;i<2;i++){
+            final p=generated.getPixel(min(ix+i,generated.width-1),min(iy+j,generated.height-1));
+            final fraction=weight*(i==0?1-dx:dx)*(j==0?1-dy:dy)*p.aNormalized;
+            a+=fraction;r+=fraction*p.rNormalized;g+=fraction*p.gNormalized;b+=fraction*p.bNormalized;
+          }
         }
         output.setPixelRgba(region.x+x,region.y+y,a==0?0:(channelMax*r/a).round(),
           a==0?0:(channelMax*g/a).round(),a==0?0:(channelMax*b/a).round(),(channelMax*a).round());

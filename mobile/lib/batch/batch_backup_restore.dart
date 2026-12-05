@@ -67,8 +67,9 @@ class StagedBatchRestore {
   }
 
   static Future<StagedBatchRestore> prepare(String raw, Directory stage) async {
-    if (raw.length > BatchSources.maxJson)
+    if (raw.length > BatchSources.maxJson) {
       throw const FormatException('批量工程备份过大');
+    }
     final data = jsonDecode(raw);
     if (data is! Map<String, dynamic> ||
         data['items'] is! List ||
@@ -77,8 +78,9 @@ class StagedBatchRestore {
       throw const FormatException('批量工程备份结构无效，原工程未替换');
     }
     final rows = data['items'] as List;
-    if (rows.length > BatchSources.maxCount)
+    if (rows.length > BatchSources.maxCount) {
       throw const FormatException('批量原图过多');
+    }
     stripUntrustedOutputs(data);
     var total = 0;
     for (final row in rows) {
@@ -90,8 +92,9 @@ class StagedBatchRestore {
     }
     final project =
         BatchRedrawProject.fromJson(data, GenerateParams());
-    if (project.items.length != rows.length)
+    if (project.items.length != rows.length) {
       throw const FormatException('批量工程缺少原图');
+    }
     for (var i = 0; i < rows.length; i++) {
       final row = rows[i] as Map,
           item = project.items[i],
@@ -120,8 +123,9 @@ class StagedBatchRestore {
         info.width <= 0 ||
         info.height <= 0 ||
         info.width * info.height > 40000000 ||
-        decoder!.decodeFrame(0) == null)
+        decoder!.decodeFrame(0) == null) {
       throw const FormatException('批量原图无法解码，原工程未替换');
+    }
   }
 
   Future<void> installBlobs(Directory root) async {

@@ -52,8 +52,9 @@ abstract final class BatchBackupAssets {
     if (raw.length > BatchSources.maxJson) _invalid();
     final data = jsonDecode(raw);
     if (data is! Map || data.containsKey(marker)) _invalid();
-    if (!data.containsKey('items'))
+    if (!data.containsKey('items')) {
       return (raw, <String, int>{}); // opaque legacy metadata
+    }
     final rows = _rows(data);
     final sizes = <String, int>{};
     var total = 0;
@@ -62,8 +63,9 @@ abstract final class BatchBackupAssets {
       final id = row['sourceId'], inline = row['base64'];
       final int size;
       if (id != null) {
-        if (!_digest(id) || inline != null || row['sourceSize'] is! int)
+        if (!_digest(id) || inline != null || row['sourceSize'] is! int) {
           _invalid();
+        }
         size = row['sourceSize'] as int;
       } else {
         if (inline is! String) _invalid();
@@ -95,8 +97,9 @@ abstract final class BatchBackupAssets {
       }
       if (sizes[digest] != size ||
           (row.containsKey('sourceSize') && row['sourceSize'] != size) ||
-          (row.containsKey('sourceSha256') && row['sourceSha256'] != digest))
+          (row.containsKey('sourceSha256') && row['sourceSha256'] != digest)) {
         _invalid();
+      }
       row
         ..remove('sourceId')
         ..remove('base64')

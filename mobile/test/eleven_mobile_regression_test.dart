@@ -92,12 +92,12 @@ void main(){
   test('replacing same-size source during inpaint quote cannot charge the old picture',()async {
     app.inpaintPositivePrompt='fixture';app.inpaintSourceMode='latest';storage.tokenGate.complete();
     final run=app.inpaint(api.image);await api.reading.future;
-    app.workbenchImage=WorkingImage(filePath:'other.png',width:64,height:64);
+    app.workbenchImage=const WorkingImage(filePath:'other.png',width:64,height:64);
     api.allowQuote.complete();await run;expect(api.posts,0);expect(app.history,isEmpty);expect(app.busy,false);
   });
   test('switching source with same-sized images invalidates old mask',(){
     final displayed=app.workbenchImage!;
-    final original=WorkingImage(filePath:'original.png',width:64,height:64);
+    const original=WorkingImage(filePath:'original.png',width:64,height:64);
     app.i2iOriginalImage=original;expect(app.inpaintInputImage,same(original));
     app.inpaintRegion=(x:0,y:0,width:16,height:16);
     app.setInpaintSourceMode('latest');expect(app.inpaintInputImage,same(displayed));expect(app.inpaintRegion,isNull);
@@ -106,7 +106,9 @@ void main(){
     final source=im.Image(width:32,height:32,numChannels:4);
     for(final p in source){p.setRgba((p.x*67)%256,(p.y*93)%256,71,128);}
     final mask=im.Image(width:32,height:32,numChannels:4);
-    for(var y=12;y<20;y++)for(var x=12;x<20;x++){mask.setPixelRgba(x,y,0,0,0,255);}
+    for(var y=12;y<20;y++){
+      for(var x=12;x<20;x++){mask.setPixelRgba(x,y,0,0,0,255);}
+    }
     final prepared=prepareInpaintAssets(Uint8List.fromList(im.encodePng(source)),Uint8List.fromList(im.encodePng(mask)),
       region:(x:8,y:8,width:16,height:16));
     final patch=im.Image(width:prepared.width,height:prepared.height,numChannels:4);

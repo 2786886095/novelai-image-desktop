@@ -1149,16 +1149,19 @@ class Storage {
 
   Future<BatchRedrawProject> _loadBatchManifest(
       String raw, GenerateParams fallback) async {
-    if (raw.length > BatchSources.maxJson)
+    if (raw.length > BatchSources.maxJson) {
       throw const FormatException('批量工程过大，原记录已保留');
+    }
     final json = jsonDecode(raw) as Map<String, dynamic>;
     final rows = json['items'] as List? ?? const [];
-    if (rows.length > BatchSources.maxCount)
+    if (rows.length > BatchSources.maxCount) {
       throw const FormatException('批量原图过多');
+    }
     final project =
         BatchRedrawProject.fromJson(json, fallback, trustOutputs: true);
-    if (rows.length != project.items.length)
+    if (rows.length != project.items.length) {
       throw const FormatException('批量工程缺少原图，原记录已保留');
+    }
     final migrate = project.items.any((item) => item.base64.isNotEmpty);
     await BatchSources.materialize(project);
     if (migrate) {

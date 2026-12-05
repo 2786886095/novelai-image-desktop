@@ -267,8 +267,10 @@ void main() {
               routes.add(r.url.path);
               expect(r.url.host, 'relay.example');
               expect(r.headers['Authorization'], 'Bearer relay-B');
-              if (r.url.path.endsWith('/encode-vibe')) return http.Response.bytes([1,2,3],200,
+              if (r.url.path.endsWith('/encode-vibe')) {
+                return http.Response.bytes([1,2,3],200,
                   headers:{'content-type':'application/binary'});
+              }
               return http.Response.bytes(png, 200);
             }));
     await api.generate(

@@ -1167,20 +1167,24 @@ class BatchRedrawController extends ChangeNotifier implements BatchRestoreEditor
       final picked = result.files.single;
       if (picked.size > BatchSources.maxJson ||
           (picked.path != null &&
-              await File(picked.path!).length() > BatchSources.maxJson))
+              await File(picked.path!).length() > BatchSources.maxJson)) {
         throw const FormatException('工程文件过大');
+      }
       final bytes = picked.bytes ??
           (picked.path == null ? null : await BatchSources.readBoundedFile(File(picked.path!), BatchSources.maxJson));
-      if (bytes != null && bytes.length > BatchSources.maxJson)
+      if (bytes != null && bytes.length > BatchSources.maxJson) {
         throw const FormatException('工程文件过大');
+      }
       if (bytes == null) throw FormatException(_rt('error.readFile'));
       final data = Map<String, dynamic>.from(jsonDecode(utf8.decode(bytes)));
       final rows = data['items'] as List? ?? const [];
-      if (rows.length > BatchSources.maxCount)
+      if (rows.length > BatchSources.maxCount) {
         throw const FormatException('批量原图过多');
+      }
       final imported = BatchRedrawProject.fromJson(data, app.params);
-      if (rows.length != imported.items.length)
+      if (rows.length != imported.items.length) {
         throw const FormatException('便携工程缺少原图');
+      }
       await flush();
       await BatchSources.prune(project);
       await BatchSources.materialize(imported);

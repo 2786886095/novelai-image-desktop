@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
@@ -82,20 +81,23 @@ abstract final class ProjectArchive {
         late Uint8List bytes;
         try {
           final size = handle.lengthSync();
-          if (size <= 0 || size > maxImage || (total += size) > maxTotal)
+          if (size <= 0 || size > maxImage || (total += size) > maxTotal) {
             throw StateError('导出图片大小超限');
+          }
           bytes = handle.readSync(size);
-          if (bytes.length != size || handle.lengthSync() != size)
+          if (bytes.length != size || handle.lengthSync() != size) {
             throw StateError('导出时图片已变化');
+          }
         } finally {
           handle.closeSync();
         }
         final ext = _imageExtension(bytes);
         final name = '${image.stem}.$ext';
         addBytes(name, bytes);
-        if (imageMap)
+        if (imageMap) {
           mapping.add(
               {...image.mapping, 'file': name, 'sha256': expected[name]!.$2});
+        }
       }
       var textBytes = 0;
       for (final entry in {
@@ -174,8 +176,9 @@ abstract final class ProjectArchive {
         }
 
         final digest = (await sha256.bind(chunks()).first).toString();
-        if (digest != spec.$2 || crc != entry.crc32)
+        if (digest != spec.$2 || crc != entry.crc32) {
           throw StateError('归档内容校验失败');
+        }
       }
     } finally {
       input.closeSync();
@@ -197,8 +200,9 @@ abstract final class ProjectArchive {
       } finally {
         await sink.close();
       }
-      if (await compute(_fileDigest, target.path) != digest)
+      if (await compute(_fileDigest, target.path) != digest) {
         throw StateError('导出文件回读校验失败');
+      }
       check();
     } catch (_) {
       await target.delete();

@@ -46,8 +46,9 @@ abstract final class BatchSources {
     final live = project.items.map((item) => item.sourceId).toSet();
     await for (final entry in dir.list(followLinks: false)) {
       final name = p.basename(entry.path);
-      if (entry is File && _digest.hasMatch(name) && !live.contains(name))
+      if (entry is File && _digest.hasMatch(name) && !live.contains(name)) {
         await entry.delete();
+      }
     }
   }
 
@@ -64,8 +65,9 @@ abstract final class BatchSources {
   }
 
   static File resolve(Directory dir, String id) {
-    if (id.length != 64 || !_digest.hasMatch(id))
+    if (id.length != 64 || !_digest.hasMatch(id)) {
       throw const FormatException('批量原图标识无效');
+    }
     return File(p.join(dir.path, id));
   }
 
@@ -90,8 +92,9 @@ abstract final class BatchSources {
       try {
         final tmp = File(p.join(stage.path, 'source'));
         await tmp.writeAsBytes(bytes, flush: true);
-        if ((await sha256.bind(tmp.openRead()).first).toString() != id)
+        if ((await sha256.bind(tmp.openRead()).first).toString() != id) {
           throw StateError('原图回读失败');
+        }
         await tmp.rename(file.path);
       } finally {
         await stage.delete(recursive: true);
@@ -137,8 +140,9 @@ abstract final class BatchSources {
       final size = await handle.length();
       if (size <= 0 || size > limit) throw const FormatException('文件大小超限');
       final bytes = await handle.read(size);
-      if (bytes.length != size || await handle.length() != size)
+      if (bytes.length != size || await handle.length() != size) {
         throw StateError('文件在读取中已变化');
+      }
       return bytes;
     } finally {
       await handle.close();
