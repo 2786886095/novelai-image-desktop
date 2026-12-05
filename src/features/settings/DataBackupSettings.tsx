@@ -1,3 +1,4 @@
+import {backupRestoreBusy,guardedImport} from './guarded-import';
 import {DATA_BACKUP_CATEGORIES} from "../../data-backup-contract";
 import { useEffect, useMemo, useState } from "react";
 import { Button, CommittedNumberInput, IconText, Toggle } from "../../components/ui";
@@ -246,9 +247,15 @@ export function DataPortabilitySettings({
       .catch(error=>{if(!cancelled)setMessage(String(error));});
     return()=>{cancelled=true;};
   },[]);
+  const restoreBlocked = () => {
+    const s = useAppStore.getState();
+    if (!backupRestoreBusy(s)) return false;
+    setMessage('请等待生成或批处理结束，或清空排队任务，再导入备份。');
+    return true;
+  };
   const performActivation = async () => {
     if(!activate)return;
-    const s=useAppStore.getState();if(s.isGenerating||s.isGenerateQueueRunning||s.batchRunning)return setMessage('请等待生成或批处理结束，再导入备份。');
+    if(restoreBlocked())return;
     setBusy("import");
     try {
       const result=await window.naiDesktop.activatePortableRecovery(activate.kind,activate.id);
@@ -294,17 +301,22 @@ export function DataPortabilitySettings({
   };
 
   const runImport = async (confirmConfigurationOverwrite: boolean) => {
-    if (!archive?.path || !importSelection.size) return setMessage(text.noCategory);
+    const archivePath=archive?.path;
+    if (!archivePath || !importSelection.size) return setMessage(text.noCategory);
+    if(restoreBlocked())return;
     setBusy("import");
     setConfirmStage(0);
     try {
-      await flushArtistFavoritePersistence();
-      const result = await window.naiDesktop.importDataBackup({
-        path: archive.path,
+      const result = await guardedImport(restoreBlocked,async()=>{
+        await flushArtistFavoritePersistence();
+        return collectBackupWorkspace();
+      }, currentWorkspaceData=>window.naiDesktop.importDataBackup({
+        path: archivePath,
         categories: [...importSelection],
         confirmConfigurationOverwrite,
-        currentWorkspaceData: await collectBackupWorkspace(),
-      });
+        currentWorkspaceData,
+      }));
+      if(!result)return;
       setRescuePath(result.rescueBackupPath ?? "");
       const notices:string[]=[];
       try{if(result.ok && result.quickCards){const {mergeCardRecords}=await import('../../quick-cards');const merged=await mergeCardRecords(result.quickCards);result.imported+=merged.imported;result.skipped+=merged.skipped;}}catch{notices.push("快捷卡未恢复");}

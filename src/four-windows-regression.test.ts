@@ -32,3 +32,15 @@ it('OpenAI edit uses its own draft, does not silently apply unrelated fields',()
  expect(store.getState().openaiEditPrompt).toBe('new edit');expect(store.getState().params.positivePrompt).toBe('test');
  expect(store.getState().applyQuickCard({params:{positivePrompt:'ignore',width:1024}})).toBe(false);expect(store.getState().openaiEditPrompt).toBe('new edit');
 });
+
+it.each([['2026-12-05','',true],['other-date','',false],['2026-12-05','other-group',false]] as const)('cancelled paid pass reconciles only matching history date=%s group=%s',async(date,group,visible)=>{
+ const first=gate<any>(),posted=gate<boolean>(),next=gate<any>(),started=gate<boolean>();
+ const upscale=vi.fn(()=>{posted.done(true);return first.promise});
+ base({quoteAnlas:async()=>({ok:true,amount:1}),upscaleImage:upscale,cancel:async()=>{},generateCompatible:()=>{started.done(true);return next.promise}});
+ const run=store.getState().upscaleCurrentImage();await posted.promise;await store.getState().cancel();
+ store.setState({selectedDate:date,selectedGroupId:group,currentImage:{...item,id:'other-preview'},settings:{imageProvider:'openai-images'} as any});
+ const active=store.getState().generate();await started.promise;const id=store.getState().activeGenerationRunId;
+ first.done({ok:true,item,message:'first pass saved'});await run;
+ expect(upscale).toHaveBeenCalledTimes(1);expect(store.getState().history.some(x=>x.id===item.id)).toBe(visible);expect(store.getState().currentImage?.id).toBe('other-preview');expect(store.getState().selectedDate).toBe(date);expect(store.getState().activeGenerationRunId).toBe(id);expect(store.getState().isGenerating).toBe(true);
+ next.done({ok:true,items:[],message:'done'});await active;
+});

@@ -386,12 +386,11 @@ test('appearance witness holds actual accessibility elements and the same absolu
  // Owner-only projection: no combined unscoped field search. Preserve
  // inline-first, held-owner uniqueness, within-owner fields and deadline.
  assert(!/inlineOrModal|matchQuery|app\.textFields/.test(body));
- const owner=body.indexOf('let owners = app.descendants(matching: .any).matching(ownerPredicate).allElementsBoundByAccessibilityElement');
+ const owner=body.indexOf('let alerts = app.alerts.allElementsBoundByAccessibilityElement');
  assert(owner>body.indexOf('if let witness = inline.first { return witness }'));
- assert(body.includes('let ownerTypes = [XCUIElement.ElementType.alert.rawValue, XCUIElement.ElementType.sheet.rawValue]'));
- assert(body.includes('NSPredicate(format: "elementType IN %@", ownerTypes)'));
+ assert(body.includes('alerts + app.sheets.allElementsBoundByAccessibilityElement'));
  assert(body.slice(owner).includes('for owner in owners {')&&body.slice(owner).includes('guard Date() < deadline'));
- assert(!body.includes('let alerts = app.alerts')&&!body.includes('let sheets = app.sheets'));
+ assert(!body.includes('descendants(matching: .any)'));
  assert(s.includes('let witnessObservedAt = Date()'));assert(s.includes('witnessObservedAt < namingDeadline'));
  assert(s.includes('witnessObservedAt.timeIntervalSince(namingStarted)'));assert(s.includes('witnessAloneAuthorizesActions'));
  const accepted=s.indexOf('guard let witness = naming'),capture=s.indexOf('capture("after-new-folder-action")'),full=s.indexOf('let control = try validatedWitnessFlow');
@@ -411,7 +410,7 @@ test('held witness invalidation or another same-ID field/modal cannot borrow app
  assert(!allowed({field:a,owner:{alive:false}},{...good,scopeOwner:owner}),'modalB cannot revive original owner');
 });
 test('source-bound elapsed witness uses cached attributes after the timestamp, and grants no actions or reset',()=>{
- const s=swiftSource();const body=s.split('private func recordNamingEditorWitness(')[1].split('private func finishInlineNameViaOwnedIcon(')[0];
+ const s=swiftSource();const body=s.split('private func recordNamingEditorWitness(')[1].split('private func committedFolderCell(')[0];
  assert(!/app\.|\.field|\.frame|waitFor|Thread.sleep/.test(body));assert(s.includes('IOS_FOLDER_NAMING_EDITOR_WITNESS:'));
  for(const key of ['"sourceSha": source','"profileSha": profile','"nativePid": Int(nativePID)!','"nonce": nonce','"elapsedSeconds": elapsed','"withinAppearanceDeadline": withinAppearanceDeadline','"witnessAloneAuthorizesActions": false'])assert(s.includes(key),key);
  assert.equal((s.match(/let namingDeadline =/g)||[]).length,1);assert.equal((s.match(/Date\(\)\.addingTimeInterval\(10\)/g)||[]).length,2);
@@ -419,80 +418,21 @@ test('source-bound elapsed witness uses cached attributes after the timestamp, a
  assert(s.includes('let confirmed = witness.field.value as? String, confirmed == folder'));
 });
 
-// STATIC ownership/dispatch policy only, not an actual cell click or UI result.
-test('one owned-folder icon action is restricted to the live exact-nonce held editor AX subtree, never a global icon or frame-only owner',()=>{
- const s=swiftSource();const body=s.split('private func finishInlineNameViaOwnedIcon(')[1].split('private func tap(')[0];
- for(const token of ['witness.field.exists','usable(witness.field, viewFrame)','confirmed == folder','providerLabels.contains(title)',
-  'let fieldPredicate = NSPredicate(format: "identifier == %@", "DOC.inlineRenameField")','global.count == 1',
-  'app.cells.matching(cellPredicate).containing(fieldPredicate).allElementsBoundByAccessibilityElement','cells.count == 1',
-  'cell.textViews.matching(fieldPredicate)','scoped.count == 1','scopedValue == folder',
-  'let iconPredicate = NSPredicate(format: "identifier == %@", "Folder84pt")','cell.images.matching(iconPredicate)',
-  'icons.count == 1','cellFrame.contains(icon.frame)','carrierImages.count <= 1','image.identifier.isEmpty && image.label.isEmpty','frame.maxY <= editorFrame.minY','cell.images.allElementsBoundByAccessibilityElement','finish-inline-name-via-owned-folder-icon'])assert(body.includes(token),token);
- const carrier=body.split('let cells =')[1].split('guard cells.count')[0];
- assert(carrier.includes('cell.exists'));assert(carrier.includes('!frame.isEmpty && viewFrame.intersects(frame)'));
- assert(!/isHittable|isEnabled|usable\(/.test(carrier),'read-only carrier identity is not an action target');
- assert(!body.includes('app.images'));assert(!body.includes('matching(identifier:'));assert(!body.includes('cellFrame.contains(witness.field.frame)'));
- assert(!/FileManager|renameItem|typeText|currentKeyboardDone|Thread.sleep/.test(body));
- const allowed=x=>x.heldAlive&&x.usable&&x.exactNonce&&x.sameProvider&&x.globalEditors===1&&x.ownedCells===1&&x.cellContainsLiteralEditor&&x.scopedEditors===1&&x.exactIcon&&x.scopedIcons===1&&x.iconUsable&&x.iconInsideCellAndApp&&!x.late;
- const good={carrierHittable:false,carrierEnabled:false,heldAlive:true,usable:true,exactNonce:true,sameProvider:true,globalEditors:1,ownedCells:1,cellContainsLiteralEditor:true,scopedEditors:1,exactIcon:true,scopedIcons:1,iconUsable:true,iconInsideCellAndApp:true,late:false};assert(allowed(good));
- for(const change of [{heldAlive:false},{exactNonce:false},{sameProvider:false},{globalEditors:2},{ownedCells:2},{cellContainsLiteralEditor:false},{scopedEditors:2},{exactIcon:false},{scopedIcons:2},{iconUsable:false},{iconInsideCellAndApp:false},{late:true}])assert(!allowed({...good,...change}),JSON.stringify(change));
+test('committed folder tap requires a unique scoped nonce cell, a gone editor, and the current provider; never tap twice',()=>{
+ const s=swiftSource();const cell=s.split('private func committedFolderCell(')[1].split('private func tap(')[0];
+ for(const marker of ['observedPickerFileView(app, app.frame)','label == %@ OR identifier == %@ OR label BEGINSWITH %@','folder + ","','files.cells.containing(.staticText, identifier: folder)','cells.count <= 1','usable(cell, app.frame)'])assert(cell.includes(marker),marker);
+ const flow=s.split('let createDeadline = Date().addingTimeInterval(10)')[1].split('capture("exact-nonce-folder-open')[0];
+ const markers=['var openedCell = false','suspendPickerPoll(0.4)','while try currentNavigationTitle(app, expectedFolder: folder) != folder','if !openedCell {','app.textViews.matching(identifier: "DOC.inlineRenameField").firstMatch.exists','if !editing','providerLabels.contains(title)','try committedFolderCell(app, folder)','try tap(item, "open-created-exact-nonce-folder", before: createDeadline)','openedCell = true'];let last=-1;
+ for(const marker of markers){const i=flow.indexOf(marker);assert(i>last,marker);last=i}
+ assert.equal((flow.match(/try tap\(/g)??[]).length,1);assert(!s.includes('.coordinate('));assert(!s.includes('finishInlineNameViaOwnedIcon'));
+ assert(flow.lastIndexOf('guard Date() < createDeadline')>last);
 });
-test('owned icon is at most one later attempt under original10s; no diagnostic capture or deadline reset can authorize it as success',()=>{
- const s=swiftSource();const start=s.indexOf('let createDeadline = Date().addingTimeInterval(10)'),end=s.indexOf('capture("exact-nonce-folder-open-in-system-picker")');
- const window=s.slice(start,end);assert.equal((window.match(/ownedIconAttempted = false/g)||[]).length,1);assert.equal((window.match(/ownedIconAttempted = true/g)||[]).length,1);
- assert(window.includes('witness.isInline && !ownedIconAttempted'));assert(window.includes('folder, createDeadline,'));assert(window.includes('continue // Re-read'));
- assert(window.indexOf('if let item = find(app, [folder])')<window.indexOf('ownedIconAttempted = true'));
- assert(window.includes('try tap(item, "open-created-exact-nonce-folder", before: createDeadline)'));
- const icon=s.split('private func finishInlineNameViaOwnedIcon(')[1].split('private func tap(')[0];
- assert(icon.indexOf('if icons.isEmpty { return }')<icon.indexOf('guard icons.count == 1'));
- assert(icon.indexOf('guard icons.count == 1')<icon.indexOf('try tap(icon'));
- // Zero optional icons permits only another exact-title/folder observation.
- // Multiple candidates remain ambiguous and cannot authorize a tap.
- const next=(icons, exact, timedOut)=>timedOut?'fail':exact?'open-exact':icons===0?'observe':icons===1?'one-owned-tap':'fail';
- assert.equal(next(0,false,false),'observe');assert.equal(next(0,true,false),'open-exact');
- assert.equal(next(2,false,false),'fail');assert.equal(next(0,false,true),'fail');
- assert(!window.includes('capture('));assert(!window.includes('addingTimeInterval',window.indexOf('\n')+1));
- assert(!s.includes('capture("after-folder-name-commit")'));assert(s.includes('try tap(icon, "finish-inline-name-via-owned-folder-icon", before: deadline)'));
- const dispatch=s.split('private func tap(')[1].split('@MainActor')[0];assert(dispatch.indexOf('Date() >= deadline')<dispatch.indexOf('element.tap()'));
- assert(dispatch.includes('element.exists && element.isHittable && element.isEnabled'));
- for(const original of ['new-folder-via-system-picker','create-exact-nonce-folder','confirm-system-directory-selection'])assert(s.includes(original));
- assert(s.includes('while try currentNavigationTitle(app, expectedFolder: folder) != folder'));assert(s.includes('navigationOrCommitGuaranteed": false'));
- assert.equal((s.match(/Date\(\)\.addingTimeInterval\(10\)/g)||[]).length,2);assert.equal((s.match(/let namingDeadline =/g)||[]).length,1);
- let attempts=0;let performed=0;let used=false;for(let i=0;i<3;i++){if(!used){used=true;attempts++;performed++;}}assert.equal(attempts,1);assert.equal(performed,1);
-});
-
 test('real folder flow does not navigate out of local provider or warm search before creating the nonce folder',()=>{
  const s=swiftSource();const path=s.split('capture("observed-external-local-provider")')[1].split('let namingStarted = Date()')[0];
  assert(path.includes('observedPickerFileView(app, namingViewFrame)'));
  assert(path.includes('try tap(newFolder, "new-folder-via-system-picker")'));
  assert(!/searchFields|preparePickerKeyboard|BackButton|providerLocation|Thread.sleep|FileManager/.test(path));
  assert(s.includes('let namingDeadline = namingStarted.addingTimeInterval(5)'));
-});
-
-test('unlabeled folder image fallback remains bound to one existing exact-nonce AX carrier, not a global or ambiguous image',()=>{
- const s=swiftSource(),b=s.split('private func finishInlineNameViaOwnedIcon(')[1].split('private func tap(')[0];
- const relevant=['scopedValue == folder','if namedIcons.isEmpty','carrierImages.count <= 1','image.identifier.isEmpty && image.label.isEmpty','cellFrame.contains(frame)','frame.maxY <= editorFrame.minY','let confirmed = witness.field.value as? String, confirmed == folder','try tap(icon, "finish-inline-name-via-owned-folder-icon", before: deadline)'];
- let pos=-1;for(const token of relevant){const i=b.indexOf(token);assert(i>pos,token);pos=i;}
- assert(b.includes('unique-unlabeled-owned-image'));assert(!b.includes('app.images'));
-});
-
-
-test('only the unique live image owned by the nonce folder can supply one actual center hit; no software success inferred',()=>{
- const s=swiftSource(),body=s.split('private func finishInlineNameViaOwnedIcon(')[1].split('private func tap(')[0];
- assert.equal((s.match(/\.coordinate\(/g)||[]).length,1);
- const start=body.indexOf('if icon.isHittable');const guarded=body.slice(start);
- for(const token of ['namedIcons.isEmpty','observedIconIdentifier.isEmpty','icon.frame == observedIconFrame','observedIconFrame.maxY <= editorFrame.minY','!overlays.contains','guard Date() < deadline','ownedCenter.tap()'])assert(guarded.includes(token),token);
- assert(guarded.indexOf('guard Date() < deadline')<guarded.indexOf('ownedCenter.tap()'));assert(!guarded.includes('app.coordinate'));
- assert(guarded.includes('navigationOrCommitGuaranteed": false'));
-});
-
-test('owned icon spends the open window on one global identity and live scoped/final checks',()=>{
- const s=swiftSource(),b=s.split('private func finishInlineNameViaOwnedIcon(')[1].split('private func tap(')[0];
- const lookup=b.slice(b.indexOf('let global ='),b.indexOf('guard global.count'));
- assert(!/filter|usable\(|isHittable/.test(lookup));
- assert.equal((b.match(/usable\(witness\.field, viewFrame\)/g)||[]).length,1);
- assert(b.indexOf('confirmed == folder')<b.indexOf('try tap(icon'));
- assert(b.includes('secondsRemainingAfterAction'));
 });
 
 test('folder probes use the live inline editor from the first query; a detached Files collection cannot block it', () => {

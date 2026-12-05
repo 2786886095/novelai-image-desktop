@@ -3192,14 +3192,26 @@ export const useAppStore = create<AppState>((set, get) => ({
       lastError: "",
       statusText: storeFormat(state.settings, "upscale.status", { scale: state.upscaleScale, amount: quote.amount }),
     });
-    const result = await invokePaidRequest(
-      set,
-      get,
-      () => window.naiDesktop.upscaleImage(state.upscaleScale, state.params.model,state.workbenchImage!.filePath),
-      anlasBefore,
-      "status.upscaleFailed",
-    );
-    if (!result || revision!==generationSettlementRevision) return;
+    let result: Awaited<ReturnType<typeof window.naiDesktop.upscaleImage>>;
+    try {
+      result = await window.naiDesktop.upscaleImage(state.upscaleScale, state.params.model,state.workbenchImage!.filePath);
+    } catch(error) {
+      finishToolRun(set,get,revision,anlasBefore,compactStoreError(get().settings,error),"status.upscaleFailed");
+      return;
+    }
+    if(revision!==generationSettlementRevision){
+      // An older request may have durably saved a paid pass after cancel. Publish
+      // only that receipt, never change the newer preview, selection or controls.
+      const item=result.item;
+      if(item)set(s=>{
+        const sameDate=!s.selectedDate || s.selectedDate===item.date;
+        const inGroup=!s.selectedGroupId || (s.selectedGroupId==="__ungrouped"?!item.groupId:s.selectedGroupId===item.groupId);
+        return {historyDates:[...new Set([...s.historyDates,item.date])].sort((a,b)=>b.localeCompare(a)),
+          selectedDate:s.selectedDate || item.date,
+          history:sameDate&&inGroup&&!s.history.some(x=>x.id===item.id)?[item,...s.history].sort((a,b)=>(b.createdAt??'').localeCompare(a.createdAt??'')):s.history};
+      });
+      return;
+    }
     if (result.ok && result.item) {
       await refreshAfterImageInBackground(set, get, result.item, {
         compareBefore: state.workbenchImage,

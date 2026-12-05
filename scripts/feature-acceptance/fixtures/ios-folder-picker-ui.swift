@@ -258,12 +258,10 @@ final class FolderPickerUITests: XCTestCase {
     // flows are still checked by the complete validation before any action.
     if let witness = inline.first { return witness }
     guard includeModal, Date() < deadline else { return nil }
-    // An absent Alert followed by an absent Sheet consumed 2.5s on run
-    // 44492833543. Resolve *owners only* in one AX transaction; do not
-    // search generic text fields or combine an unscoped field with a modal.
-    let ownerTypes = [XCUIElement.ElementType.alert.rawValue, XCUIElement.ElementType.sheet.rawValue]
-    let ownerPredicate = NSPredicate(format: "elementType IN %@", ownerTypes)
-    let owners = app.descendants(matching: .any).matching(ownerPredicate).allElementsBoundByAccessibilityElement
+    // Project only native modal owners; keep ambiguity and same-owner checks.
+    let alerts = app.alerts.allElementsBoundByAccessibilityElement
+    guard Date() < deadline else { return nil }
+    let owners = alerts + app.sheets.allElementsBoundByAccessibilityElement
     var modalEditors: [NamingEditorWitness] = []
     for owner in owners {
       guard Date() < deadline else { return nil }
@@ -334,103 +332,15 @@ final class FolderPickerUITests: XCTestCase {
     attachment.lifetime = .keepAlways
     add(attachment)
   }
-  private func finishInlineNameViaOwnedIcon(_ app: XCUIApplication, _ witness: NamingEditorWitness,
-                                           _ providerLabels: [String], _ folder: String,
-                                           _ deadline: Date, _ bindings: [String: String]) throws {
-    // Only one caller attempt, in the already running10s open window. An editor
-    // that has disappeared needs no fallback; never act on a replacement.
-    guard witness.isInline && witness.field.exists else { return }
-    guard Date() < deadline else { throw fail("Owned-icon action exceeded original10s window") }
-    let viewFrame = app.frame
-    // The held editor's exact value and live hit are revalidated immediately
-    // before dispatch below. Do not issue those same AX RPCs twice.
-    let title = try currentNavigationTitle(app)
-    if title == folder { return }
-    guard let title = title, providerLabels.contains(title) else {
-      throw fail("Owned-icon action is not in the verified current provider")
-    }
-    let fieldPredicate = NSPredicate(format: "identifier == %@", "DOC.inlineRenameField")
-    // Reject duplicate literal identities (even stale/non-hittable ones);
-    // use the sole owning subtree to validate the editor's live properties.
-    let global = app.textViews.matching(fieldPredicate).allElementsBoundByAccessibilityElement
-    guard global.count == 1 else { throw fail("Owned-icon action lacks one global literal editor") }
-    let cellPredicate = NSPredicate(format: "identifier == %@", "Folder")
-    let cells = app.cells.matching(cellPredicate).containing(fieldPredicate).allElementsBoundByAccessibilityElement.filter { cell in
-      // The carrier is read-only identity, not the interaction target.
-      guard cell.exists else { return false }
-      let frame = cell.frame
-      return !frame.isEmpty && viewFrame.intersects(frame)
-    }
-    guard cells.count == 1 else { throw fail("Held editor has no unique actual Folder carrier cell") }
-    let cell = cells[0]
-    let scoped = cell.textViews.matching(fieldPredicate).allElementsBoundByAccessibilityElement.filter {
-      !isSearchField($0) && usable($0, viewFrame)
-    }
-    guard scoped.count == 1, let scopedValue = scoped[0].value as? String, scopedValue == folder else {
-      throw fail("Folder carrier does not contain one usable exact-nonce editor")
-    }
-    // Inline text can overflow its cell: ownership is the actual AX subtree,
-    // not cell-frame containment of the editor. Only the image must fit both.
-    let cellFrame = cell.frame
-    let iconPredicate = NSPredicate(format: "identifier == %@", "Folder84pt")
-    let namedIcons = cell.images.matching(iconPredicate).allElementsBoundByAccessibilityElement
-    guard namedIcons.count <= 1 else { throw fail("Ambiguous literal Folder84pt icons in the held carrier") }
-    // iOS can render the folder image without an AX identifier while renaming.
-    // Only the unique image under the already bound exact-nonce carrier can
-    // serve as a fallback. It must be above the same editor and contained in
-    // that carrier, not just near a global search result or at a guessed point.
-    let editorFrame = witness.field.frame
-    let icons: [XCUIElement]
-    if namedIcons.isEmpty {
-      let carrierImages = cell.images.allElementsBoundByAccessibilityElement
-      guard carrierImages.count <= 1 else { throw fail("Ambiguous image ownership in the held Folder carrier") }
-      icons = carrierImages.filter { image in
-        let frame = image.frame
-        return image.identifier.isEmpty && image.label.isEmpty && image.exists && image.isEnabled &&
-          !frame.isEmpty && viewFrame.contains(frame) && cellFrame.contains(frame) && frame.maxY <= editorFrame.minY &&
-          editorFrame.minX <= frame.midX && frame.midX <= editorFrame.maxX
-      }
-    } else {
-      icons = namedIcons.filter { usable($0, viewFrame) && cellFrame.contains($0.frame) }
-    }
-    // The real system can drop the icon as the commit settles. Never substitute
-    // a second action, a different cell, or a guessed coordinate for absence.
-    if icons.isEmpty { return }
-    guard icons.count == 1 else { throw fail("Ambiguous usable owned folder images") }
-    let icon = icons[0]
-    let observedIconIdentifier = icon.identifier
-    let observedIconFrame = icon.frame
-    guard cell.exists, usable(witness.field, viewFrame),
-          witness.field.identifier == "DOC.inlineRenameField",
-          let confirmed = witness.field.value as? String, confirmed == folder,
-          icon.exists, icon.isEnabled, !observedIconFrame.isEmpty,
-          viewFrame.contains(observedIconFrame), cellFrame.contains(icon.frame) else {
-      throw fail("Held editor/carrier/icon invalidated before the one owned action")
-    }
-    // This is an observed UI action, NOT a guarantee of commit or navigation.
-    // The original exact nonce title, Open selection and native bookmark/bytes
-    // checks still decide success. No second Done, newline or filesystem edit.
-    if icon.isHittable {
-      try tap(icon, "finish-inline-name-via-owned-folder-icon", before: deadline)
-    } else {
-      // iOS 26 can draw an image without an AX hit action. Only a currently
-      // bound unlabeled image within this exact-nonce cell qualifies for one
-      // real center hit. Never use a device/global coordinate or a second hit.
-      guard namedIcons.isEmpty, observedIconIdentifier.isEmpty, icon.label.isEmpty,
-            icon.frame == observedIconFrame, observedIconFrame.maxY <= editorFrame.minY else { return }
-      let point = CGPoint(x: observedIconFrame.midX, y: observedIconFrame.midY)
-      let overlays = app.keyboards.allElementsBoundByAccessibilityElement
-      guard !overlays.contains(where: { $0.exists && $0.frame.contains(point) }) else { return }
-      let ownedCenter = icon.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-      guard Date() < deadline else { throw fail("Bound folder image hit exceeded original10s window") }
-      actions.append(["action": "finish-inline-name-via-owned-folder-icon", "label": "", "identifier": ""])
-      ownedCenter.tap()
-    }
-    print("IOS_FOLDER_OWNED_ICON_ACTION:" + String(decoding:
-      try JSONSerialization.data(withJSONObject: ["bindings": bindings,
-        "requiredFolderName": folder, "literalCellId": "Folder", "literalIconId": observedIconIdentifier, "imageSelection": namedIcons.isEmpty ? "unique-unlabeled-owned-image" : "literal-Folder84pt",
-        "oneAttempt": true,           "secondsRemainingAfterAction": deadline.timeIntervalSinceNow,
-"navigationOrCommitGuaranteed": false], options: [.sortedKeys]), as: UTF8.self))
+  private func committedFolderCell(_ app: XCUIApplication, _ folder: String) throws -> XCUIElement? {
+    guard let files = try observedPickerFileView(app, app.frame) else { return nil }
+    // Files may append a localized type/item count after the exact name.
+    let name = NSPredicate(format: "label == %@ OR identifier == %@ OR label BEGINSWITH %@", folder, folder, folder + ",")
+    let labeled = files.cells.matching(name).allElementsBoundByAccessibilityElement
+    let cells = labeled.isEmpty ? files.cells.containing(.staticText, identifier: folder).allElementsBoundByAccessibilityElement : labeled
+    guard cells.count <= 1 else { throw fail("Ambiguous nonce folder cells") }
+    guard let cell = cells.first, usable(cell, app.frame) else { return nil }
+    return cell
   }
   private func tap(_ element: XCUIElement, _ action: String, before deadline: Date? = nil) throws {
     guard element.exists && element.isHittable && element.isEnabled else {
@@ -594,7 +504,11 @@ final class FolderPickerUITests: XCTestCase {
     // that selection by tapping it. typeText fails if keyboard focus is absent.
     if !control.isInline { field.tap() }
     if let value = field.value as? String, !value.isEmpty {
-      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+      field.typeText(XCUIKeyboardKey.delete.rawValue)
+      // A selected default name clears in one key. Only erase a verified remainder.
+      if let remainder = field.value as? String, !remainder.isEmpty && remainder != value {
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: remainder.count))
+      }
     }
     field.typeText(folder)
     guard let exact = field.value as? String, exact == folder else {
@@ -613,25 +527,25 @@ final class FolderPickerUITests: XCTestCase {
       try tap(commit, "create-exact-nonce-folder")
     }
     let createDeadline = Date().addingTimeInterval(10)
-    var ownedIconAttempted = false
-    // Full tree/screenshot capture is after exact navigation below, not inside
-    // this original10s commit/open window.
+    var openedCell = false
+    // Done commits a rename; it is not evidence that Files opened the folder.
+    // Let the remote keyboard/editor transition settle before looking for a cell.
+    try await suspendPickerPoll(0.4)
     while try currentNavigationTitle(app, expectedFolder: folder) != folder {
-      if Date() >= createDeadline { throw fail("The new nonce directory was not opened") }
-      // First prefer the actual exact-nonce item after the system Done. The
-      // optional held-editor icon is not itself a precondition for navigation.
-      if let item = find(app, [folder]) {
-        try tap(item, "open-created-exact-nonce-folder", before: createDeadline)
-      } else if witness.isInline && !ownedIconAttempted && Date() < createDeadline {
-        ownedIconAttempted = true
-        try finishInlineNameViaOwnedIcon(app, witness, providerLabels, folder, createDeadline,
-          ["sourceSha": source, "profileSha": profile, "nativePid": nativePID, "nonce": nonce])
-        if Date() >= createDeadline { throw fail("The new nonce directory was not opened") }
-        continue // Re-read the actual navigation title; do not tap an old page.
+      guard Date() < createDeadline else { throw fail("The new nonce directory was not opened") }
+      if !openedCell {
+        let editing = current.isInline
+          ? app.textViews.matching(identifier: "DOC.inlineRenameField").firstMatch.exists
+          : (app.alerts.firstMatch.exists || app.sheets.firstMatch.exists)
+        if !editing, let title = try currentNavigationTitle(app),
+           providerLabels.contains(title), let item = try committedFolderCell(app, folder) {
+          try tap(item, "open-created-exact-nonce-folder", before: createDeadline)
+          openedCell = true
+        }
       }
-      if Date() >= createDeadline { throw fail("The new nonce directory was not opened") }
-        try await suspendPickerPoll(0.2)
+      try await suspendPickerPoll(0.35)
     }
+    guard Date() < createDeadline else { throw fail("The new nonce directory was not opened") }
     capture("exact-nonce-folder-open-in-system-picker")
     guard let confirm = find(app, openLabels) else {
       throw fail("Real open-directory confirmation was unavailable")

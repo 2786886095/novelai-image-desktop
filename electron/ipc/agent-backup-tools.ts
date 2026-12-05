@@ -68,10 +68,12 @@ export function createBackupTools(adapter:BackupAdapter,approve:(request:AgentTo
     if(fingerprint(captured)!==check.revision||await digest(check.file)!==check.digest)throw Error('确认期间资料或备份已变化，请重新检查；尚未恢复');
     inspected.delete(args.inspectionId!);request.signal?.throwIfAborted();
     const result=await adapter.restore(check.file,check.categories,captured.workspaceData);
-    let refreshed=false;let refreshError='';
-    if(result.ok)try{await adapter.refresh(result.workspaceData??{},result.quickCards);refreshed=true;}catch{refreshError='资料已恢复，但界面刷新失败；重新打开软件后查看，不要重复恢复。';}
+    let refreshed=false;let refreshError='';let added=0,skipped=0;
+    if(result.ok)try{const counts=await adapter.refresh(result.workspaceData??{},result.quickCards) as {imported?:unknown;skipped?:unknown}|undefined;
+      const count=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?v:0;
+      added=count(counts?.imported);skipped=count(counts?.skipped);refreshed=true;}catch{refreshError='资料已恢复，但界面刷新失败；重新打开软件后查看，不要重复恢复。';}
     // Never put portable workspace payload (possibly private settings) in model output.
-    const summary={ok:result.ok,message:result.message,imported:result.imported,skipped:result.skipped,renamed:result.renamed,rescueBackupPath:result.rescueBackupPath};
+    const summary={ok:result.ok,message:result.ok?`导入完成：新增 ${result.imported+added} 项，跳过 ${result.skipped+skipped} 项，重命名 ${result.renamed} 项。`:result.message,imported:result.imported+added,skipped:result.skipped+skipped,renamed:result.renamed,rescueBackupPath:result.rescueBackupPath};
     data={...summary,restored:result.ok,refreshed,...(refreshError?{notice:refreshError}:{}),restoreInstructions:'如需撤销本次恢复，在「备份与恢复」中选择 rescueBackupPath 指向的恢复前备份。'};
     return {ok:result.ok,title:result.ok?'备份恢复完成':'恢复未完成',output:JSON.stringify(data),data};
    }

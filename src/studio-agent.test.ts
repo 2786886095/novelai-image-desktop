@@ -118,3 +118,15 @@ it('actual template refresh adopts Harness edition/model and independent custom 
  expect((await f.call('read',{refreshTemplates:true})).ok).toBe(true);
  expect(f.state.settings?.reversePromptSkillVersion).toBe('1.0.0');expect(f.state.settings?.reversePromptTemplateVersion).toBe('v4.5');expect(f.state.settings?.promptAssistantSkillVersion).toBe('1.0.0');expect(f.state.settings?.promptAssistantTemplateVersion).toBe('v4.5');expect(f.state.settings?.reversePromptTemplatesV2).toEqual(saved.reversePromptTemplatesV2);
 });
+
+it('Agent restore combines committed quick card and workspace counts without exposing their payloads',async()=>{
+ const f=fixture();f.change({load:async()=>{}} as any);
+ const lib=await import('./artist-favorite-library'),cards=await import('./quick-cards');
+ const hydrate=vi.spyOn(lib,'hydrateArtistFavoriteLibrary').mockResolvedValue(undefined as any);
+ const merge=vi.spyOn(cards,'mergeCardRecords').mockResolvedValue({imported:2,skipped:1});
+ vi.stubGlobal('window',{dispatchEvent:vi.fn()});vi.stubGlobal('localStorage',{getItem:()=>null,setItem:vi.fn()});
+ try{const service=createStudioAgentService({getState:()=>f.state,setState:()=>{},api:f.api,uuid:()=>'fixture'});
+ const reply=await service.handle({id:'counts',action:'backup-restore',args:{workspaceData:{'langbai.local':'not-for-model'},quickCards:[{label:{id:'a',name:'A',sections:['positive']},data:{params:{positivePrompt:'private-words'}}}]}});
+ expect(reply).toMatchObject({ok:true,data:{refreshed:true,imported:3,skipped:1}});expect(merge).toHaveBeenCalledTimes(1);expect(JSON.stringify(reply)).not.toContain('private-words');}
+ finally{hydrate.mockRestore();merge.mockRestore();vi.unstubAllGlobals()}
+});

@@ -121,13 +121,14 @@ export function createStudioAgentService(deps:StudioAgentDependencies) {
         return {ok:true,data:{workspaceData:await collectBackupWorkspace(),revision:fresh.revision}};
       }
       if(request.action==='backup-restore') {
-        if(args.quickCards){const {mergeCardRecords}=await import('./quick-cards');const {checkCardRecords}=await import('./quick-card-backup');await mergeCardRecords(checkCardRecords(args.quickCards));}
+        let cardCounts={imported:0,skipped:0};
+        if(args.quickCards){const {mergeCardRecords}=await import('./quick-cards');const {checkCardRecords}=await import('./quick-card-backup');cardCounts=await mergeCardRecords(checkCardRecords(args.quickCards));}
         const merged=mergePortableWorkspaceData((args.workspaceData??{}) as Record<string,string>);
         await deps.getState().load();
         await hydrateArtistFavoriteLibrary();
         deps.notifyReferenceChange?.();
         globalThis.window?.dispatchEvent(new Event('langbai:workspace-imported'));
-        return {ok:true,data:{refreshed:true,...merged}};
+        return {ok:true,data:{refreshed:true,imported:merged.imported+cardCounts.imported,skipped:merged.skipped+cardCounts.skipped}};
       }
       if(request.action==='read'&&args.refreshApi===true){const saved=await deps.api.getSettings(),state=deps.getState();const keys=['apiBaseUrl','imageBaseUrl','allowCustomEndpoint','allowCustomEndpointFallback','visionApiUrl','visionApiModel','visionApiKey','convertApiUrl','convertApiModel','convertApiKey','agentApiBaseUrl','agentApiModel','agentApiProtocol','agentProviderName','agentApiKey','tagServerUrl','tagServerType','tagServerTool','tagServerEnabled','tagServerApiKey','translateAiApiUrl','translateAiModel','translateAiApiKey'];deps.setState({settings:{...(state.settings??saved),...Object.fromEntries(keys.map(k=>[k,saved[k as SettingKey]]))}});return {ok:true,data:{refreshed:true}};}
       if(request.action==='read'&&args.refreshLibrary===true){const saved=await deps.api.getSettings(),state=deps.getState();deps.setState({settings:{...(state.settings??saved),stylePromptPresets:saved.stylePromptPresets,positivePromptPresets:saved.positivePromptPresets}});return {ok:true,data:{refreshed:true}};}

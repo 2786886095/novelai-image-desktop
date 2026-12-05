@@ -39,3 +39,7 @@ it('refresh failure is reported as durable success, not a retryable restore fail
  const f=fixture();f.adapter.refresh=async()=>{throw Error('renderer gone');};const check=await f.prepare();const result=await f.call({action:'restore',inspectionId:(check.data as any).inspectionId});
  expect(result.ok).toBe(true);expect((result.data as any).refreshed).toBe(false);expect((result.data as any).notice).toContain('不要重复');
 });
+
+it('includes only durable safe renderer counts in both restore totals and summary text',async()=>{
+ const f=fixture();f.adapter.refresh=async()=>({imported:2,skipped:3,private:'do-not-echo'});const check=await f.prepare();const result=await f.call({action:'restore',inspectionId:(check.data as any).inspectionId});expect(result.data).toMatchObject({imported:3,skipped:3,renamed:0,refreshed:true});expect(result.output).toContain('新增 3 项');expect(result.output).not.toContain('do-not-echo');
+});
