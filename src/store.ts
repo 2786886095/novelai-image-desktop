@@ -590,33 +590,6 @@ function showPartialImages(
   for (const item of [...result.items].reverse()) showCompletedImage(set, get, item, {...options,autoCompare:false});
 }
 
-async function runAfterImageRefresh(
-  get: () => AppState,
-  item: HistoryItem,
-  options: { compareBefore?: WorkingImage | null; comparisonSurface?: CanvasSurface; autoCompare?: boolean; loadWorkbench?: boolean } = {},
-) {
-  // The generation itself already succeeded (the caller only reaches here on a
-  // successful save) — a hiccup refreshing history/balance/workbench afterwards
-  // must not mask that success or leave isGenerating stuck true forever.
-  try {
-    await get().refreshHistory(item.date);
-  } catch {
-    /* history list will catch up on the next natural refresh */
-  }
-  try {
-    await get().refreshAccount();
-  } catch {
-    /* balance will catch up on the next natural refresh */
-  }
-  if (options.loadWorkbench) {
-    try {
-      await get().loadWorkbenchFromPath(item.filePath, { silent: true });
-    } catch {
-      /* workbench reload is best-effort */
-    }
-  }
-}
-
 function inpaintEditorState(state: AppState): InpaintEditorState {
   return { workbenchImage: state.workbenchImage, i2iOriginalImage: state.i2iOriginalImage,
     inpaintSourceMode: state.inpaintSourceMode, inpaintMask: state.inpaintMask,
@@ -773,17 +746,20 @@ async function preparePaidRun(
   actionLabel: string,
   settings?: AppSettings | null,
 ): Promise<{ account: AccountSummary; quote: AnlasQuoteResult } | null> {
+  const revision=generationSettlementRevision;
+  const current=()=>get().isGenerating && revision===generationSettlementRevision;
   try {
     const account = await get().refreshAccount();
-    if (!get().isGenerating) return null;
+    if (!current()) return null;
     const quote = await ensureAnlasBeforeRun(
-      set,
+      patch=>{if(current())set(patch)},
       request(account),
       actionLabel,
       settings,
     );
-    return quote ? { account, quote } : null;
+    return current() && quote ? { account, quote } : null;
   } catch (error) {
+    if(!current()) return null;
     const message = compactStoreError(settings, error);
     set({
       isGenerating: false,
@@ -797,26 +773,13 @@ async function preparePaidRun(
   }
 }
 
-async function refreshAfterImage(
-  set: (state: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
-  get: () => AppState,
-  item: HistoryItem,
-  options: { compareBefore?: WorkingImage | null; comparisonSurface?: CanvasSurface; autoCompare?: boolean; loadWorkbench?: boolean } = {},
-) {
-  if (!get().generationPreview?.imageDataUrl && item.fileUrl) {
-    set({ generationPhase: "saving" });
-    await preloadCompletedImage(item.fileUrl);
-  }
-  showCompletedImage(set, get, item, options);
-  await runAfterImageRefresh(get, item, options);
-}
-
 async function refreshAfterImageInBackground(
   set: (state: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void,
   get: () => AppState,
   item: HistoryItem,
   options: { compareBefore?: WorkingImage | null; comparisonSurface?: CanvasSurface; autoCompare?: boolean; loadWorkbench?: boolean } = {},
 ) {
+  const revision=generationSettlementRevision;
   if (!get().generationPreview?.imageDataUrl && item.fileUrl) {
     // With streaming disabled there is no decoded final frame to bridge the
     // canvas. Keep the saving overlay mounted until the durable local image is
@@ -824,6 +787,7 @@ async function refreshAfterImageInBackground(
     set({ generationPhase: "saving" });
     await preloadCompletedImage(item.fileUrl);
   }
+  if(revision!==generationSettlementRevision)return;
   showCompletedImage(set, get, item, options);
   // Disk reconciliation can finish later, and account balance is fetched only
   // once after the whole run rather than once per image.
@@ -833,42 +797,22 @@ async function refreshAfterImageInBackground(
   }
 }
 
-async function refreshAccountBestEffort(get: () => AppState) {
-  try {
-    return await get().refreshAccount();
-  } catch {
-    return get().account;
-  }
+function finishToolRun(set:(p:Partial<AppState>)=>void,get:()=>AppState,revision:number,before:number|undefined,raw:string,failureKey?:string) {
+  if(revision!==generationSettlementRevision)return;
+  const status=failureKey?storeText(get().settings,failureKey):raw;
+  set({isGenerating:false,activeGenerationRunId:null,generationPhase:"idle",currentAnlasSpent:null,lastAnlasSpent:null,
+    statusText:status,toast:raw,lastError:failureKey?raw:""});
+  void get().refreshAccount().then(account=>{
+    if(revision!==generationSettlementRevision || get().isGenerating || !naiAccountSummaryMatches(account,get().settings?.naiAccountId))return;
+    const spent=anlasSpent(before,account.anlasBalance),message=withAnlasSpent(get().settings,raw,spent);
+    set({lastAnlasSpent:spent,statusText:failureKey?status:message,toast:message});
+  }).catch(()=>{});
 }
 
-async function invokePaidRequest<T>(
-  set: (state: Partial<AppState>) => void,
-  get: () => AppState,
-  request: () => Promise<T>,
-  anlasBefore: number | undefined,
-  failedStatusKey: string,
-): Promise<T | null> {
-  try {
-    return await request();
-  } catch (error) {
-    const finalAccount = await refreshAccountBestEffort(get);
-    const spent = anlasSpent(anlasBefore, finalAccount.anlasBalance);
-    const message = withAnlasSpent(
-      get().settings,
-      compactStoreError(get().settings, error),
-      spent,
-    );
-    set({
-      isGenerating: false,
-      generationPhase: "idle",
-      currentAnlasSpent: null,
-      lastAnlasSpent: spent,
-      lastError: message,
-      statusText: storeText(get().settings, failedStatusKey),
-      toast: message,
-    });
-    return null;
-  }
+async function invokePaidRequest<T>(set:(p:Partial<AppState>)=>void,get:()=>AppState,request:()=>Promise<T>,before:number|undefined,key:string):Promise<T|null>{
+  const revision=generationSettlementRevision;
+  try{const result=await request();return revision===generationSettlementRevision?result:null}
+  catch(e){finishToolRun(set,get,revision,before,compactStoreError(get().settings,e),key);return null}
 }
 
 const PERSISTED_INPAINT_MODELS = new Set<string>(NAI_INPAINT_MODELS.map((item) => item.value));
@@ -1537,7 +1481,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async refreshAccount() {
+    const revision=generationSettlementRevision;
     const account = await window.naiDesktop.hasToken();
+    if(revision!==generationSettlementRevision)return get().account;
     const settings = get().settings;
     if(!naiAccountSummaryMatches(account,settings?.naiAccountId))return get().account;
     set({ account, statusText: account.hasToken ? storeText(settings, "status.apiConfigured") : storeText(settings, "status.needApiToken") });
@@ -1973,11 +1919,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   applyQuickCard(data) {
-    const s=get(); if(s.isGenerating) return false;
-    const params=normalizeGenerateParams({...s.params,...data.params});
-    if ((data.charCaptions?.length??0)>maxNAICharacterPrompts(params.model) ||
-        (data.preciseReferences?.length && (data.refModel!==params.model || !supportsNAIPreciseReference(params.model,params.effort)))) return false;
-    set({params,...(data.charCaptions?{charCaptions:normalizeCharacterCaptions(data.charCaptions)}:{}),
+    const s=get(),edit=s.activeTab==='inpaint';
+    if(s.isGenerating || (!edit && s.activeTab!=='generate'))return false;
+    const patch={...data.params};
+    const fields:Partial<AppState>={};
+    const model=edit?normalizeNAIBaseModel(s.inpaintModel):s.params.model;
+    if(edit && s.settings?.inpaintEngine==='openai' && (Object.keys(patch).some(k=>k!=='positivePrompt') || data.charCaptions || data.preciseReferences))return false;
+    if(edit && patch.positivePrompt!==undefined){
+      if(s.settings?.inpaintEngine==='openai')fields.openaiEditPrompt=patch.positivePrompt;
+      else fields.inpaintPositivePrompt=patch.positivePrompt;
+      delete patch.positivePrompt;
+    }
+    if(edit && patch.width!==undefined && patch.height!==undefined){
+      fields.inpaintSizeMode=data.inpaintSizeMode??'custom';
+      fields.inpaintCustomSize={width:patch.width,height:patch.height};
+      delete patch.width;delete patch.height;
+    }
+    const params=normalizeGenerateParams({...s.params,...patch});
+    if ((data.charCaptions?.length??0)>maxNAICharacterPrompts(model) ||
+        (data.preciseReferences?.length && (data.refModel!==model || !supportsNAIPreciseReference(edit?s.inpaintModel:model,params.effort)))) return false;
+    set({...fields,params,...(data.charCaptions?{charCaptions:normalizeCharacterCaptions(data.charCaptions)}:{}),
       ...(data.preciseReferences?{preciseReferences:data.preciseReferences.map(r=>({...r}))}:{})});
     persistGenerationState(get);return true;
   },
@@ -2511,7 +2472,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       freshAccount = await get().refreshAccount();
       if (get().activeGenerationRunId !== runId) return; // cancelled during prep
       quote = state.settings?.naiPointsAccount ? {ok:true,message:"",billingContext:"langbai-points"} : await ensureAnlasBeforeRun(
-        set,
+        patch=>{if(get().activeGenerationRunId===runId)set(patch)},
         {
           feature: "generate",
           params: initialParams,
@@ -3030,6 +2991,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Enter the generating state BEFORE the balance refresh and price quote so a
     // fast double-click can't sneak a second paid request in before the button
     // disappears (isGenerating is what hides it — see AccountAndRunButton).
+    const revision=++generationSettlementRevision;
     workbenchLoadRevision += 1;
     set({
       isGenerating: true,
@@ -3056,6 +3018,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       storeText(state.settings, "action.inpaint"),
       state.settings,
     );
+    if(revision!==generationSettlementRevision)return;
     if (!prepared || !get().isGenerating) {
       if (get().isGenerating) set({ isGenerating: false, generationPhase: "idle" });
       return;
@@ -3085,24 +3048,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       anlasBefore,
       "status.inpaintFailed",
     );
-    if (!result) return;
+    if (!result || revision!==generationSettlementRevision) return;
     showPartialImages(set, get, result, { compareBefore: sourceImage, comparisonSurface: "inpaint" });
     if (result.ok && result.items.length > 0) {
       const current = result.items[0];
-      if (editRevision === inpaintEditRequestRevision && editSettlement === generationSettlementRevision && get().isGenerating) set({ inpaintEditSession: { ...editSession, resultId: current.id } });
-      await refreshAfterImage(set, get, current, {
+      if (editRevision === inpaintEditRequestRevision && revision === generationSettlementRevision && get().isGenerating) set({ inpaintEditSession: { ...editSession, resultId: current.id } });
+      await refreshAfterImageInBackground(set, get, current, {
         compareBefore: sourceImage,
         comparisonSurface: "inpaint",
         loadWorkbench: state.inpaintSourceMode === "latest",
       });
-      const spent = anlasSpent(anlasBefore, get().account.anlasBalance);
-      const message = withAnlasSpent(get().settings, result.message, spent);
-      set({ isGenerating: false, generationPhase: "idle", currentAnlasSpent: null, lastAnlasSpent: spent, statusText: message, toast: message });
+      finishToolRun(set,get,revision,anlasBefore,result.message);
     } else {
-      const finalAccount = await refreshAccountBestEffort(get);
-      const spent = anlasSpent(anlasBefore, finalAccount.anlasBalance);
-      const message = withAnlasSpent(get().settings, result.message, spent);
-      set({ isGenerating: false, generationPhase: "idle", currentAnlasSpent: null, lastAnlasSpent: spent, lastError: message, statusText: storeText(get().settings, "status.inpaintFailed"), toast: message });
+      finishToolRun(set,get,revision,anlasBefore,result.message,"status.inpaintFailed");
     }
   },
 
@@ -3136,6 +3094,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     if (editRevision !== inpaintEditRequestRevision || editSettlement !== generationSettlementRevision || editLoadRevision !== workbenchLoadRevision || get().isRestoringInpaintEditSession) return;
+    const revision=++generationSettlementRevision;
     const runId = `openai-edit-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     workbenchLoadRevision += 1;
     set({
@@ -3163,13 +3122,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     const message = featureText(language, result.message);
     showPartialImages(set, get, result, { compareBefore: sourceImage, comparisonSurface: "inpaint" });
     if (result.ok && result.items.length > 0) {
-      if (editRevision === inpaintEditRequestRevision && editSettlement === generationSettlementRevision && get().isGenerating) set({ inpaintEditSession: { ...editSession, resultId: result.items[0].id } });
-      await refreshAfterImage(set, get, result.items[0], {
+      if (editRevision === inpaintEditRequestRevision && revision === generationSettlementRevision && get().isGenerating) set({ inpaintEditSession: { ...editSession, resultId: result.items[0].id } });
+      await refreshAfterImageInBackground(set, get, result.items[0], {
         compareBefore: sourceImage,
         comparisonSurface: "inpaint",
         loadWorkbench: state.inpaintSourceMode === "latest",
       });
-      set({ isGenerating: false, activeGenerationRunId: null, generationPhase: "idle", statusText: message, toast: message });
+      if(revision===generationSettlementRevision)set({ isGenerating: false, activeGenerationRunId: null, generationPhase: "idle", statusText: message, toast: message });
     } else {
       set({ isGenerating: false, activeGenerationRunId: null, generationPhase: "idle", lastError: message, statusText: message, toast: message });
     }
@@ -3177,6 +3136,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async upscaleCurrentImage() {
     const state = get();
+    if (state.isGenerating) return;
     if (!requireToken(set, state.account.hasToken, state.settings)) return;
     if (!state.workbenchImage) {
       set({ toast: storeText(state.settings, "toast.needLoadedImage"), statusText: storeText(state.settings, "status.needImage") });
@@ -3185,6 +3145,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Enter the generating state BEFORE the balance refresh and price quote so a
     // fast double-click can't sneak a second paid request in before the button
     // disappears (isGenerating is what hides it — see AccountAndRunButton).
+    const revision=++generationSettlementRevision;
     workbenchLoadRevision += 1;
     set({
       isGenerating: true,
@@ -3206,6 +3167,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       storeFormat(state.settings, "action.upscale", { scale: state.upscaleScale }),
       state.settings,
     );
+    if(revision!==generationSettlementRevision)return;
     if (!prepared || !get().isGenerating) {
       if (get().isGenerating) set({ isGenerating: false, generationPhase: "idle" });
       return;
@@ -3227,25 +3189,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       anlasBefore,
       "status.upscaleFailed",
     );
-    if (!result) return;
+    if (!result || revision!==generationSettlementRevision) return;
     if (result.ok && result.item) {
-      await refreshAfterImage(set, get, result.item, {
+      await refreshAfterImageInBackground(set, get, result.item, {
         compareBefore: state.workbenchImage,
         comparisonSurface: "postprocess:upscale",
       });
-      const spent = anlasSpent(anlasBefore, get().account.anlasBalance);
-      const message = withAnlasSpent(get().settings, result.message, spent);
-      set({ isGenerating: false, generationPhase: "idle", currentAnlasSpent: null, lastAnlasSpent: spent, statusText: message, toast: message });
+      finishToolRun(set,get,revision,anlasBefore,result.message);
     } else {
-      const finalAccount = await refreshAccountBestEffort(get);
-      const spent = anlasSpent(anlasBefore, finalAccount.anlasBalance);
-      const message = withAnlasSpent(get().settings, result.message, spent);
-      set({ isGenerating: false, generationPhase: "idle", currentAnlasSpent: null, lastAnlasSpent: spent, lastError: message, statusText: storeText(get().settings, "status.upscaleFailed"), toast: message });
+      finishToolRun(set,get,revision,anlasBefore,result.message,"status.upscaleFailed");
     }
   },
 
   async runDirectorTool() {
     const state = get();
+    if (state.isGenerating) return;
     if (!requireToken(set, state.account.hasToken, state.settings)) return;
     if (!state.workbenchImage) {
       set({ toast: storeText(state.settings, "toast.needLoadedImage"), statusText: storeText(state.settings, "status.needImage") });
@@ -3254,6 +3212,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Enter the generating state BEFORE the balance refresh and price quote so a
     // fast double-click can't sneak a second paid request in before the button
     // disappears (isGenerating is what hides it — see AccountAndRunButton).
+    const revision=++generationSettlementRevision;
     workbenchLoadRevision += 1;
     set({
       isGenerating: true,
@@ -3275,6 +3234,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       storeText(state.settings, "action.postprocess"),
       state.settings,
     );
+    if(revision!==generationSettlementRevision)return;
     if (!prepared || !get().isGenerating) {
       if (get().isGenerating) set({ isGenerating: false, generationPhase: "idle" });
       return;
@@ -3296,22 +3256,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       anlasBefore,
       "status.postFailed",
     );
-    if (!result) return;
+    if (!result || revision!==generationSettlementRevision) return;
     showPartialImages(set, get, result, { compareBefore: state.workbenchImage, comparisonSurface: "postprocess:director" });
     if (result.ok && result.items.length > 0) {
       const current = result.items[0];
-      await refreshAfterImage(set, get, current, {
+      await refreshAfterImageInBackground(set, get, current, {
         compareBefore: state.workbenchImage,
         comparisonSurface: "postprocess:director",
       });
-      const spent = anlasSpent(anlasBefore, get().account.anlasBalance);
-      const message = withAnlasSpent(get().settings, result.message, spent);
-      set({ isGenerating: false, generationPhase: "idle", currentAnlasSpent: null, lastAnlasSpent: spent, statusText: message, toast: message });
+      finishToolRun(set,get,revision,anlasBefore,result.message);
     } else {
-      const finalAccount = await refreshAccountBestEffort(get);
-      const spent = anlasSpent(anlasBefore, finalAccount.anlasBalance);
-      const message = withAnlasSpent(get().settings, result.message, spent);
-      set({ isGenerating: false, generationPhase: "idle", currentAnlasSpent: null, lastAnlasSpent: spent, lastError: message, statusText: storeText(get().settings, "status.postFailed"), toast: message });
+      finishToolRun(set,get,revision,anlasBefore,result.message,"status.postFailed");
     }
   },
 

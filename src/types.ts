@@ -1182,6 +1182,7 @@ export interface DataBackupRecovery {
   status: "restored" | "staged" | "available";
 }
 export interface DataBackupImportResult {
+  quickCards?: import("./quick-card-backup").CardRecord[];
   ok: boolean;
   message: string;
   imported: number;

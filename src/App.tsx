@@ -121,7 +121,7 @@ import { compactRemoteErrorText } from "./error-message";
 import { flushArtistFavoritePersistence, hydrateArtistFavoriteLibrary } from "./artist-favorite-library";
 import { BackupRestoreSettings, DataPortabilitySettings } from "./features/settings/DataBackupSettings";
 import ResourceDatabaseSettings from "./features/settings/ResourceDatabaseSettings";
-import { collectPortableWorkspaceData } from "./features/settings/data-backup-workspace";
+import { collectBackupWorkspace } from "./features/settings/data-backup-workspace";
 import {capsuleTagUnits,capsuleWeightText,capsuleWheelDirection,changeCapsuleWeight} from "./compact-prompt";
 import {
   normalizePrompt,
@@ -5837,6 +5837,8 @@ function TokenGuideModal({ onClose }: { onClose: () => void }) {
 // ── History panel ─────────────────────────────────────────────────────────────
 function HistoryPanel({ redesign }: { redesign: boolean }) {
   const [quick,setQuick]=useState(false);
+  const cardTab=useAppStore(s=>s.activeTab);
+  const canUseCards=cardTab==='generate'||cardTab==='inpaint';
   const history = useAppStore((state) => state.history);
   const isGenerating = useAppStore((state) => state.isGenerating);
   const generationPhase = useAppStore((state) => state.generationPhase);
@@ -5988,12 +5990,12 @@ function HistoryPanel({ redesign }: { redesign: boolean }) {
 
   const dt = dockText(language);
 
-  if(quick)return <QuickCards language={language} back={()=>setQuick(false)}/>;
+  if(quick&&canUseCards)return <QuickCards key={cardTab} language={language} back={()=>setQuick(false)}/>;
   return (
     <aside className="history-panel">
       <div className="history-title">
         <div className={redesign ? "history-title-copy" : undefined}>
-          <strong>{t("history.title")}</strong> <button className="quick-rail-button" onClick={()=>setQuick(true)}>{quickCopy(language)[0]}</button>
+          <strong>{t("history.title")}</strong> {canUseCards&&<button className="quick-rail-button" onClick={()=>setQuick(true)}>{quickCopy(language)[0]}</button>}
           <small>{history.length > 0 ? f("history.count", { count: history.length }) : t("history.emptySubtitle")}</small>
         </div>
         {redesign ? <div className="history-title-actions">
@@ -8106,9 +8108,10 @@ export default function App() {
         return;
       }
       automaticBackupStarted = true;
-      void flushArtistFavoritePersistence().then(() => (
-        window.naiDesktop.runAutomaticBackup(collectPortableWorkspaceData())
-      ));
+      void flushArtistFavoritePersistence().then(async()=>{
+        const s=useAppStore.getState().settings;if(!s?.autoBackupEnabled || !(await window.naiDesktop.getDataBackupStatus()).due)return;
+        await window.naiDesktop.runAutomaticBackup(await collectBackupWorkspace(s.autoBackupIncludeImages?'all':'text'));
+      }).catch(e=>useAppStore.getState().setToast(String(e)));
     };
     window.addEventListener("pointerdown", markInteraction, { passive: true });
     window.addEventListener("keydown", markInteraction);

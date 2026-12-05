@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {useAppStore} from './store';
 import {sections,captureSections,listCards,writeCard,readCard,type CardLabel,type Section} from './quick-cards';
 import './quick-cards.css';
@@ -13,14 +13,15 @@ export const quickCopy=(lang?:string)=>copy[lang as keyof typeof copy]??copy['en
 export function QuickCards({language,back}:{language?:string;back:()=>void}){
  const t=quickCopy(language),[cards,setCards]=useState<CardLabel[]>([]),[edit,setEdit]=useState(false),[name,setName]=useState(''),[picked,setPicked]=useState<Section[]>(['style']),[busy,setBusy]=useState(false),[del,setDel]=useState(''),[error,setError]=useState('');
  const generating=useAppStore(s=>s.isGenerating);
- useEffect(()=>{let live=true;listCards().then(x=>{if(live)setCards(x)},e=>{if(live)setError(String(e))});return ()=>{live=false}},[]);
+ const epoch=useRef(0);
+ useEffect(()=>{let live=true;const refresh=()=>{const n=++epoch.current;listCards().then(x=>{if(live&&n===epoch.current)setCards(x)},e=>{if(live)setError(String(e))})};refresh();window.addEventListener('langbai:workspace-imported',refresh);return ()=>{live=false;epoch.current++;window.removeEventListener('langbai:workspace-imported',refresh)}},[]);
  async function act(fn:()=>Promise<void>){setBusy(true);setError('');try{await fn()}catch(e){setError(String(e))}finally{setBusy(false)}}
  return <aside className="history-panel quick-cards"><header><strong>{t[0]}</strong><button onClick={back}>{t[14]}</button></header><small>{t[12]}</small>
  <button disabled={busy||edit} onClick={()=>setEdit(true)}>＋ {t[7]}</button>
  {edit&&<fieldset><legend>{t[7]}</legend><input autoFocus maxLength={64} aria-label={t[8]} placeholder={t[8]} value={name} onChange={e=>setName(e.target.value)}/>
  {sections.map((s,i)=><label key={s}><input type="checkbox" checked={picked.includes(s)} onChange={e=>setPicked(e.target.checked?[...picked,s]:picked.filter(x=>x!==s))}/>{t[i+1]}</label>)}
- <button disabled={busy||!name.trim()||!picked.length} onClick={()=>void act(async()=>{const c={id:crypto.randomUUID(),name:name.trim(),sections:[...picked]};await writeCard(c,captureSections(useAppStore.getState(),picked));setCards([...cards,c]);setName('');setEdit(false)})}>{t[9]}</button><button onClick={()=>setEdit(false)}>{t[10]}</button></fieldset>}
+ <button disabled={busy||!name.trim()||!picked.length} onClick={()=>void act(async()=>{const c={id:crypto.randomUUID(),name:name.trim(),sections:[...picked]};await writeCard(c,captureSections(useAppStore.getState(),picked));setCards(current=>[...current.filter(x=>x.id!==c.id),c]);setName('');setEdit(false)})}>{t[9]}</button><button onClick={()=>setEdit(false)}>{t[10]}</button></fieldset>}
  {error&&<small role="alert">{error}</small>}
- {cards.map(c=><article key={c.id}><button disabled={busy||generating} onClick={()=>void act(async()=>{const data=await readCard(c.id);if(!data)throw Error(t[8]);const s=useAppStore.getState();if(!s.applyQuickCard(data))throw Error(t[15]);s.setToast(t[13]+': '+c.name)})}><strong>{c.name}</strong><small>{c.sections.map(x=>t[1+sections.indexOf(x)]).join(' · ')}</small></button>
- {del===c.id?<><button disabled={busy} onClick={()=>void act(async()=>{await writeCard(c);setCards(cards.filter(x=>x.id!==c.id));setDel('')})}>{t[11]}?</button><button onClick={()=>setDel('')}>{t[10]}</button></>:<button aria-label={t[11]+' '+c.name} onClick={()=>setDel(c.id)}>×</button>}</article>)}</aside>
+ {cards.map(c=><article key={c.id}><button disabled={busy||generating} onClick={()=>void act(async()=>{const n=epoch.current,old=useAppStore.getState();const data=await readCard(c.id);if(n!==epoch.current||old.activeTab!==useAppStore.getState().activeTab||old.settings?.inpaintEngine!==useAppStore.getState().settings?.inpaintEngine)return;if(!data)throw Error(t[8]);const s=useAppStore.getState();if(!s.applyQuickCard(data))throw Error(t[15]);s.setToast(t[13]+': '+c.name)})}><strong>{c.name}</strong><small>{c.sections.map(x=>t[1+sections.indexOf(x)]).join(' · ')}</small></button>
+ {del===c.id?<><button disabled={busy} onClick={()=>void act(async()=>{await writeCard(c);setCards(current=>current.filter(x=>x.id!==c.id));setDel('')})}>{t[11]}?</button><button onClick={()=>setDel('')}>{t[10]}</button></>:<button aria-label={t[11]+' '+c.name} onClick={()=>setDel(c.id)}>×</button>}</article>)}</aside>
 }

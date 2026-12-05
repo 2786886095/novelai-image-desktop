@@ -14,7 +14,7 @@ import type {
   DataBackupRecovery,
 } from "../../types";
 import {
-  collectPortableWorkspaceData,
+  collectBackupWorkspace,
   mergePortableWorkspaceData,
 } from "./data-backup-workspace";
 
@@ -270,7 +270,7 @@ export function DataPortabilitySettings({
       await flushArtistFavoritePersistence();
       const result = await window.naiDesktop.exportDataBackup({
         categories: [...exportSelection],
-        workspaceData: collectPortableWorkspaceData(),
+        workspaceData: await collectBackupWorkspace(exportSelection.has("promptPresets")?"all":"none"),
       });
       setMessage(result.ok ? text.exportDone+" "+(result.path ?? "") : result.message);
     } catch(error) { setMessage(String(error)); } finally {
@@ -301,8 +301,10 @@ export function DataPortabilitySettings({
         path: archive.path,
         categories: [...importSelection],
         confirmConfigurationOverwrite,
-        currentWorkspaceData: collectPortableWorkspaceData(),
+        currentWorkspaceData: await collectBackupWorkspace(),
       });
+      setRescuePath(result.rescueBackupPath ?? "");
+      if(result.ok && result.quickCards){const {mergeCardRecords}=await import('../../quick-cards');const merged=await mergeCardRecords(result.quickCards);result.imported+=merged.imported;result.skipped+=merged.skipped;}
       if (result.workspaceData) {
         const merged = mergePortableWorkspaceData(result.workspaceData);
         result.imported += merged.imported;
@@ -420,7 +422,7 @@ export function BackupRestoreSettings({
       await flushArtistFavoritePersistence();
       const result = await window.naiDesktop.exportDataBackup({
         categories: CATEGORIES,
-        workspaceData: collectPortableWorkspaceData(),
+        workspaceData: await collectBackupWorkspace(),
         destination: "internal",
       });
       setMessage(result.ok ? text.exportDone+" "+(result.path ?? "") : result.message);

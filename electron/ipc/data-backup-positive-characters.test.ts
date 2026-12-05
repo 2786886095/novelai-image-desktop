@@ -23,3 +23,15 @@ it('same source ID, name and base prompt with different characters remain distin
 it('legacy presets without characters and reordered caption fields do not duplicate',async()=>{await restore([{...preset(),captions:undefined},preset()]);expect(fixture.store.settings.positivePromptPresets).toHaveLength(2);await restore([{...preset(),captions:[]},preset([Object.fromEntries(Object.entries(caption()).reverse())])]);expect(fixture.store.settings.positivePromptPresets).toHaveLength(2);});
 it('normalizes untrusted backup captions without importing transient IDs',async()=>{await restore([preset([{...caption(),id:'transient',x:-3,y:4},null,3])]);expect(fixture.store.settings.positivePromptPresets[0].captions).toEqual([{...caption(),x:0,y:1}]);});
 it('absent source IDs still re-import idempotently after a name collision',async()=>{const rows=[{...preset(),id:undefined},{...preset([caption('green coat')]),id:undefined}];await restore(rows);await restore(rows);expect(fixture.store.settings.positivePromptPresets).toHaveLength(2);});
+
+it('Windows prompt preset archive preserves quick cards/disabled roles and validates before importing',async()=>{
+ const {QUICK_BACKUP_KEY:key,QUICK_ENTRY:entry}=await import('../../src/quick-card-backup');
+ const rows=[{label:{id:'draft',name:'draft',sections:['characters','positive']},data:{params:{positivePrompt:'mountain'},charCaptions:[{...caption(),id:'role'}]}}];
+ const out=await exportDataBackup({categories:['promptPresets'],destination:'internal',workspaceData:{[key]:JSON.stringify(rows)}});
+ expect(out.ok,out.message).toBe(true);const zip=await JSZip.loadAsync(await fs.readFile(out.path!));expect(JSON.parse(await zip.file(entry)!.async('string'))).toEqual(rows);
+ const opts={path:out.path!,categories:['promptPresets'] as ['promptPresets'],confirmConfigurationOverwrite:false};
+ const report=await importDataBackup(opts);expect(report.ok,report.message).toBe(true);expect(report.quickCards).toEqual(rows);
+ zip.file(entry,JSON.stringify([{...rows[0],data:{params:{positivePrompt:'x',apiKey:'unwanted'}}}]));await fs.writeFile(out.path!,await zip.generateAsync({type:'nodebuffer'}));
+ expect((await importDataBackup(opts)).ok).toBe(false);
+ zip.remove(entry);await fs.writeFile(out.path!,await zip.generateAsync({type:'nodebuffer'}));const older=await importDataBackup(opts);expect(older.ok).toBe(true);expect(older.quickCards).toBeUndefined();
+});

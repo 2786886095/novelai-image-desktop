@@ -69,6 +69,7 @@ import {
 
 const FORMAT = "langbai-novelai-studio-backup";
 const FORMAT_VERSION = 1;
+import {checkCardRecords,QUICK_BACKUP_KEY,QUICK_ENTRY,type CardRecord} from "../../src/quick-card-backup";
 const MAX_JSON_BYTES = 128 * 1024 * 1024;
 const MAX_ASSET_BYTES = 256 * 1024 * 1024;
 const ALL_CATEGORIES: DataBackupCategory[] = [...CATEGORY_CONTRACT];
@@ -599,6 +600,8 @@ async function buildArchive(
   }
 
   if (selected.has("promptPresets")) {
+    let cardCount=0;const cardJson=workspaceData?.[QUICK_BACKUP_KEY];
+    if(cardJson){if(Buffer.byteLength(cardJson)>MAX_JSON_BYTES)throw Error("快捷卡备份过大");const rows=checkCardRecords(JSON.parse(cardJson));const included=options.includeAssets===false?rows.filter(r=>!r.label.sections.includes('precise')):rows;cardCount=included.length;zip.file(QUICK_ENTRY,JSON.stringify(included));}
     const styles: PortableStylePreset[] = [];
     for (const preset of data.settings.stylePromptPresets ?? []) {
       const previewImages: PortableStylePreview[] = [];
@@ -637,7 +640,7 @@ async function buildArchive(
     if(templateLibrary)zip.file("data/prompt-template-library.json",templateLibrary);
     summaries.push(summary(
       "promptPresets",
-      payload.promptTemplates.length + styles.length + positivePrompts.length + payload.promptChunks.length,
+      cardCount + payload.promptTemplates.length + styles.length + positivePrompts.length + payload.promptChunks.length,
     ));
   }
 
@@ -1458,11 +1461,13 @@ export async function importDataBackup(
   let accountRestore: Awaited<ReturnType<typeof prepareNaiAccountsBackupRestore>> | undefined;
   let archive: Awaited<ReturnType<typeof loadArchive>>;
   let portable: Awaited<ReturnType<typeof inspectPortableProjects>>;
+  let quickCards:CardRecord[]|undefined;
   let templateBackup:Buffer|null=null,templateRevision:string|undefined;
   try {
     archive = await loadArchive(request.path);
     portable = await inspectPortableProjects(archive.zip, new Set(categories));
     if(categories.includes("promptPresets")){
+      if(archive.zip.file(QUICK_ENTRY))quickCards=checkCardRecords(await readJsonEntry(archive.zip,QUICK_ENTRY,[]));
       const entry=archive.zip.file("data/prompt-template-library.json");
       if(entry){templateBackup=await entry.async("nodebuffer");decodePromptTemplateLibraryBackup(templateBackup);const current=getPromptTemplateLibrary();if(current.readOnly)throw Error('当前模板库损坏，原始字节保留，禁止覆盖。');templateRevision=current.revision;}
     }
@@ -1702,6 +1707,7 @@ export async function importDataBackup(
       skipped: counters.skipped,
       renamed: counters.renamed,
       workspaceData,
+      ...(quickCards?{quickCards}:{}),
       rescueBackupPath: rescue.path,
       recoveryPaths: recoveries.map(item=>item.path),
       recoveries,
