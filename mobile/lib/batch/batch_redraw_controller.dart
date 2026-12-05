@@ -1204,10 +1204,11 @@ class BatchRedrawController extends ChangeNotifier implements BatchRestoreEditor
   Future<Uint8List?> _readZipOutput(
       String path, WorksBatchFiles policy, int limit) async {
     if (!p.isAbsolute(path) ||
-        p.split(path).any((part) => part == '.' || part == '..') ||
-        !policy.managedRoots.any((root) => p.isAbsolute(root) && p.isWithin(root, path))) {
-      return null; // No filesystem probe for a path outside current output roots.
-    }
+        p.split(path).any((part) => part == '.' || part == '..')) return null;
+    final roots = policy.managedRoots.where(p.isAbsolute).map(p.normalize)
+        .where((root) => p.isWithin(root, path)).toList()
+      ..sort((a, b) => a.length.compareTo(b.length));
+    if (roots.isEmpty) return null; // Never probe a foreign path.
     final access = policy.fileAccess;
     if (access != null) {
       final info = await access.describe(path, policy.managedRoots);
@@ -1220,22 +1221,29 @@ class BatchRedrawController extends ChangeNotifier implements BatchRestoreEditor
       }
     }
 
-    final absolute = p.normalize(path), file = File(absolute);
-    Future<bool> regularOutput() async {
-      // lstat each component before descending, including the leaf. A missing
-      // date/group subdirectory is as skippable as a missing image.
-      final parts = p.split(absolute);
-      var cursor = parts.first;
-      for (var i = 1; i < parts.length; i++) {
-        cursor = p.join(cursor, parts[i]);
-        final type = await FileSystemEntity.type(cursor, followLinks: false);
-        if (type != (i == parts.length - 1
-            ? FileSystemEntityType.file : FileSystemEntityType.directory)) return false;
-      }
-      return p.equals(await file.resolveSymbolicLinks(), absolute);
-    }
-
+    // The OS can alias an ancestor of a managed directory (macOS /var).
+    // Pin its canonical location, but never follow links at the root or below.
+    final root = Directory(roots.first);
+    final parts = p.split(p.relative(path, from: root.path));
     try {
+      if (await FileSystemEntity.type(root.path, followLinks: false) !=
+          FileSystemEntityType.directory) return null;
+      final base = await root.resolveSymbolicLinks();
+      final file = File(p.joinAll([base, ...parts]));
+      Future<bool> regularOutput() async {
+        if (await FileSystemEntity.type(root.path, followLinks: false) !=
+                FileSystemEntityType.directory ||
+            !p.equals(await root.resolveSymbolicLinks(), base)) return false;
+        var cursor = base;
+        for (var i = 0; i < parts.length; i++) {
+          cursor = p.join(cursor, parts[i]);
+          final type = await FileSystemEntity.type(cursor, followLinks: false);
+          if (type != (i == parts.length - 1
+              ? FileSystemEntityType.file : FileSystemEntityType.directory)) return false;
+        }
+        return p.equals(await file.resolveSymbolicLinks(), file.path);
+      }
+
       if (!await regularOutput()) return null;
       final handle = await file.open();
       try {

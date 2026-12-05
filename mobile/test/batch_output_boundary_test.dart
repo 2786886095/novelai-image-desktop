@@ -61,6 +61,24 @@ void main() {
     app.batchRedraw.project.items.add(item);
   }
 
+  Future<void> directoryAlias(Link link, Directory target) async {
+    if (Platform.isWindows) {
+      // A junction exercises a real reparse point without administrator privileges.
+      final created = await Process.run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r'New-Item -ItemType Junction -Path $env:BATCH_TEST_LINK -Target $env:BATCH_TEST_TARGET -ErrorAction Stop | Out-Null'
+      ], environment: {
+        'BATCH_TEST_LINK': link.path,
+        'BATCH_TEST_TARGET': target.path
+      });
+      expect(created.exitCode, 0, reason: created.stderr.toString());
+    } else {
+      await link.create(target.path);
+    }
+  }
+
   test(
       'restored editor AND persisted manifest discard foreign result paths, even ones inside the managed root',
       () async {
@@ -205,6 +223,39 @@ void main() {
     expect(zip.findFile('project.batch.json'), isNotNull);
   });
 
+  test(
+      'ZIP accepts an alias above the managed root, never links at or below it',
+      () async {
+    final physical = Directory(p.join(temp.path, 'private-var'))..createSync();
+    final alias = Link(p.join(temp.path, 'var'));
+    await directoryAlias(alias, physical);
+    final root = Directory(p.join(alias.path, 'managed'))..createSync();
+    final outside = Directory(p.join(temp.path, 'external'))..createSync();
+    File(p.join(outside.path, 'other.png')).writeAsBytesSync(png);
+    final insideLink = Link(p.join(root.path, 'redirect'));
+    await directoryAlias(insideLink, outside);
+    File(p.join(root.path, 'owned.png')).writeAsBytesSync(png);
+
+    final settings = await app.storage.getSettings();
+    settings.imageOutputDir = root.path;
+    await app.storage.setSettings(settings);
+    addOutput(p.join(insideLink.path, 'other.png'));
+    addOutput(p.join(root.path, 'owned.png'));
+    await app.batchRedraw.exportZip();
+    expect(
+        shared.single.files
+            .where((f) => f.name.startsWith('images/'))
+            .map((f) => f.name),
+        ['images/002.png']);
+    expect(shared.single.findFile('images/002.png')!.content, png);
+
+    // Making the link itself the configured root must not authorize its target.
+    settings.imageOutputDir = insideLink.path;
+    await app.storage.setSettings(settings);
+    await expectLater(app.batchRedraw.exportZip(), throwsStateError);
+    expect(shared, hasLength(1));
+  });
+
   test('no usable selected result never shares a prompts-only ZIP', () async {
     addOutput('');
     addOutput(p.join(images.path, 'lost.png'));
@@ -222,21 +273,7 @@ void main() {
     final secret = File(p.join(outside.path, 'secret.png'))
       ..writeAsBytesSync(png);
     final link = Link(p.join(images.path, 'alias'));
-    if (Platform.isWindows) {
-      // A junction exercises a real reparse point without administrator privileges.
-      final created = await Process.run('powershell.exe', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        r'New-Item -ItemType Junction -Path $env:BATCH_TEST_LINK -Target $env:BATCH_TEST_TARGET -ErrorAction Stop | Out-Null'
-      ], environment: {
-        'BATCH_TEST_LINK': link.path,
-        'BATCH_TEST_TARGET': outside.path
-      });
-      expect(created.exitCode, 0, reason: created.stderr.toString());
-    } else {
-      await link.create(outside.path);
-    }
+    await directoryAlias(link, outside);
     addOutput(secret.path);
     addOutput(p.join(images.path, '..', 'outside', 'secret.png'));
     addOutput(p.join(link.path, 'secret.png'));
