@@ -26,7 +26,7 @@ export function GallerySaveStyleButton({name,prompt,images}:{name:string;prompt:
  return <><Button disabled={busy||!prompt.trim()} onClick={async()=>{setBusy(true);setError('');try{await saveGalleryStyle(name,prompt,images);useAppStore.getState().setToast(t.saved);}catch(e){setError(String(e));}finally{setBusy(false);}}}>{busy?'…':t.saveStyle}</Button>{error&&<span role="alert">{error}</span>}</>;
 }
 export default function StyleLibrary(){
- const settings=useAppStore(s=>s.settings),currentStylePrompt=useAppStore(s=>s.params.stylePrompt),t=styleText(settings?.language),composerUi=styleComposerCopy(settings?.language),items=settings?.stylePromptPresets??[];
+ const settings=useAppStore(s=>s.settings),currentStylePrompt=useAppStore(s=>s.params?.stylePrompt??''),t=styleText(settings?.language),composerUi=styleComposerCopy(settings?.language),items=settings?.stylePromptPresets??[];
  const [query,setQuery]=useState(''),[group,setGroup]=useState(''),[draft,setDraft]=useState<StylePromptPreset|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [batch,setBatch]=useState(false),[lines,setLines]=useState(''),[files,setFiles]=useState<File[]>([]),[match,setMatch]=useState('none');
  const [drag,setDrag]=useState(''),[over,setOver]=useState(''),[preview,setPreview]=useState<{preset:StylePromptPreset;index:number}|null>(null),[groupName,setGroupName]=useState('');
@@ -56,8 +56,8 @@ export default function StyleLibrary(){
  async function cancel(){if(draft){const original=items.find(p=>p.id===draft.id);for(const im of draft.previewImages??[])if(!original?.previewImages?.some(x=>x.id===im.id))await window.naiDesktop.deleteStylePromptPresetImage(draft.id,im.id);}setDraft(null);setBatch(false);}
  async function apply(p:StylePromptPreset,append=false){
   const s=useAppStore.getState();
-  if(append && isPresetInStylePrompt(s.params.stylePrompt,p,items)){
-   s.setParam('stylePrompt',removePresetFromStylePrompt(s.params.stylePrompt,p,items));
+  if(append && isPresetInStylePrompt(s.params?.stylePrompt??'',p,items)){
+   s.setParam('stylePrompt',removePresetFromStylePrompt(s.params?.stylePrompt??'',p,items));
    s.setToast(composerUi.removedToast.replace('{name}',p.name));
    return;
   }

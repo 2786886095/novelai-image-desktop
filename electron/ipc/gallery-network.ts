@@ -12,7 +12,7 @@ function isTransientGalleryError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const failure = error as { code?: string; message?: string; response?: { status?: number } };
   if (failure.response?.status !== undefined) return false;
-  if (['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ERR_NETWORK', 'EPIPE', 'ECONNABORTED', 'ENOTFOUND'].includes(failure.code ?? '')) {
+  if (['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ERR_NETWORK', 'EPIPE', 'ENOTFOUND'].includes(failure.code ?? '')) {
     return true;
   }
   const message = String(failure.message ?? '');

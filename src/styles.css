@@ -20504,7 +20504,7 @@ html.motion-reduced .workspace { transition: none; }
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 .style-segments-clear-btn {
   border: 0;
@@ -20633,7 +20633,7 @@ html.motion-reduced .workspace { transition: none; }
   width: 22px;
   height: 22px;
   flex: 0 0 22px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -20654,7 +20654,7 @@ html.motion-reduced .workspace { transition: none; }
   min-width: 0;
   border: 0;
   padding: 2px 4px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   display: flex;
@@ -20689,7 +20689,7 @@ html.motion-reduced .workspace { transition: none; }
   color: var(--text-muted);
   background: color-mix(in srgb, var(--border) 55%, transparent);
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
 }
 .style-segment-chevron {
@@ -20713,7 +20713,7 @@ html.motion-reduced .workspace { transition: none; }
   color: var(--text-muted);
   background: color-mix(in srgb, var(--border) 45%, transparent);
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
@@ -20738,7 +20738,7 @@ html.motion-reduced .workspace { transition: none; }
   min-width: 0;
   border: 0;
   padding: 2px 3px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   display: flex;
@@ -20760,7 +20760,7 @@ html.motion-reduced .workspace { transition: none; }
   width: 20px;
   height: 20px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   padding: 0;
   background: transparent;
   color: var(--text-muted);
@@ -20799,7 +20799,7 @@ html.motion-reduced .workspace { transition: none; }
   gap: 6px;
   min-width: 0;
   padding: 3px 5px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: 11.5px;
   transition: background 120ms ease;
 }
@@ -20844,7 +20844,7 @@ html.motion-reduced .workspace { transition: none; }
   height: 20px;
   border: 0;
   padding: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   display: grid;
@@ -20868,7 +20868,7 @@ html.motion-reduced .workspace { transition: none; }
   width: 28px;
   height: 28px;
   flex: 0 0 28px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -20911,7 +20911,7 @@ html.motion-reduced .workspace { transition: none; }
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
   flex: 0 0 auto;
 }
