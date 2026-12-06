@@ -507,14 +507,16 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   void initState() {
     super.initState();
     _restoreArtistRankingPageSize();
-    if (source == OnlineGallerySource.artistRanking) {
-      unawaited(_loadArtistRanking());
-    } else if (source != OnlineGallerySource.aitag) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && result == null && !loading && error.isEmpty) {
-          unawaited(_search(1));
-        }
-      });
+    if (widget.initialSource == null) {
+      if (source == OnlineGallerySource.artistRanking) {
+        unawaited(_loadArtistRanking());
+      } else if (source != OnlineGallerySource.aitag) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && result == null && !loading && error.isEmpty) {
+            unawaited(_search(1));
+          }
+        });
+      }
     }
   }
 
