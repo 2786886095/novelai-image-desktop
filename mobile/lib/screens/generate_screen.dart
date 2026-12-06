@@ -2119,7 +2119,7 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                             .colorScheme
                             .primary
                             .withOpacity(0.14),
-                        borderRadius: BorderRadius.circular(999),
+                        borderRadius: BorderRadius.circular(StudioRadii.pill),
                       ),
                       child: Text(
                         composerUi.addedBadge,

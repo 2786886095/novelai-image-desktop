@@ -476,8 +476,10 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   final artistService = ArtistTagService();
   final query = TextEditingController();
   final scrollController = ScrollController();
-  late OnlineGallerySource source =
-      widget.initialSource ?? OnlineGallerySource.danbooru;
+  late OnlineGallerySource source = widget.initialSource ??
+      (widget.aitagService != null
+          ? OnlineGallerySource.aitag
+          : OnlineGallerySource.danbooru);
   OnlineGalleryPage? result;
   bool loading = false;
   bool safeOnly = true;
@@ -505,6 +507,15 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   void initState() {
     super.initState();
     _restoreArtistRankingPageSize();
+    if (source == OnlineGallerySource.artistRanking) {
+      unawaited(_loadArtistRanking());
+    } else if (source != OnlineGallerySource.aitag) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && result == null && !loading && error.isEmpty) {
+          unawaited(_search(1));
+        }
+      });
+    }
   }
 
   Future<void> _restoreArtistRankingPageSize() async {
@@ -534,7 +545,18 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   }
 
   Future<void> _selectSource(OnlineGallerySource value) async {
-    if (value == source) return;
+    if (value == source) {
+      if (value == OnlineGallerySource.artistRanking &&
+          artistRanking.isEmpty &&
+          !loading) {
+        await _loadArtistRanking();
+      } else if (value != OnlineGallerySource.aitag &&
+          result == null &&
+          !loading) {
+        await _search(1);
+      }
+      return;
+    }
     searchRevision++;
     setState(() {
       source = value;

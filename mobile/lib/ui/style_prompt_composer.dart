@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/nai_models.dart';
 import '../services/style_prompt_segments.dart';
+import 'studio_theme.dart';
 
 class StylePromptComposer extends StatefulWidget {
   final String value;
@@ -219,7 +220,8 @@ class _StylePromptComposerState extends State<StylePromptComposer> {
                                     horizontal: 5, vertical: 1),
                                 decoration: BoxDecoration(
                                   color: cs.surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(999),
+                                  borderRadius:
+                                      BorderRadius.circular(StudioRadii.pill),
                                 ),
                                 child: Text(
                                   ui.artistCount.replaceAll(
@@ -504,7 +506,7 @@ class _WeightControls extends StatelessWidget {
         Tooltip(
           message: ui.wheelHint,
           child: InkWell(
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(StudioRadii.pill),
             onTap: onSelectToggle,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -514,7 +516,7 @@ class _WeightControls extends StatelessWidget {
                     : active
                         ? cs.primary.withOpacity(0.14)
                         : cs.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(999),
+                borderRadius: BorderRadius.circular(StudioRadii.pill),
               ),
               child: Text(
                 label,
