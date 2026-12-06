@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+在畫師串抽卡中，固定標籤保留手寫權重，隨機標籤抽中時替換權重；未指定權重時按設定範圍抽取。
+
 桌面快捷卡可依選項套用畫師串、角色、參考圖及畫面設定。手機批次專案備份會獨立儲存原圖，還原時可選擇保留或取代現有專案。
 
 桌面端在 nai.pkppkq.bond 使用 V5 時可保留原圖風格，不再因匯入已關閉的 quality_boost 參數而遭拒。

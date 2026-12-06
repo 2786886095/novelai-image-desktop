@@ -360,18 +360,53 @@ String fullArtistRecipePrompt(ArtistRecipe recipe, String basePrompt) {
 /// Tag identity is the unweighted name. Preserve the original token separately
 /// so selecting another library entry cannot discard an explicit NAI weight.
 typedef CustomPoolTag = ({String name, String token, double? weight});
-final _customWeight = RegExp(r'^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*::\s*([\s\S]*?)\s*::\s*$');
+final _customWeight = RegExp(r'^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*::\s*([\s\S]*?)(?:\s*::)?\s*$');
+// A closed numeric scope may contain several comma-separated tags. Without a
+// closer, treat the prefix as shorthand for the first tag only.
+String completeCustomTagWeightScopes(String input) {
+  final parts = input.split(RegExp(r'[,\r\n；;、，]+'));
+  final prefix = RegExp(r'^[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*::');
+  var open = -1;
+  for (var i = 0; i < parts.length; i++) {
+    final token = parts[i].trim();
+    if (prefix.hasMatch(token)) {
+      if (open >= 0) parts[open] += ' ::';
+      open = i;
+    }
+    if (token.endsWith('::')) open = -1;
+  }
+  if (open >= 0) parts[open] += ' ::';
+  return parts.join(',');
+}
+
 Map<String,CustomPoolTag> customPoolEntries(String input) {
-  final entries=<String,CustomPoolTag>{};
-  for(final raw in input.split(RegExp(r'[,\r\n；;、，]+'))){
-    final token=raw.trim(), m=_customWeight.firstMatch(token);
-    final tag=(m?.group(2)??token).replaceAll(RegExp(r'^(?:::\s*)+|(?:\s*::)+$'),'').trim();
-    if(tag.isEmpty)continue;
-    final weight=double.tryParse(m?.group(1)??'');
-    entries.putIfAbsent(tag.toLowerCase(),()=> (name:tag,token:token,weight:weight?.isFinite==true?weight:null));
+  final entries = <String,CustomPoolTag>{};
+  String? scope;
+  for (final raw in completeCustomTagWeightScopes(input).split(',')) {
+    final token = raw.trim(), m = _customWeight.firstMatch(token);
+    scope = m?.group(1) ?? scope;
+    final tag = (m?.group(2) ?? token)
+        .replaceAll(RegExp(r'^(?:::\s*)+|(?:\s*::)+$'), '').trim();
+    if (tag.isNotEmpty) {
+      final parsed = double.tryParse(scope ?? '');
+      final weight = parsed?.isFinite == true ? parsed : null;
+      final stored = weight == null ? tag : '$scope::$tag ::';
+      entries.putIfAbsent(tag.toLowerCase(),
+          () => (name: tag, token: stored, weight: weight));
+    }
+    if (token.endsWith('::')) scope = null;
   }
   return entries;
 }
+String _drawCustomToken(CustomPoolTag entry, Map<String, String> modes,
+    Random random, ({double min, double max}) bounds) {
+  final fixed = modes[entry.name.toLowerCase()]?.toLowerCase() != 'random';
+  final weight = fixed && entry.weight != null
+      ? _customWeight.firstMatch(entry.token)!.group(1)!
+      : _number(_randomWeight(random, bounds));
+  return '$weight::${entry.name} ::';
+}
+
 List<String> parseCustomTagPoolValues(String input) =>
     [for(final e in customPoolEntries(input).values)e.name];
 String toggleCustomTagInPool(String input, String tag) {
@@ -495,15 +530,8 @@ List<ArtistRecipe> randomizeArtistWeights({
           random.nextInt(randomTagBounds.max - randomTagBounds.min + 1);
       selectedCustomTags.addAll(shuffled.take(randomCount));
     }
-    final auxiliary = selectedCustomTags
-        .map((value) => StyleMutationTerm(
-              'custom',
-              value,
-              entries[value.toLowerCase()]?.weight ?? _randomWeight(random, customTagWeightBounds),
-            ))
-        .toList();
-    tokens.addAll(
-        auxiliary.map((item) => '${_number(item.weight)}::${item.value} ::'));
+    tokens.addAll(selectedCustomTags.map((tag) => _drawCustomToken(
+        entries[tag.toLowerCase()]!, customTagModes, random, customTagWeightBounds)));
     final prompt = tokens.join(', ');
     return ArtistRecipe(
       'weight-$drawSeed-$index',
@@ -655,10 +683,8 @@ List<ArtistRecipe> drawArtistRecipes({
           random.nextInt(randomTagBounds.max - randomTagBounds.min + 1);
       selectedCustomTags.addAll(shuffled.take(randomCount));
     }
-    if (selectedCustomTags.isNotEmpty) {
-      tokens.addAll(selectedCustomTags.map((value) =>
-          '${_number(entries[value.toLowerCase()]?.weight ?? _randomWeight(random, customTagWeightBounds))}::$value ::'));
-    }
+    tokens.addAll(selectedCustomTags.map((tag) => _drawCustomToken(
+        entries[tag.toLowerCase()]!, customTagModes, random, customTagWeightBounds)));
     final auxiliaryTokens = auxiliary
         .split(RegExp(r'[,，]'))
         .map((item) => item.trim())

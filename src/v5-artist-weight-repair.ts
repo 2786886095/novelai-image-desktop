@@ -1,5 +1,6 @@
 import {
   canonicalArtistTagName,
+  parseCustomTagPool,
   type GeneratedArtistRecipe,
   type ParsedRecipeToken,
   type RecipeTokenKind,
@@ -212,10 +213,13 @@ function parsePromptTags(input: string): PromptTag[] {
   return output;
 }
 
-function formatPromptTags(tags: readonly Pick<PromptTag, "value" | "weight">[]) {
-  return tags
-    .map((tag) => `${formatV5ArtistWeight(tag.weight)}::${tag.value} ::`)
-    .join(", ");
+function formatPromptTag(tag: PromptTag) {
+  const weight = tag.explicitWeight ? tag.weight : formatV5ArtistWeight(tag.weight);
+  return `${weight}::${tag.value} ::`;
+}
+
+function formatPromptTags(tags: readonly PromptTag[]) {
+  return tags.map(formatPromptTag).join(", ");
 }
 
 function createRepairResult(tags: PromptTag[]): V5ArtistWeightRepairResult {
@@ -298,7 +302,7 @@ function generatedRecipeFromTags(
   const auxiliary: ParsedRecipeToken[] = tags
     .filter((tag) => tag.kind !== "artist")
     .map((tag) => ({
-      raw: `${formatV5ArtistWeight(tag.weight)}::${tag.value} ::`,
+      raw: formatPromptTag(tag),
       value: tag.value,
       weight: tag.weight,
       kind: tag.kind,
@@ -389,14 +393,25 @@ export function drawAllV5ArtistWeights(
 ): GeneratedArtistRecipe[] {
   const sourceTags = parsePromptTags(input);
   const seen = new Set(sourceTags.map((tag) => tag.value.trim().toLocaleLowerCase()));
-  const library = parsePromptTags(styleLibrary?.customTagPool ?? "").filter((tag) => {
-    const key = tag.value.trim().toLocaleLowerCase();
-    if (seen.has(key)) return false;
-    seen.add(key); return true;
-  });
-  const always = library.filter((tag) => styleLibrary?.customTagModes?.[tag.value.trim().toLocaleLowerCase()] !== "random");
-  const randomPool = library.filter((tag) => styleLibrary?.customTagModes?.[tag.value.trim().toLocaleLowerCase()] === "random");
-  if ((sourceTags.length === 0 && library.length === 0) || count < 1) return [];
+  const always: PromptTag[] = [];
+  const randomPool: PromptTag[] = [];
+  // The style picker can store its mode under the original weighted spelling.
+  const modes = new Map<string, "always" | "random">();
+  for (const [key, mode] of Object.entries(styleLibrary?.customTagModes ?? {})) {
+    for (const tag of parseCustomTagPool(key)) modes.set(tag.value.toLocaleLowerCase(), mode);
+  }
+  for (const token of parseCustomTagPool(styleLibrary?.customTagPool ?? "")) {
+    const normalized = classifyAndNormalizeValue(normalizePromptSource(token.value));
+    if (!normalized) continue;
+    const key = normalized.value.toLocaleLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const mode = modes.get(token.value.toLocaleLowerCase()) ?? modes.get(key);
+    const tag = { ...token, ...normalized, sourceWeighted: !!token.explicitWeight,
+      explicitWeight: !!token.explicitWeight && mode !== "random" };
+    (mode === "random" ? randomPool : always).push(tag);
+  }
+  if ((sourceTags.length === 0 && always.length === 0 && randomPool.length === 0) || count < 1) return [];
 
   const [min, max] = normalizedDrawBounds(minWeight, maxWeight);
   const total = Math.max(1, Math.floor(Number.isFinite(count) ? count : 1));
@@ -410,7 +425,11 @@ export function drawAllV5ArtistWeights(
       const available = [...randomPool];
       while (selected.length < take) selected.push(available.splice(Math.min(available.length - 1, Math.floor(normalizedRandomSample(random) * available.length)), 1)[0]);
     }
-    const tags = drawPromptTagWeights([...sourceTags, ...always, ...selected], random, [min, max], distribution);
+    const ordered = [...sourceTags, ...always, ...selected];
+    // Pinned library weights neither consume draws nor participate in soft balance.
+    const drawn = drawPromptTagWeights(ordered.filter((tag) => !tag.explicitWeight), random, [min, max], distribution);
+    let cursor = 0;
+    const tags = ordered.map((tag) => tag.explicitWeight ? tag : drawn[cursor++]);
     return generatedRecipeFromTags(tags, index, "v5-weight-draw");
   }).filter((recipe) => recipe.prompt.trim().length > 0);
 }

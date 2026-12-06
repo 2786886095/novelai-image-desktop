@@ -260,8 +260,9 @@ List<_PromptTag> _parsePromptTags(String input) {
   return output;
 }
 
-String _formatPromptTags(Iterable<_PromptTag> tags) => tags
-    .map((tag) => '${_formatWeight(tag.weight)}::${tag.value} ::')
+String _formatPromptTags(Iterable<_PromptTag> tags,
+    [Map<String, double> fixed = const {}]) => tags
+    .map((tag) => '${fixed[tag.value]?.toString().replaceFirst(RegExp(r'\.0$'), '') ?? _formatWeight(tag.weight)}::${tag.value} ::')
     .join(', ');
 
 V5ArtistWeightRepairResult _createRepairResult(List<_PromptTag> tags) {
@@ -303,9 +304,9 @@ List<_PromptTag> _migratePromptTags(
 ArtistRecipe _recipeFromTags(
   List<_PromptTag> tags,
   int index,
-  String idPrefix,
+  String idPrefix, [Map<String, double> fixed = const {}]
 ) {
-  final prompt = _formatPromptTags(tags);
+  final prompt = _formatPromptTags(tags, fixed);
   final artists = tags
       .where((tag) => tag.kind == 'artist')
       .map((tag) => canonicalArtistTagName(
@@ -399,9 +400,9 @@ List<ArtistRecipe> drawAllV5ArtistWeights({
 }) {
   final sourceTags = _parsePromptTags(input);
   final seen = sourceTags.map((tag)=>tag.value.trim().toLowerCase()).toSet();
-  final library = _parsePromptTags(customTagPool).where((tag)=>seen.add(tag.value.trim().toLowerCase())).toList();
-  final pinned = {for (final t in library) if (t.sourceWeighted) t.value:t.weight};
+  final library = _parsePromptTags(completeCustomTagWeightScopes(customTagPool)).where((tag)=>seen.add(tag.value.trim().toLowerCase())).toList();
   final always = library.where((tag)=>customTagModes[tag.value.trim().toLowerCase()]!='random').toList();
+  final pinned = {for (final t in always) if (t.sourceWeighted) t.value:t.weight};
   final randomPool = library.where((tag)=>customTagModes[tag.value.trim().toLowerCase()]=='random').toList();
   final tagBounds = randomCustomTagCountBounds(minRandomCustomTags,maxRandomCustomTags,randomPool.length);
   if ((sourceTags.isEmpty && library.isEmpty) || count < 1) return const [];
@@ -416,19 +417,25 @@ List<ArtistRecipe> drawAllV5ArtistWeights({
     }
     final candidateTags = [...sourceTags,...always,...selected];
     final tags = weightDistribution == null
-        ? _migratePromptTags(
-            candidateTags,
-            random.nextDouble,
-            bounds: bounds,
-          )
+        ? [
+            ..._migratePromptTags(sourceTags, random.nextDouble, bounds: bounds),
+            for (final t in [...always, ...selected])
+              t.copyWithWeight(pinned[t.value] ??
+                  bounds.min + random.nextDouble() * (bounds.max - bounds.min)),
+          ]
         : _drawBalancedWeights(
-            candidateTags,
+            candidateTags.where((t) => !pinned.containsKey(t.value)).toList(),
             random,
             bounds.min,
             bounds.max,
             weightDistribution,
           );
-    return _recipeFromTags([for(final t in tags) pinned.containsKey(t.value) ? t.copyWithWeight(pinned[t.value]!) : t], index, 'v5-weight-${drawSeed ?? 0}');
+    var cursor = 0;
+    final ordered = weightDistribution == null ? tags : [
+      for (final t in candidateTags)
+        if (pinned.containsKey(t.value)) t else tags[cursor++],
+    ];
+    return _recipeFromTags(ordered, index, 'v5-weight-${drawSeed ?? 0}', pinned);
   }).where((recipe)=>recipe.prompt.trim().isNotEmpty).toList();
 }
 

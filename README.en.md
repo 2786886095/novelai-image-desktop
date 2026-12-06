@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+When drawing artist strings, fixed tags keep their explicit weight. Random tags get a new weight when drawn; unweighted tags use the configured range in either mode.
+
 Desktop quick cards can apply selected artists, characters, references and image settings. Mobile batch backups store the original images separately and let you keep or replace an existing project on restore.
 
 On desktop, V5 requests to nai.pkppkq.bond omit a disabled quality_boost flag imported from image metadata, preserving the original style.

@@ -9,6 +9,8 @@ export interface ParsedRecipeToken {
   value: string;
   weight: number;
   kind: RecipeTokenKind;
+  /** An explicitly weighted custom tag, including an explicit weight of one. */
+  explicitWeight?: boolean;
 }
 
 export interface RandomArtistRecipeOptions {
@@ -156,6 +158,8 @@ export function canonicalArtistTagName(raw: string): string {
   return ARTIST_TAG_ALIASES[normalized] ?? normalized;
 }
 
+const NUMERIC_WEIGHT_PREFIX = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*::\s*/;
+
 function classify(value: string): RecipeTokenKind {
   const normalized = value.trim();
   if (/^artist\s*:/i.test(normalized)) return "artist";
@@ -172,6 +176,10 @@ function classify(value: string): RecipeTokenKind {
  * callers so tolerant NovelAI prompts can always be restored verbatim.
  */
 export function parseArtistRecipe(input: string): ParsedRecipeToken[] {
+  return parseRecipeTokens(input, false);
+}
+
+function parseRecipeTokens(input: string, customPool: boolean): ParsedRecipeToken[] {
   const source = input.normalize("NFKC").replace(/\u00a0/g, " ").replace(/[，、；;]/g, ",");
   const output: ParsedRecipeToken[] = [];
   let token = "";
@@ -187,17 +195,29 @@ export function parseArtistRecipe(input: string): ParsedRecipeToken[] {
       startingLevel = null;
       return;
     }
-    const numericStart = raw.match(/^(-?\d+(?:\.\d+)?)\s*::\s*([\s\S]*)$/);
+    const numericStart = raw.match(NUMERIC_WEIGHT_PREFIX);
     if (numericStart) {
       numericWeight = Number(numericStart[1]);
-      raw = numericStart[2].trim();
+      raw = raw.slice(numericStart[0].length).trim();
     }
     const closesNumeric = raw.endsWith("::");
     if (closesNumeric) raw = raw.slice(0, -2).trim();
     if (raw) {
-      const weight = numericWeight ?? Math.pow(1.05, startingLevel ?? (curly - square));
-      const value = raw.replace(/^\((.*)\)$/s, "$1").trim();
-      output.push({ raw, value, weight: roundWeight(weight), kind: weight < 0 ? "negative" : classify(value) });
+      let weight = numericWeight ?? Math.pow(1.05, startingLevel ?? (curly - square));
+      let value = raw.replace(/^\((.*)\)$/s, "$1").trim();
+      let explicit = customPool && (numericWeight !== null || (startingLevel ?? 0) !== 0);
+      const suffix = customPool && raw.match(/^\((.+):\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*\)$/);
+      if (suffix) {
+        value = suffix[1].trim();
+        weight = Number(suffix[2]);
+        explicit = true;
+      }
+      output.push({
+        raw, value,
+        weight: explicit && Number.isFinite(weight) && (numericWeight !== null || suffix) ? weight : roundWeight(weight),
+        kind: weight < 0 ? "negative" : classify(value),
+        ...(explicit ? { explicitWeight: true } : {}),
+      });
     }
     if (closesNumeric) numericWeight = null;
     startingLevel = null;
@@ -284,6 +304,7 @@ function chooseWeight(
 }
 
 function formatToken(token: ParsedRecipeToken): string {
+  if (token.explicitWeight) return `${token.weight}::${token.value} ::`;
   if (Math.abs(token.weight - 1) < 0.001) return token.value;
   return `${roundWeight(token.weight)}::${token.value} ::`;
 }
@@ -378,6 +399,7 @@ export function randomizeArtistRecipeWeights(
       selectedCustomTagPool,
       tagOptions.customTagWeightMin ?? 0.2,
       tagOptions.customTagWeightMax ?? 1.2,
+      tagOptions.customTagModes,
     );
     const auxiliaryText = auxiliary.map(formatToken).join(", ");
     const prompt = [artistText, auxiliaryText].filter(Boolean).join(", ");
@@ -445,9 +467,21 @@ function drawStyleMutations(
   return output;
 }
 
-function parseCustomTagPool(input: string): ParsedRecipeToken[] {
+export function parseCustomTagPool(input: string): ParsedRecipeToken[] {
+  // A closed numeric scope can span commas. An *unclosed* prefix belongs only
+  // to its first tag, never to a following bare tag or the next numeric scope.
+  const parts = input.normalize("NFKC").split(/[,、;\r\n]+/);
+  let open = -1;
+  for (let i = 0; i < parts.length; i++) {
+    if (NUMERIC_WEIGHT_PREFIX.test(parts[i].trimStart())) {
+      if (open !== -1) parts[open] += " ::";
+      open = i;
+    }
+    if (parts[i].trimEnd().endsWith("::")) open = -1;
+  }
+  if (open !== -1) parts[open] += " ::";
   const seen = new Set<string>();
-  return parseArtistRecipe(input.replace(/[\r\n]+/g, ","))
+  return parseRecipeTokens(parts.join(","), true)
     .filter((token) => {
       const key = token.value.trim().toLocaleLowerCase();
       if (!key || seen.has(key)) return false;
@@ -461,13 +495,13 @@ export function parseCustomTagPoolValues(input: string): string[] {
 }
 
 export function toggleCustomTagInPool(input: string, tag: string): string {
-  const values = parseCustomTagPoolValues(input);
-  const target = tag.trim().toLocaleLowerCase();
-  const selected = values.some((value) => value.toLocaleLowerCase() === target);
-  return (selected
-    ? values.filter((value) => value.toLocaleLowerCase() !== target)
-    : [...values, tag.trim()]
-  ).join(", ");
+  const pool = parseCustomTagPool(input);
+  const added = parseCustomTagPool(tag);
+  if (added.length !== 1) return input;
+  const key = added[0].value.toLocaleLowerCase();
+  const retained = pool.filter((token) => token.value.toLocaleLowerCase() !== key);
+  if (retained.length === pool.length) retained.push(added[0]);
+  return retained.map(formatToken).join(", ");
 }
 
 function drawCustomTags(
@@ -475,12 +509,14 @@ function drawCustomTags(
   pool: ParsedRecipeToken[],
   minWeight: number,
   maxWeight: number,
+  modes: RandomArtistRecipeOptions["customTagModes"],
 ): ParsedRecipeToken[] {
   const [lower, upper] = normalizedWeightBounds(minWeight, maxWeight, [0.2, 1.2]);
-  return pool.map((token) => ({
-    ...token,
-    weight: roundWeight(lower + random() * (upper - lower)),
-  }));
+  return pool.map((token) => {
+    if (token.explicitWeight && modes?.[token.value.toLocaleLowerCase()] !== "random") return token;
+    const weight = roundWeight(lower + random() * (upper - lower));
+    return { ...token, explicitWeight: false, weight, kind: classify(token.value) };
+  });
 }
 
 function selectCustomTagPool(
@@ -579,6 +615,7 @@ export function generatePopularArtistRecipes(
       selectedCustomTagPool,
       options.customTagWeightMin ?? 0.2,
       options.customTagWeightMax ?? 1.2,
+      options.customTagModes,
     );
     const auxiliary = [...customTags, ...baseAuxiliary];
     const mutations = options.mutateAuxiliary

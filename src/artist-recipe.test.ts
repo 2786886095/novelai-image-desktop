@@ -10,6 +10,8 @@ import {
   generateArtistMatchRecipes,
   generatePopularArtistRecipes,
   parseArtistRecipe,
+  parseCustomTagPoolValues,
+  toggleCustomTagInPool,
   randomizeArtistRecipeWeights,
 } from "./artist-recipe";
 import type { ArtistTagRecord } from "./artist-lab";
@@ -323,6 +325,33 @@ describe("artist recipe grammar", () => {
     expect(recipes[0].artists.map((artist) => artist.weight)).toEqual([0.8, 2.4]);
     expect(recipes[1].artists.map((artist) => artist.weight)).toEqual([0.9, 2.2]);
     expect(randomizeArtistRecipeWeights("masterpiece, 1girl", 3)).toEqual([]);
+  });
+
+  it.each(["popular", "tune"])("%s: only pinned custom tags keep explicit weights", (path) => {
+    const tags = {
+      customTagPool: "1.655::ink, bare, 1::unit ::, -.5::mask ::, 2::glow, grain",
+      customTagModes: { glow: "random", grain: "random" } as const,
+      minRandomCustomTags: 2, maxRandomCustomTags: 2,
+      customTagWeightMin: 0.4, customTagWeightMax: 0.4,
+    };
+    const [recipe] = path === "popular"
+      ? generatePopularArtistRecipes(pool, {
+        ...tags, count: 1, minArtists: 1, maxArtists: 1, mutateAuxiliary: false, random: seeded(),
+      })
+      : randomizeArtistRecipeWeights("artist:foo", 1, 0, seeded(), tags);
+    expect(Object.fromEntries(recipe.auxiliary.map(({ value, weight }) => [value, weight]))).toEqual({
+      ink: 1.655, bare: 0.4, unit: 1, mask: -0.5, glow: 0.4, grain: 0.4,
+    });
+    expect(recipe.prompt).toContain("1.655::ink ::, 0.4::bare ::, 1::unit ::");
+    expect(recipe.prompt).toContain("0.4::glow ::");
+  });
+
+  it("adding and removing library tags retains weights and compares unweighted identities", () => {
+    const initial = "1.65::ink, 1::paper ::, -2::text, halo ::";
+    const edited = toggleCustomTagInPool(initial, "sketch");
+    expect(parseCustomTagPoolValues(edited)).toEqual(["ink", "paper", "text", "halo", "sketch"]);
+    expect(toggleCustomTagInPool(edited, "TEXT")).toBe("1.65::ink ::, 1::paper ::, -2::halo ::, sketch");
+    expect(toggleCustomTagInPool(edited, "3::Ink")).not.toContain("ink");
   });
 
   it("adds selected quality and style tags to every tuned artist string with fresh weights", () => {

@@ -142,6 +142,23 @@ describe("drawAllV5ArtistWeights", () => {
     );
   });
 
+  it.each([false, true])("keeps explicitly weighted fixed library tags out of draws (advanced=%s)", (advanced) => {
+    const config = { min: 0.2, max: 0.6, mode: 0.4, softBalance: 1, leftDispersion: 1, rightDispersion: 1 };
+    const [recipe] = drawAllV5ArtistWeights("3::artist:foo ::", 1, 0.2, 0.6, () => 0.5,
+      advanced ? config : undefined, {
+        customTagPool: "1.655::ink, bare, 1::unit ::, 2::glow, grain",
+        customTagModes: { "2::glow": "random", grain: "random" },
+        minRandomCustomTags: 2, maxRandomCustomTags: 2,
+      });
+    expect(recipe.artists).toHaveLength(1);
+    expect(recipe.artists[0].weight).toBeCloseTo(0.4);
+    expect(Object.fromEntries(recipe.auxiliary.map(({ value, weight }) => [value, weight]))).toEqual({
+      ink: 1.655, bare: 0.4, unit: 1, glow: 0.4, grain: 0.4,
+    });
+    expect(recipe.prompt).toContain("1.655::ink ::, 0.4::bare ::, 1::unit ::");
+    expect(recipe.prompt).toContain("0.4::glow ::");
+  });
+
   it("creates the requested number of complete candidates", () => {
     let value = 0;
     const recipes = drawAllV5ArtistWeights(

@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+画师串抽卡中，固定标签保留手写权重，随机标签抽中时替换权重；不写权重就按设置范围抽取。
+
 桌面快捷卡可按项填入画师串、角色、参考图和画面设置。手机批量工程备份独立保存原图，恢复时可选保留或替换现有工程。
 
 桌面端在 nai.pkppkq.bond 使用 V5 时可保留原图风格，不再因导入关闭的 quality_boost 参数而被拒绝。

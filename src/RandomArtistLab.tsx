@@ -28,6 +28,7 @@ import {
   formatArtistFullPrompt,
   generatePopularArtistRecipes,
   parseCustomTagPoolValues,
+  toggleCustomTagInPool,
   randomizeArtistRecipeWeights,
   type ArtistRecipeComparison,
   type ArtistRecipeVariant,
@@ -182,26 +183,26 @@ let sessionCache: RandomSession | null = null;
 const CUSTOM_TAG_TEXT = {
   "zh-CN": {
     title: "手动 Tag",
-    hint: "逗号或换行分隔。下方可为每个 Tag 单独选择“每串必加”或“随机抽取”，权重都会重新随机。",
+    hint: "逗号或换行分隔。“每串必加”保留手写权重；“随机加入”会覆盖手写权重。没写权重的 Tag 都从下方区间抽取。",
     placeholder: "例如：anime coloring, watercolor (medium), official style",
     range: "Tag 权重区间", library: "画风 Tag 库", libraryHint: "仅保留画风、媒介、渲染、光色与画质；动作、背景、特效、情绪不混入画师串。面板默认折叠。",
     selected: "已选 {count} 个", available: "本地按需载入", search: "搜索 Tag、中文含义或作品名", all: "全部画风 / 动漫游戏", clear: "清空全部",
     noResults: "没有匹配项；完整库需要先在设置中安装 Danbooru 标签数据。", styleTags: "Danbooru 画风模仿", copyright: "动漫 / 游戏 / 漫画作品", always: "每串必加", random: "随机加入", selectedTitle: "已选 Tag 与加入方式", randomRange: "每串随机抽取数量", loadMore: "载入更多", loading: "正在读取本地 Tag 库…", sourceCatalog: "完整本地数据库", sourceBilingual: "中英离线库", sourceNone: "未安装本地数据库", collapse: "折叠画风 Tag 库",
   },
   "zh-TW": {
-    title: "手動 Tag", hint: "以逗號或換行分隔。每個 Tag 可選擇「每串必加」或「隨機抽取」，權重皆會重新抽選。", placeholder: "例如：anime coloring, watercolor (medium), official style",
+    title: "手動 Tag", hint: "以逗號或換行分隔。「每串必加」保留手寫權重；「隨機加入」會覆蓋手寫權重。未指定權重的 Tag 皆從下方範圍抽取。", placeholder: "例如：anime coloring, watercolor (medium), official style",
     range: "Tag 權重範圍", library: "畫風 Tag 庫", libraryHint: "只保留畫風、媒材、渲染、光色與畫質；不混入動作、背景、特效或情緒。面板預設收合。", selected: "已選 {count} 個", available: "本機按需載入", search: "搜尋 Tag、中文意思或作品名", all: "全部畫風 / 動漫遊戲", clear: "全部清除", noResults: "找不到結果；完整資料庫需先在設定安裝 Danbooru 標籤資料。", styleTags: "Danbooru 畫風模仿", copyright: "動畫／遊戲／漫畫作品", always: "每串必加", random: "隨機加入", selectedTitle: "已選 Tag 與加入方式", randomRange: "每串隨機抽取數量", loadMore: "載入更多", loading: "正在讀取本機 Tag 庫…", sourceCatalog: "完整本機資料庫", sourceBilingual: "中英離線庫", sourceNone: "未安裝本機資料庫", collapse: "收合畫風 Tag 庫",
   },
   "en-US": {
-    title: "Manual Tags", hint: "Separate with commas or new lines. Choose Always or Random for every Tag; weights are rerolled either way.", placeholder: "Example: anime coloring, watercolor (medium), official style",
+    title: "Manual Tags", hint: "Separate with commas or new lines. Always keeps a weight you enter. Random replaces it. Tags without a weight draw from the range below in either mode.", placeholder: "Example: anime coloring, watercolor (medium), official style",
     range: "Tag weight range", library: "Visual-style Tag library", libraryHint: "Only visual style, medium, rendering, lighting/color, and quality are included—never action, background, effects, or emotion. Collapsed by default.", selected: "{count} selected", available: "Loaded locally on demand", search: "Search Tags, meanings, anime, or games", all: "All styles / franchises", clear: "Clear all", noResults: "No matches. Install the Danbooru tag data in Settings for the complete catalog.", styleTags: "Danbooru style parodies", copyright: "Anime / game / manga sources", always: "Always", random: "Random", selectedTitle: "Selected Tags and inclusion mode", randomRange: "Random Tags per string", loadMore: "Load more", loading: "Reading the local Tag catalog…", sourceCatalog: "Full local database", sourceBilingual: "Bilingual offline catalog", sourceNone: "Local catalog not installed", collapse: "Collapse style Tag library",
   },
   "ja-JP": {
-    title: "手動 Tag", hint: "カンマまたは改行で区切ります。各 Tag を「毎回追加」または「ランダム」に設定でき、ウェイトは毎回再抽選します。", placeholder: "例：anime coloring, watercolor (medium), official style",
+    title: "手動 Tag", hint: "カンマまたは改行で区切ります。「毎回追加」は指定ウェイトを保持し、「ランダム」は上書きします。未指定のウェイトはどちらも下の範囲から抽選します。", placeholder: "例：anime coloring, watercolor (medium), official style",
     range: "Tag ウェイト範囲", library: "画風 Tag ライブラリ", libraryHint: "画風・画材・レンダリング・光色・品質のみ。動作、背景、効果、感情は混在させません。初期状態は折りたたみです。", selected: "{count} 個選択", available: "ローカルから必要時に読込", search: "Tag・意味・作品名を検索", all: "全画風 / アニメ・ゲーム", clear: "すべて解除", noResults: "一致なし。完全な一覧は設定から Danbooru Tag データを導入してください。", styleTags: "Danbooru 画風模倣", copyright: "アニメ／ゲーム作品", always: "毎回追加", random: "ランダム", selectedTitle: "選択 Tag と追加方式", randomRange: "各画家列のランダム数", loadMore: "さらに読込", loading: "ローカル Tag を読込中…", sourceCatalog: "完全ローカルDB", sourceBilingual: "日中オフラインDB", sourceNone: "ローカルDB未導入", collapse: "画風 Tag を折りたたむ",
   },
   "ko-KR": {
-    title: "수동 Tag", hint: "쉼표나 줄바꿈으로 구분합니다. 각 Tag를 항상 추가 또는 무작위로 정하고 가중치는 매번 다시 뽑습니다.", placeholder: "예: anime coloring, watercolor (medium), official style",
+    title: "수동 Tag", hint: "쉼표나 줄바꿈으로 구분합니다. 항상 추가는 입력한 가중치를 유지하고 무작위는 덮어씁니다. 가중치를 입력하지 않으면 두 모드 모두 아래 범위에서 뽑습니다.", placeholder: "예: anime coloring, watercolor (medium), official style",
     range: "Tag 가중치 범위", library: "화풍 Tag 라이브러리", libraryHint: "화풍·매체·렌더링·빛/색·품질만 포함하며 동작, 배경, 효과, 감정은 섞지 않습니다. 기본은 접힌 상태입니다.", selected: "{count}개 선택", available: "로컬에서 필요할 때 불러오기", search: "Tag, 의미, 작품명 검색", all: "전체 화풍 / 애니·게임", clear: "모두 지우기", noResults: "검색 결과가 없습니다. 설정에서 Danbooru Tag 데이터를 설치하면 전체 목록을 사용할 수 있습니다.", styleTags: "Danbooru 화풍 모방", copyright: "애니 / 게임 작품", always: "항상", random: "무작위", selectedTitle: "선택 Tag 및 추가 방식", randomRange: "문자열당 무작위 Tag 수", loadMore: "더 불러오기", loading: "로컬 Tag 목록을 읽는 중…", sourceCatalog: "전체 로컬 DB", sourceBilingual: "중영 오프라인 DB", sourceNone: "로컬 DB 미설치", collapse: "화풍 Tag 접기",
   },
 } satisfies Record<AppLanguage, Record<string, string>>;
@@ -704,15 +705,12 @@ export default function RandomArtistLab({ onBack }: { onBack: () => void }) {
     setSession((current) => {
       const values = parseCustomTagPoolValues(current.customTagPool);
       const selected = values.some((value) => value.toLocaleLowerCase() === key);
-      const nextValues = selected
-        ? values.filter((value) => value.toLocaleLowerCase() !== key)
-        : [...values, tag.trim()];
       const customTagModes = { ...current.customTagModes };
       if (selected) delete customTagModes[key];
       else customTagModes[key] = customTagModes[key] ?? "always";
       return {
         ...current,
-        customTagPool: nextValues.join(", "),
+        customTagPool: toggleCustomTagInPool(current.customTagPool, tag),
         customTagModes,
         drawSeed: freshSeed(),
       };
