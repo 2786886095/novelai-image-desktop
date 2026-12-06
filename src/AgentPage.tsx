@@ -1,4 +1,6 @@
 import {appendStylePrompt} from "./tavern/style-draw";
+import {StylePromptComposer} from "./components/StylePromptComposer";
+import {isPresetInStylePrompt, removePresetFromStylePrompt, styleComposerCopy} from "./style-prompt-segments";
 import styleLabels from "../shared/style-library-ui.json";
 import { pageUi } from "./desktop-page-ui";
 import { supportsNAIMediumEffort } from "./types";
@@ -2519,6 +2521,16 @@ function ImagePanel({ workspace, conversation, character, defaults, stylePresets
                 placeholder={`e.g. artist:name, 0.8::artist:another::, cinematic lighting`}
               />
             </Field>
+            <StylePromptComposer
+              value={userPromptDraft.style}
+              presets={stylePresets}
+              language={language}
+              ariaLabel={tx("stylePrompt")}
+              onChange={(next) => {
+                editUserPromptDraft("style", next);
+                updateVisual({ stylePrompt: next });
+              }}
+            />
             <StyleTagPicker key={character?.id} value={userPromptDraft.style} language={language} onChange={(style) => editUserPromptDraft("style", style)} />
             <div className="style-preset-row tavern-shared-style-picker">
               <div className="style-preset-picker" ref={stylePresetPickerRef}>
@@ -2571,12 +2583,27 @@ function ImagePanel({ workspace, conversation, character, defaults, stylePresets
                                 <span>{preset.name}</span>
                                 {(preset.previewImages ?? []).length ? <small><ImageIcon />{(preset.previewImages ?? []).length}/9</small> : <small>{tx("noReference")}</small>}
                               </button>
-                              <button type="button" className="style-preset-more" title={styleLabels[normalizeAppLanguage(language)].appendStyle}
-                                aria-label={styleLabels[normalizeAppLanguage(language)].appendStyle + ": " + preset.name} onClick={() => {
-                                  const next = appendStylePrompt(userPromptDraft.style, preset.prompt);
-                                  editUserPromptDraft("style", next);
-                                  updateVisual({stylePrompt: next});
-                                }}>＋</button>
+                              {(() => {
+                                const included = isPresetInStylePrompt(userPromptDraft.style, preset, stylePresets);
+                                const ui = styleComposerCopy(language);
+                                return (
+                                  <button
+                                    type="button"
+                                    className={`style-preset-more ${included ? "is-remove" : ""}`}
+                                    title={included ? ui.removeFromPrompt : styleLabels[normalizeAppLanguage(language)].appendStyle}
+                                    aria-label={(included ? ui.removeFromPrompt : styleLabels[normalizeAppLanguage(language)].appendStyle) + ": " + preset.name}
+                                    onClick={() => {
+                                      const next = included
+                                        ? removePresetFromStylePrompt(userPromptDraft.style, preset, stylePresets)
+                                        : appendStylePrompt(userPromptDraft.style, preset.prompt);
+                                      editUserPromptDraft("style", next);
+                                      updateVisual({ stylePrompt: next });
+                                    }}
+                                  >
+                                    {included ? "×" : "＋"}
+                                  </button>
+                                );
+                              })()}
                             </div>
                           ))}
                         </div></AnimatedCollapse>

@@ -1,7 +1,17 @@
-import {normalizeNAIBaseModel} from './types';
+import {DEFAULT_PARAMS, normalizeNAIBaseModel} from './types';
 import type {GenerateParams,CharCaption,PreciseReferenceImage} from './types';
 export const sections=['style','characters','precise','positive','negative','canvas'] as const;
 export type Section=typeof sections[number];
+export const DEFAULT_QUICK_CARD_ID='__studio_default_initial__';
+export function buildDefaultInitialCardData(openaiInpaint=false):CardData {
+ if(openaiInpaint) return {params:{positivePrompt:DEFAULT_PARAMS.positivePrompt}};
+ const {stylePrompt,positivePrompt,negativePrompt,width,height,steps,cfgScale,cfgRescale,sampler,noiseSchedule}=DEFAULT_PARAMS;
+ return {
+  params:{stylePrompt,positivePrompt,negativePrompt,width,height,steps,cfgScale,cfgRescale,sampler,noiseSchedule},
+  charCaptions:[],
+  preciseReferences:[],
+ };
+}
 type Draft={activeTab?:string;inpaintModel?:string;inpaintPositivePrompt?:string;openaiEditPrompt?:string;settings?:{inpaintEngine?:string}|null;inpaintSizeMode?:'original'|'custom';inpaintCustomSize?:{width:number;height:number};workbenchImage?:{width:number;height:number}|null;i2iOriginalImage?:{width:number;height:number}|null;inpaintSourceMode?:string;params:GenerateParams;charCaptions:CharCaption[];preciseReferences:PreciseReferenceImage[]};
 export type CardData={inpaintSizeMode?:'original'|'custom';params:Partial<GenerateParams>;refModel?:GenerateParams["model"];charCaptions?:CharCaption[];preciseReferences?:PreciseReferenceImage[]};
 export interface CardLabel {id:string;name:string;sections:Section[]}

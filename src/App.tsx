@@ -69,7 +69,13 @@ import {CompletionSoundSettings} from "./components/CompletionSoundSettings";
 import {appendStylePrompt} from "./tavern/style-draw";
 import styleLabels from "../shared/style-library-ui.json";
 import StyleLibrary, { confirmStyleGroupDeletion } from "./StyleLibrary";
-import {sortStyles} from "./style-library";
+import {sortStyles, styleCoverIndex} from "./style-library";
+import {StylePromptComposer} from "./components/StylePromptComposer";
+import {
+  parseStylePromptSegments,
+  removePresetFromStylePrompt,
+  styleComposerCopy,
+} from "./style-prompt-segments";
 import {countStyleUse} from "./style-library-client";
 import { planUpscale } from "./upscale-plan";
 import { maxNAIEnhanceSize } from "./nai-dimensions";
@@ -1794,6 +1800,26 @@ export function PromptAndParams({
   const selectedStylePreset = stylePromptPresets.find((item) => item.id === selectedStylePresetId);
   const hoveredStylePreset = stylePromptPresets.find((item) => item.id === hoveredStylePresetId);
   const styleImageManagerPreset = stylePromptPresets.find((item) => item.id === styleImageManagerPresetId);
+  const [stylePresetSearch, setStylePresetSearch] = useState("");
+  const styleComposerUi = useMemo(() => styleComposerCopy(settings?.language), [settings?.language]);
+  const styleSegments = useMemo(
+    () => parseStylePromptSegments(params.stylePrompt, stylePromptPresets),
+    [params.stylePrompt, stylePromptPresets],
+  );
+  const includedStylePresetIds = useMemo(
+    () => new Set(styleSegments.map((segment) => segment.preset?.id).filter((id): id is string => Boolean(id))),
+    [styleSegments],
+  );
+  const styleTriggerSummary = useMemo(() => {
+    if (selectedStylePreset) return selectedStylePreset.name;
+    if (styleSegments.length > 0) {
+      const names = styleSegments.slice(0, 2).map((segment) => segment.label);
+      return styleSegments.length > 2
+        ? `${names.join(" + ")} (+${styleSegments.length - 2})`
+        : names.join(" + ");
+    }
+    return "";
+  }, [selectedStylePreset, styleSegments]);
   const generateText = useMemo(() => getGeneratePanelText(settings?.language), [settings?.language]);
   const t = useCallback((key: string) => desktopUiText(settings?.language, key), [settings?.language]);
   const f = useCallback((key: string, values: Record<string, unknown>) => desktopUiFormat(settings?.language, key, values), [settings?.language]);
@@ -1927,6 +1953,7 @@ export function PromptAndParams({
       setStylePresetMenuPosition({ left, top: rect.bottom + 6, width });
     }
     setSelectedStylePresetGroup(selectedStylePreset?.group || "Default");
+    setStylePresetSearch("");
     setStylePresetMenuOpen(true);
   }
 
@@ -1941,6 +1968,27 @@ export function PromptAndParams({
     setPromptField("stylePrompt", append ? appendStylePrompt(useAppStore.getState().params.stylePrompt, preset.prompt) : preset.prompt);
     await countStyleUse(preset.id);
     setToast(f("prompt.stylePresetApplied", { name: preset.name }));
+  }
+
+  async function toggleStylePromptPreset(id: string) {
+    const preset = stylePromptPresets.find((item) => item.id === id);
+    if (!preset) return;
+    const currentPrompt = useAppStore.getState().params.stylePrompt;
+    if (includedStylePresetIds.has(id)) {
+      const next = removePresetFromStylePrompt(currentPrompt, preset, stylePromptPresets);
+      if (next !== currentPrompt) {
+        setPromptField("stylePrompt", next);
+        setToast(styleComposerUi.removedToast.replace("{name}", preset.name));
+        return;
+      }
+    }
+    await applyStylePromptPreset(id, true);
+  }
+
+  function clearStylePromptAll() {
+    setPromptField("stylePrompt", "");
+    setSelectedStylePresetId("");
+    setToast(styleComposerUi.clearedToast);
   }
 
   function saveStylePromptPreset() {
@@ -2264,8 +2312,27 @@ export function PromptAndParams({
       {includeModel && <EffortControl model={params.model} value={params.effort ?? "high"} language={settings?.language} onChange={value => setParam("effort", value)} />}
       <label className="field" data-panel-section="style">
         <span className="field-label-row">
-          {generateText.prompt.stylePrompt}
-
+          <span>{generateText.prompt.stylePrompt}</span>
+          {styleSegments.length > 0 && (
+            <span className="style-segments-header-meta">
+              <small className="style-segments-count">
+                {styleSegments.some((s) => s.preset || s.children.length > 1)
+                  ? styleComposerUi.segmentCount.replace("{count}", String(styleSegments.length))
+                  : styleComposerUi.artistCount.replace("{count}", String(styleSegments.length))}
+              </small>
+              <button
+                type="button"
+                className="style-segments-clear-btn"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  clearStylePromptAll();
+                }}
+              >
+                {styleComposerUi.clearAll}
+              </button>
+            </span>
+          )}
         </span>
         <input
           value={params.stylePrompt}
@@ -2273,6 +2340,13 @@ export function PromptAndParams({
           onChange={(e) => setPromptField("stylePrompt", e.target.value)}
         />
       </label>
+      <StylePromptComposer
+        value={params.stylePrompt}
+        presets={stylePromptPresets}
+        language={settings?.language}
+        ariaLabel={generateText.prompt.stylePrompt}
+        onChange={(next) => setPromptField("stylePrompt", next)}
+      />
       <div className="style-preset-row">
         <div className="style-preset-picker" ref={stylePresetPickerRef}>
           <button
@@ -2282,7 +2356,7 @@ export function PromptAndParams({
             aria-expanded={stylePresetMenuOpen}
             onClick={toggleStylePresetMenu}
           >
-            <span>{selectedStylePreset?.name ?? generateText.prompt.stylePresetPlaceholder}</span>
+            <span>{styleTriggerSummary || generateText.prompt.stylePresetPlaceholder}</span>
             <Icon name="chevronDown" className={clsx("select-menu-chevron-inline", stylePresetMenuOpen && "open")} />
           </button>
         </div>
@@ -2321,9 +2395,31 @@ export function PromptAndParams({
             }}
           >
             <div className="style-preset-menu-list">
+              <div className="style-preset-search-bar">
+                <Icon name="search" />
+                <input
+                  type="search"
+                  value={stylePresetSearch}
+                  placeholder={styleComposerUi.searchPlaceholder}
+                  aria-label={styleComposerUi.searchPlaceholder}
+                  onChange={(event) => setStylePresetSearch(event.target.value)}
+                />
+                {stylePresetSearch && (
+                  <button type="button" className="style-preset-search-clear" aria-label={styleComposerUi.clearAll} onClick={() => setStylePresetSearch("")}>
+                    <Icon name="close" />
+                  </button>
+                )}
+              </div>
+              <p className="style-preset-multi-hint">{styleComposerUi.multiSelectHint}</p>
               {stylePromptPresetGroups.map((group) => {
-                const groupPresets = sortStyles(stylePromptPresets, settings?.stylePromptPresetSort).filter((preset) => (preset.group || "Default") === group);
-                const expanded = selectedStylePresetGroup === group;
+                const queryLower = stylePresetSearch.trim().toLocaleLowerCase();
+                const groupPresets = sortStyles(stylePromptPresets, settings?.stylePromptPresetSort).filter((preset) => {
+                  if ((preset.group || "Default") !== group) return false;
+                  if (!queryLower) return true;
+                  return `${preset.name}\n${preset.prompt}`.toLocaleLowerCase().includes(queryLower);
+                });
+                if (queryLower && groupPresets.length === 0) return null;
+                const expanded = queryLower ? true : selectedStylePresetGroup === group;
                 return (
                   <section className={clsx("style-folder", expanded && "expanded")} key={group}>
                     <header>
@@ -2336,25 +2432,43 @@ export function PromptAndParams({
                       {group !== "Default" && <button type="button" className="style-folder-delete" title={t("prompt.styleGroupDelete")} aria-label={t("prompt.styleGroupDelete")} onClick={() => void deleteStylePromptGroup(group)}><Icon name="trash" /></button>}
                     </header>
                     <AnimatedCollapse open={expanded}>{<div className="style-folder-children">
-                      {groupPresets.length === 0 && <p>{generateText.prompt.stylePresetPlaceholder}</p>}
-                      {groupPresets.map((preset) => (
-                    <div className={clsx("style-preset-menu-item", preset.id === selectedStylePresetId && "active")} key={preset.id}>
+                      {groupPresets.length === 0 && <p>{queryLower ? styleComposerUi.noSearchMatch : generateText.prompt.stylePresetPlaceholder}</p>}
+                      {groupPresets.map((preset) => {
+                        const isIncluded = includedStylePresetIds.has(preset.id);
+                        const coverImage = (preset.previewImages ?? [])[styleCoverIndex(preset)] ?? (preset.previewImages ?? [])[0];
+                        return (
+                    <div className={clsx("style-preset-menu-item", preset.id === selectedStylePresetId && "active", isIncluded && "is-included")} key={preset.id}>
                       <button
                         type="button"
                         role="option"
-                        aria-selected={preset.id === selectedStylePresetId}
+                        aria-selected={preset.id === selectedStylePresetId || isIncluded}
                         onMouseEnter={() => setHoveredStylePresetId(preset.id)}
                         onFocus={() => setHoveredStylePresetId(preset.id)}
                         onClick={() => void applyStylePromptPreset(preset.id)}
                       >
-                        <span>{preset.name}</span>
+                        <span className="style-preset-item-thumb" aria-hidden="true">
+                          {coverImage ? <img src={coverImage.fileUrl} alt="" loading="lazy" /> : <Icon name="palette" />}
+                        </span>
+                        <span className="style-preset-item-copy">
+                          <span className="style-preset-item-title-row">
+                            <strong>{preset.name}</strong>
+                            {isIncluded && <em className="style-preset-added-badge">{styleComposerUi.addedBadge}</em>}
+                          </span>
+                          <span className="style-preset-item-prompt">{preset.prompt}</span>
+                        </span>
                         <small>
                           <Icon name="eye" /> {(preset.previewImages ?? []).length}/9
                         </small>
                       </button>
-                      <button type="button" className="style-preset-more" title={styleLabels[normalizeAppLanguage(settings?.language)].appendStyle}
-                        aria-label={styleLabels[normalizeAppLanguage(settings?.language)].appendStyle + ": " + preset.name}
-                        onClick={() => void applyStylePromptPreset(preset.id, true)}><Icon name="plus" /></button>
+                      <button
+                        type="button"
+                        className={clsx("style-preset-more", isIncluded && "is-remove")}
+                        title={isIncluded ? styleComposerUi.removeFromPrompt : styleLabels[normalizeAppLanguage(settings?.language)].appendStyle}
+                        aria-label={(isIncluded ? styleComposerUi.removeFromPrompt : styleLabels[normalizeAppLanguage(settings?.language)].appendStyle) + ": " + preset.name}
+                        onClick={() => void toggleStylePromptPreset(preset.id)}
+                      >
+                        <Icon name={isIncluded ? "close" : "plus"} />
+                      </button>
                       <button type="button" className="style-preset-more" title={t("prompt.styleMove")} aria-label={f("prompt.styleMoveTo", { name: preset.name })} onClick={() => setStylePresetActionId((current) => current === preset.id ? "" : preset.id)}><Icon name="moreHorizontal" /></button>
                       {stylePresetActionId === preset.id && (
                         <div className="style-preset-item-popover">
@@ -2370,7 +2484,8 @@ export function PromptAndParams({
                         </div>
                       )}
                     </div>
-                      ))}
+                        );
+                      })}
                     </div>}</AnimatedCollapse>
                   </section>
                 );
@@ -5995,7 +6110,14 @@ function HistoryPanel({ redesign }: { redesign: boolean }) {
     <aside className="history-panel">
       <div className="history-title">
         <div className={redesign ? "history-title-copy" : undefined}>
-          <strong>{t("history.title")}</strong> {canUseCards&&<button className="quick-rail-button" onClick={()=>setQuick(true)}>{quickCopy(language)[0]}</button>}
+          <div className="history-title-heading">
+            <strong>{t("history.title")}</strong>
+            {canUseCards && (
+              <button type="button" className="btn secondary compact quick-rail-button" onClick={() => setQuick(true)}>
+                <Icon name="template" /> {quickCopy(language)[0]}
+              </button>
+            )}
+          </div>
           <small>{history.length > 0 ? f("history.count", { count: history.length }) : t("history.emptySubtitle")}</small>
         </div>
         {redesign ? <div className="history-title-actions">

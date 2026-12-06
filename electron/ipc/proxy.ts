@@ -39,7 +39,7 @@ const CATEGORY_TARGET: Record<ProxyCategory, (settings: AppSettings) => string> 
   mcp: (settings) => settings.tagServerUrl || "https://danbooru.donmai.us",
   ai: (settings) => settings.visionApiUrl || settings.convertApiUrl || "https://api.openai.com",
   update: () => "https://github.com/2786886095/novelai-image-desktop/releases/latest",
-  translate: () => "https://translate.googleapis.com",
+  translate: () => "https://translate.google.com",
 };
 
 /** Add a default http:// scheme when the user omits the protocol. */
@@ -113,6 +113,8 @@ async function probeLocalProxy(proxyUrl: string): Promise<boolean> {
 let systemProxyResolver: SystemProxyResolver | undefined;
 let reachabilityProbe: ProxyReachabilityProbe = probeLocalProxy;
 const automaticProxy = new Map<ProxyCategory, string>();
+const urlProxyCache = new Map<string, { expiresAt: number; promise: Promise<string> }>();
+const URL_PROXY_CACHE_TTL_MS = 30_000;
 let refreshInFlight: Promise<void> | undefined;
 
 export function configureSystemProxyResolver(
@@ -122,6 +124,31 @@ export function configureSystemProxyResolver(
   systemProxyResolver = resolver;
   reachabilityProbe = probe;
   automaticProxy.clear();
+  urlProxyCache.clear();
+}
+
+function originCacheKey(category: ProxyCategory, url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${category}:${parsed.origin}`;
+  } catch {
+    return `${category}:${url}`;
+  }
+}
+
+async function resolveAutomaticProxyCached(category: ProxyCategory, settings: AppSettings, target: string): Promise<string> {
+  if (!systemProxyResolver) return "";
+  const key = originCacheKey(category, target);
+  const now = Date.now();
+  const cached = urlProxyCache.get(key);
+  if (cached && cached.expiresAt > now) return cached.promise;
+  if (urlProxyCache.size >= 128) urlProxyCache.clear();
+  const promise = resolveAutomaticProxy(category, settings, target);
+  urlProxyCache.set(key, { expiresAt: now + URL_PROXY_CACHE_TTL_MS, promise });
+  promise.catch(() => {
+    if (urlProxyCache.get(key)?.promise === promise) urlProxyCache.delete(key);
+  });
+  return promise;
 }
 
 async function resolveAutomaticProxy(category: ProxyCategory, settings: AppSettings, target?: string): Promise<string> {
@@ -155,6 +182,7 @@ export function refreshSystemProxy(): Promise<void> {
       }),
     );
     automaticProxy.clear();
+    urlProxyCache.clear();
     for (const [category, proxy] of entries) automaticProxy.set(category, proxy);
   })().finally(() => {
     refreshInFlight = undefined;
@@ -190,7 +218,7 @@ function agentsFor(proxy: string): { http: unknown; https: unknown } {
 export async function proxyConfigForUrl(category: ProxyCategory, url: string, settings: AppSettings) {
   if (settings[CATEGORY_FLAG[category]] === false || settings.proxyMode === "direct") return { proxy: false as const };
   const proxy = settings.proxyMode === "auto"
-    ? await resolveAutomaticProxy(category, settings, url)
+    ? await resolveAutomaticProxyCached(category, settings, url)
     : normalizeProxyUrl(settings.proxyUrl);
   if (!proxy) return { proxy: false as const };
   const { http, https } = agentsFor(proxy);

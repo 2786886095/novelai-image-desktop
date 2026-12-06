@@ -253,38 +253,58 @@ function parseGelbooruPost(value: unknown): OnlineGalleryItem {
   };
 }
 
+let safebooruFallbackUntil = 0;
+const SAFEBOORU_FALLBACK_TTL_MS = 10 * 60_000;
+
+function canFallbackSafebooruToDanbooru(error: unknown): boolean {
+  const failure = error as { response?: { status?: number }; code?: string; message?: string } | null;
+  const status = failure?.response?.status;
+  return status === 403 || status === 502 || status === 503 || status === 504 || status === undefined;
+}
+
 async function fetchDonmai(request: OnlineGallerySearchRequest): Promise<OnlineGalleryPage> {
   const source = request.source as "danbooru" | "safebooru";
-  const base = source === "safebooru" ? "https://safebooru.donmai.us" : "https://danbooru.donmai.us";
+  const preferFallback = source === "safebooru" && safebooruFallbackUntil > Date.now();
+  const primaryBase = source === "safebooru" && !preferFallback ? "https://safebooru.donmai.us" : "https://danbooru.donmai.us";
   const targetPage = page(request.page);
   const targetPageSize = pageSize(request.pageSize);
   const rawQuery = query(request.query);
-  const safeOnly = request.safeOnly !== false;
+  const safeOnly = source === "safebooru" ? true : request.safeOnly !== false;
   const tags = [rawQuery, safeOnly ? "rating:g" : ""].filter(Boolean).join(" ");
   const key = `${source}:search:${targetPage}:${targetPageSize}:${tags}`;
   return cached(key, async () => {
-    const countPromise = cached(`${source}:count:${tags}`, () => galleryGet(`${base}/counts/posts.json`, {
-      params: { tags }, timeout: 3_000, headers: headers(base),
-    })).catch(() => null);
-    const response = await galleryGet(`${base}/posts.json`, {
-      params: { tags, limit: targetPageSize, page: targetPage },
-      timeout: REQUEST_TIMEOUT, headers: headers(base),
-    });
-    const countResponse = await optionalGalleryValue(countPromise);
-    const raw = Array.isArray(response.data) ? response.data : [];
-    const items = raw.map((post) => parseDonmaiPost(post, source)).filter((item) => item.id && item.cover.previewUrl);
-    const count = record(record(countResponse?.data).counts).posts;
-    const total = count != null && Number.isFinite(Number(count)) && Number(count) >= 0 ? Number(count) : undefined;
-    return {
-      source,
-      page: targetPage,
-      pageSize: targetPageSize,
-      total,
-      hasMore: total != null
-        ? targetPage * targetPageSize < total
-        : raw.length >= targetPageSize,
-      items,
+    const readFromBase = async (base: string) => {
+      const countPromise = cached(`${source}:${base}:count:${tags}`, () => galleryGet(`${base}/counts/posts.json`, {
+        params: { tags }, timeout: 3_000, headers: headers(base),
+      })).catch(() => null);
+      const response = await galleryGet(`${base}/posts.json`, {
+        params: { tags, limit: targetPageSize, page: targetPage },
+        timeout: REQUEST_TIMEOUT, headers: headers(base),
+      });
+      const countResponse = await optionalGalleryValue(countPromise);
+      const raw = Array.isArray(response.data) ? response.data : [];
+      const items = raw.map((post) => parseDonmaiPost(post, source)).filter((item) => item.id && item.cover.previewUrl);
+      const count = record(record(countResponse?.data).counts).posts;
+      const total = count != null && Number.isFinite(Number(count)) && Number(count) >= 0 ? Number(count) : undefined;
+      return {
+        source,
+        page: targetPage,
+        pageSize: targetPageSize,
+        total,
+        hasMore: total != null
+          ? targetPage * targetPageSize < total
+          : raw.length >= targetPageSize,
+        items,
+      };
     };
+    try {
+      return await readFromBase(primaryBase);
+    } catch (error) {
+      if (source !== "safebooru" || preferFallback || !canFallbackSafebooruToDanbooru(error)) throw error;
+      // Remember Cloudflare 403 / upstream failure for 10 min so subsequent pages load immediately.
+      safebooruFallbackUntil = Date.now() + SAFEBOORU_FALLBACK_TTL_MS;
+      return await readFromBase("https://danbooru.donmai.us");
+    }
   });
 }
 
@@ -618,14 +638,24 @@ export async function searchOnlineGallery(raw: unknown): Promise<OnlineGalleryPa
 
 async function fetchDonmaiDetail(request: OnlineGalleryDetailRequest): Promise<OnlineGalleryDetail> {
   const source = request.source as "danbooru" | "safebooru";
-  const base = source === "safebooru" ? "https://safebooru.donmai.us" : "https://danbooru.donmai.us";
+  const preferFallback = source === "safebooru" && safebooruFallbackUntil > Date.now();
+  const primaryBase = source === "safebooru" && !preferFallback ? "https://safebooru.donmai.us" : "https://danbooru.donmai.us";
   if (!/^\d+$/.test(request.id)) throw new Error("Invalid post id");
-  const response = await galleryGet(`${base}/posts/${request.id}.json`, {
-    timeout: REQUEST_TIMEOUT,
-    headers: headers(base),
-  });
-  const item = parseDonmaiPost(response.data, source);
-  return { item, media: [item.cover], prompt: item.prompt, negativePrompt: "", note: "", categoryPath: [], metadata: record(response.data) };
+  const readDetail = async (base: string) => {
+    const response = await galleryGet(`${base}/posts/${request.id}.json`, {
+      timeout: REQUEST_TIMEOUT,
+      headers: headers(base),
+    });
+    const item = parseDonmaiPost(response.data, source);
+    return { item, media: [item.cover], prompt: item.prompt, negativePrompt: "", note: "", categoryPath: [], metadata: record(response.data) };
+  };
+  try {
+    return await readDetail(primaryBase);
+  } catch (error) {
+    if (source !== "safebooru" || preferFallback || !canFallbackSafebooruToDanbooru(error)) throw error;
+    safebooruFallbackUntil = Date.now() + SAFEBOORU_FALLBACK_TTL_MS;
+    return await readDetail("https://danbooru.donmai.us");
+  }
 }
 
 async function fetchGelbooruDetail(request: OnlineGalleryDetailRequest): Promise<OnlineGalleryDetail> {
@@ -693,13 +723,14 @@ export async function readNaxGallery(collection:unknown,page:unknown=1):Promise<
  const prior=naxCache.get(key);
  if(prior&&Date.now()-prior.at<10*60_000)return prior.pending;
  if(naxCache.size>=16)naxCache.delete(naxCache.keys().next().value!);
- const pending=galleryGet<string>(key,{responseType:"text",timeout:15000,maxRedirects:0,maxContentLength:8*1024*1024,
-   headers:{Accept:"text/html","User-Agent":USER_AGENT}}).then(response=>parseNaxAlbumPage(response.data,String(collection),Number(page)));
+ const pending=galleryGet<string>(key,{responseType:"text",timeout:25000,maxRedirects:0,maxContentLength:8*1024*1024,
+   headers:{Accept:"text/html","Accept-Encoding":"gzip, deflate, br","User-Agent":USER_AGENT}}).then(response=>parseNaxAlbumPage(response.data,String(collection),Number(page)));
  naxCache.set(key,{at:Date.now(),pending});
  try{return await pending;}catch(error){if(naxCache.get(key)?.pending===pending)naxCache.delete(key);throw error;}
 }
 
 export function clearOnlineGalleryDataCache() {
+  safebooruFallbackUntil = 0;
   naxCache.clear();
   quickCatalogCache = null;
   quickCodexCache.clear();

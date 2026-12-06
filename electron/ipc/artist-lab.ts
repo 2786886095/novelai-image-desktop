@@ -337,6 +337,25 @@ async function countActiveArtistTags(query: string, force: boolean) {
   return result;
 }
 
+const ARTIST_PAGE_CACHE_TTL_MS = 5 * 60_000;
+const artistTagPageCache = new Map<string, { expiresAt: number; promise: Promise<ArtistTagRecord[]> }>();
+const countRefreshInFlight = new Set<string>();
+
+function fetchArtistTagsPageCached(query: string, limit: number, page: number, force = false): Promise<ArtistTagRecord[]> {
+  const key = `${query}|${limit}|${page}`;
+  if (!force) {
+    const cached = artistTagPageCache.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.promise;
+  }
+  if (artistTagPageCache.size >= 32) artistTagPageCache.clear();
+  const promise = fetchArtistTagsPage(query, limit, page);
+  artistTagPageCache.set(key, { expiresAt: Date.now() + ARTIST_PAGE_CACHE_TTL_MS, promise });
+  promise.catch(() => {
+    if (artistTagPageCache.get(key)?.promise === promise) artistTagPageCache.delete(key);
+  });
+  return promise;
+}
+
 /** A server-paged ranking over every active Danbooru artist tag. */
 export async function loadPopularArtistRanking(
   rawPage: unknown,
@@ -344,28 +363,53 @@ export async function loadPopularArtistRanking(
   rawQuery: unknown,
   rawForce: unknown,
 ): Promise<ArtistRankingSnapshot> {
+  const force = rawForce === true;
+  if (force) artistTagPageCache.clear();
   const requestedPage = Math.max(1, Math.floor(Number(rawPage) || 1));
   const pageSize = Math.max(1, Math.min(100, Math.floor(Number(rawPageSize) || 12)));
   const query = safeArtistQuery(rawQuery);
-  const count = await countActiveArtistTags(query, rawForce === true);
-  const pageCount = Math.max(1, Math.ceil(count.total / pageSize));
-  const page = Math.min(requestedPage, pageCount);
+  const cacheKey = query || "__all__";
+  const cachedCount = readArtistRankingCountCache()[cacheKey];
+  const hasFreshCount = !force && Boolean(cachedCount && Date.now() - cachedCount.savedAt < POPULAR_ARTIST_CACHE_MAX_AGE);
+
+  let count: { total: number; savedAt: number } | null = hasFreshCount ? cachedCount! : null;
+  // On first page load without a cached total, don't block the UI for ~10 sequential
+  // binary-search requests: return page 1 immediately and warm the exact count in background.
+  if (!count && !force && requestedPage === 1) {
+    if (!countRefreshInFlight.has(cacheKey)) {
+      countRefreshInFlight.add(cacheKey);
+      void countActiveArtistTags(query, false)
+        .catch(() => undefined)
+        .finally(() => countRefreshInFlight.delete(cacheKey));
+    }
+    if (cachedCount && cachedCount.total > 0) count = cachedCount;
+  } else if (!count) {
+    try {
+      count = await countActiveArtistTags(query, force);
+    } catch {
+      if (cachedCount && cachedCount.total > 0) count = cachedCount;
+    }
+  }
+
+  const page = count ? Math.min(requestedPage, Math.max(1, Math.ceil(count.total / pageSize))) : requestedPage;
   const offset = (page - 1) * pageSize;
   const apiPage = Math.floor(offset / DANBOORU_TAG_PAGE_SIZE) + 1;
   const offsetInApiPage = offset % DANBOORU_TAG_PAGE_SIZE;
-  const first = await fetchArtistTagsPage(query, DANBOORU_TAG_PAGE_SIZE, apiPage);
+  const first = await fetchArtistTagsPageCached(query, DANBOORU_TAG_PAGE_SIZE, apiPage, force);
   let window = first;
   if (offsetInApiPage + pageSize > first.length && apiPage < DANBOORU_MAX_NUMBERED_PAGE) {
-    window = [...first, ...await fetchArtistTagsPage(query, DANBOORU_TAG_PAGE_SIZE, apiPage + 1)];
+    window = [...first, ...await fetchArtistTagsPageCached(query, DANBOORU_TAG_PAGE_SIZE, apiPage + 1, force)];
   }
   const items = window.slice(offsetInApiPage, offsetInApiPage + pageSize);
+  const fallbackTotal = (apiPage - 1) * DANBOORU_TAG_PAGE_SIZE + window.length;
+  const total = count ? count.total : Math.max(offset + items.length, fallbackTotal);
   return {
     items,
-    savedAt: count.savedAt,
+    savedAt: count?.savedAt ?? Date.now(),
     page,
     pageSize,
-    total: count.total,
-    hasMore: offset + items.length < count.total,
+    total,
+    hasMore: count ? offset + items.length < count.total : window.length >= offsetInApiPage + pageSize,
     query,
   };
 }

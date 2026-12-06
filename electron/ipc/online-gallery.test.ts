@@ -123,3 +123,38 @@ it("loads and coalesces an allowed NAX chapter and rejects unknown collections b
  await expect(readNaxGallery("unknown",1)).rejects.toThrow("Unknown NAX collection");
  expect(axiosGet).toHaveBeenCalledTimes(1);
 });
+
+it("falls back Safebooru queries to Danbooru with rating:g when Safebooru returns HTTP 403", async () => {
+  const post = {
+    id: 99,
+    rating: "g",
+    preview_file_url: "https://cdn.donmai.us/180x180/safe.jpg",
+    large_file_url: "https://cdn.donmai.us/sample/safe.jpg",
+    file_url: "https://cdn.donmai.us/original/safe.jpg",
+    image_width: 832,
+    image_height: 1216,
+    tag_string: "1girl solo",
+    tag_string_artist: "demo_artist",
+    tag_string_character: "",
+    tag_string_copyright: "",
+    tag_string_general: "1girl solo",
+    tag_string_meta: "",
+    score: 5,
+    fav_count: 2,
+  };
+  axiosGet.mockImplementation(async (url: string) => {
+    if (url.startsWith("https://safebooru.donmai.us")) {
+      throw Object.assign(new Error("Request failed with status code 403"), { response: { status: 403 } });
+    }
+    if (url.includes("/counts/posts.json")) return { data: { counts: { posts: 10 } } };
+    return { data: [post] };
+  });
+
+  const page = await searchOnlineGallery({ source: "safebooru", page: 1, pageSize: 12, query: "1girl", safeOnly: false });
+  expect(page.items).toHaveLength(1);
+  expect(page.items[0].source).toBe("safebooru");
+  expect(axiosGet).toHaveBeenCalledWith(
+    "https://danbooru.donmai.us/posts.json",
+    expect.objectContaining({ params: expect.objectContaining({ tags: "1girl rating:g" }) }),
+  );
+});

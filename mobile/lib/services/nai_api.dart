@@ -369,17 +369,25 @@ class NaiApi {
       final outputs = <String>[];
       String? detected = _detectedSource(from);
       for (final query in plan.queries) {
-        final uri = Uri.https('translate.googleapis.com', '/translate_a/single', {
-          'client': 'gtx', 'sl': from, 'tl': resolvedTarget, 'dt': 't', 'q': query,
+        final uri = Uri.https('translate.google.com', '/translate_a/single', {
+          'client': 'at', 'sl': from, 'tl': resolvedTarget, 'dt': 't', 'q': query,
         });
+        const headers = {
+          'User-Agent':
+              'AndroidTranslate/5.3.0.RC02.130475354-53000263 5.1 phone TRANSLATE_OPM5_TEST_1',
+        };
         final response = await _withClient(settings, (client) async {
-          final first = await client.get(uri).timeout(const Duration(seconds: 8));
+          final first = await client
+              .get(uri, headers: headers)
+              .timeout(const Duration(seconds: 12));
           if (!const [500, 502, 503, 504].contains(first.statusCode)) {
             return first;
           }
           // Retry only the failing read-only segment, on the same proxy.
           await Future<void>.delayed(const Duration(milliseconds: 250));
-          return client.get(uri).timeout(const Duration(seconds: 8));
+          return client
+              .get(uri, headers: headers)
+              .timeout(const Duration(seconds: 12));
         }, scope: ProxyScope.translate);
         if (response.statusCode >= 400) {
           return AiTextResult(ok: false, message: 'Google Translate failed (HTTP ${response.statusCode})');

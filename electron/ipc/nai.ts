@@ -128,7 +128,7 @@ import {configuredMcpTagTools} from "../../src/mcp-tools";
 import { searchDanbooru } from "./danbooru-tags";
 import { logError, logInfo } from "./logger";
 import { zhForTag } from "../../src/prompt-data";
-import { proxyConfig, proxyConfigForUrl } from "./proxy";
+import { proxyConfig, proxyConfigForUrl, refreshSystemProxy } from "./proxy";
 import { injectDshImageAiSystemPrompt } from "./dsh-reverse-convert";
 import { selectedImageTaskPromptPreset } from "../../src/tavern/image-task-preset";
 import {
@@ -5733,6 +5733,9 @@ export async function translateText(
   if (!trimmed) return { ok: false, error: "没有可翻译的内容。" };
   sourceLanguage = normalizeTranslationSource(sourceLanguage);
   const settings = getSettings();
+  if (settings.proxyMode === "auto" && typeof refreshSystemProxy === "function") {
+    await refreshSystemProxy().catch(() => undefined);
+  }
   target = resolveTranslationTarget(target ?? settings.translateTargetLanguage, settings.language);
   if (settings.translateProvider === "baidu") {
     return baiduTranslate(
@@ -5778,8 +5781,12 @@ async function aiTranslate(
   ].join(" ");
   try {
     const base = apiUrl.replace(/\/+$/, "");
+    const endpoint = `${base}/chat/completions`;
+    const route = typeof proxyConfigForUrl === "function"
+      ? await proxyConfigForUrl("translate", endpoint, getSettings())
+      : proxyConfig("translate");
     const response = await axios.post(
-      `${base}/chat/completions`,
+      endpoint,
       {
         model,
         max_tokens: 2000,
@@ -5792,7 +5799,7 @@ async function aiTranslate(
       {
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
         timeout: 120_000,
-        ...proxyConfig("translate"),
+        ...route,
       },
     );
     const output = cleanPromptOutput(String(response.data?.choices?.[0]?.message?.content ?? "")).trim();
@@ -5825,11 +5832,14 @@ async function googleTranslate(
     let detected = normalizeTranslationSource(sourceLanguage);
     for (const query of plan.queries) {
       const options = {
-        params: { client: "gtx", sl: sourceLanguage, tl: target, dt: "t", q: query },
-        timeout: 8_000,
+        params: { client: "at", sl: sourceLanguage, tl: target, dt: "t", q: query },
+        headers: {
+          "User-Agent": "AndroidTranslate/5.3.0.RC02.130475354-53000263 5.1 phone TRANSLATE_OPM5_TEST_1",
+        },
+        timeout: 12_000,
         ...proxyConfig("translate"),
       };
-      const url = "https://translate.googleapis.com/translate_a/single";
+      const url = "https://translate.google.com/translate_a/single";
       const res = await axios.get(url, options).catch(async (error: unknown) => {
         const status = (error as { response?: { status?: number } } | null)?.response?.status;
         if (status === undefined || ![500, 502, 503, 504].includes(status)) throw error;
@@ -5873,18 +5883,36 @@ async function baiduTranslate(
     .update(appid + text + salt + secret)
     .digest("hex");
   try {
+    const baiduUrl = "https://fanyi-api.baidu.com/api/trans/vip/translate";
+    const route = typeof proxyConfigForUrl === "function"
+      ? await proxyConfigForUrl("translate", baiduUrl, getSettings())
+      : proxyConfig("translate");
     const res = await axios.get(
-      "https://fanyi-api.baidu.com/api/trans/vip/translate",
+      baiduUrl,
       {
         params: { q: text, from: sourceLanguage === "auto" ? "auto" : baiduTranslationTarget(sourceLanguage), to, appid, salt, sign },
-        timeout: 8_000,
-        ...proxyConfig("translate"),
+        timeout: 15_000,
+        ...route,
       },
     );
     if (res.data?.error_code) {
+      const code = String(res.data.error_code);
+      const hintMap: Record<string, string> = {
+        "52001": "请求超时，请重试。",
+        "52002": "百度翻译服务端系统错误，请稍后重试。",
+        "52003": "未授权用户，请检查 APP ID 是否正确或是否已开通通用翻译服务。",
+        "54001": "签名错误，请检查 APP ID 与密钥是否匹配。",
+        "54003": "访问频率受限，请降低频率或升级百度翻译服务版本。",
+        "54004": "账户余额不足，请前往百度翻译开放平台充值或切换为谷歌翻译。",
+        "54005": "长文本请求过于频繁，请稍后重试。",
+        "58000": "客户端 IP 非法，请检查百度翻译控制台的 IP 白名单设置。",
+      };
+      const hint = hintMap[code];
       return {
         ok: false,
-        error: `百度翻译失败：${res.data.error_code} ${res.data.error_msg ?? ""}`,
+        error: hint
+          ? `百度翻译失败（${code}）：${hint}`
+          : `百度翻译失败：${code} ${res.data.error_msg ?? ""}`,
       };
     }
     const out = (res.data?.trans_result ?? [])

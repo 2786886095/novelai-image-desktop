@@ -1,1 +1,227 @@
-.history-panel.quick-cards{display:flex;flex-direction:column;gap:10px;overflow:auto;padding:14px;min-height:0}.quick-cards header,.quick-cards article{display:flex;align-items:center;gap:8px;justify-content:space-between}.quick-cards fieldset{display:grid;gap:8px;min-width:0;border:1px solid var(--border);border-radius:10px}.quick-cards article>button:first-child{flex:1;text-align:start;padding:10px;min-width:0}.quick-cards article small,.quick-cards article strong{display:block;overflow-wrap:anywhere}.quick-cards button,.quick-rail-button{cursor:pointer}.quick-cards button:disabled{cursor:default}.quick-cards small{opacity:.8}.quick-cards label{display:flex;align-items:center;gap:6px}
+.history-panel.quick-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  padding: 14px;
+  min-height: 0;
+}
+
+.quick-cards header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.quick-cards header > strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.quick-cards-hint {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.quick-cards-error {
+  color: var(--danger, #dc2626);
+  font-size: 11.5px;
+}
+
+.quick-cards-new-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.quick-cards fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-canvas) 68%, var(--bg-panel));
+}
+
+.quick-cards fieldset legend {
+  padding: 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.quick-cards fieldset input[type="text"],
+.quick-cards fieldset input:not([type]) {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.quick-cards fieldset input:focus {
+  border-color: var(--accent);
+}
+
+.quick-cards-checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.quick-cards label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.quick-cards-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quick-cards-form-actions .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.quick-cards article {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.quick-card-apply {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: start;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.quick-card-apply:hover:not(:disabled),
+.quick-card-apply:focus-visible:not(:disabled) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-canvas));
+  outline: none;
+}
+
+.quick-card-apply:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.quick-card-apply strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.quick-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quick-card-default-badge {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.quick-card-builtin .quick-card-apply {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg-canvas));
+}
+
+.quick-card-apply small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.quick-card-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.quick-card-delete {
+  width: 30px;
+  flex: 0 0 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 15px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.quick-card-delete:hover,
+.quick-card-delete:focus-visible {
+  border-color: color-mix(in srgb, var(--danger, #dc2626) 50%, var(--border));
+  background: color-mix(in srgb, var(--danger, #dc2626) 10%, transparent);
+  color: var(--danger, #dc2626);
+  outline: none;
+}
+
+.history-title-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.quick-rail-button {
+  min-height: 26px !important;
+  padding: 2px 9px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  border-radius: 999px !important;
+  gap: 4px !important;
+}
+
+.history-restore-btn {
+  min-height: 28px !important;
+  padding: 3px 10px !important;
+  font-size: 11.5px !important;
+  white-space: nowrap;
+}
+
+.theme-dark .quick-card-apply {
+  background: rgba(31, 26, 52, 0.86);
+  border-color: rgba(196, 181, 253, 0.22);
+}
+
+.theme-dark .quick-cards fieldset {
+  background: rgba(19, 16, 33, 0.72);
+  border-color: rgba(196, 181, 253, 0.2);
+}

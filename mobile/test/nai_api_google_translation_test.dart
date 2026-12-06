@@ -23,7 +23,7 @@ class _LoopbackClient implements HttpClient {
   set idleTimeout(Duration value) => inner.idleTimeout = value;
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) {
-    if (url.host != 'translate.googleapis.com' || method != 'GET') {
+    if (url.host != 'translate.google.com' || method != 'GET') {
       throw StateError('Unexpected external request: $method $url');
     }
     return inner.openUrl(

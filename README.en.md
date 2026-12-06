@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Fixed translation and online gallery access with faster loading across desktop and mobile; upgraded the visual artist-string composer with expandable sub-artists, click-to-select wheel/swipe weight tuning, and one-click removal; unified desktop quick-preset UI with a built-in default initial settings card.
+
 When drawing artist strings, fixed tags keep their explicit weight. Random tags get a new weight when drawn; unweighted tags use the configured range in either mode.
 
 Desktop quick cards can apply selected artists, characters, references and image settings. Mobile batch backups store the original images separately and let you keep or replace an existing project on restore.

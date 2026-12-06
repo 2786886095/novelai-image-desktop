@@ -15,6 +15,7 @@ import '../i18n/style_library_text.dart';
 import '../ui/studio_dropdown.dart';
 import '../ui/zoomable_image.dart';
 import '../services/gallery_download.dart';
+import '../services/style_prompt_segments.dart';
 
 Future<bool> confirmStyleGroupDeletion(
   BuildContext context, {
@@ -412,10 +413,41 @@ class _StyleLibraryScreenState extends State<StyleLibraryScreen> {
                                                     widget.onApply?.call();
                                                   },
                                             child: Text(t['apply']!)),
-                                        TextButton(onPressed: busy || p.prompt.trim().isEmpty ? null : () {
-                                          state.applyStylePromptPreset(p, append: true);
-                                          widget.onApply?.call();
-                                        }, child: Text(t['appendStyle']!)),
+                                        Builder(builder: (context) {
+                                          final included = isPresetInStylePrompt(
+                                              state.params.stylePrompt,
+                                              p,
+                                              s.stylePromptPresets);
+                                          final ui = styleComposerCopy(s.language);
+                                          return TextButton(
+                                            style: included
+                                                ? TextButton.styleFrom(
+                                                    foregroundColor:
+                                                        Theme.of(context)
+                                                            .colorScheme
+                                                            .error)
+                                                : null,
+                                            onPressed: busy || p.prompt.trim().isEmpty
+                                                ? null
+                                                : () {
+                                                    if (included) {
+                                                      state.setParam((params) =>
+                                                          params.stylePrompt =
+                                                              removePresetFromStylePrompt(
+                                                                  params.stylePrompt,
+                                                                  p,
+                                                                  s.stylePromptPresets));
+                                                    } else {
+                                                      state.applyStylePromptPreset(p,
+                                                          append: true);
+                                                      widget.onApply?.call();
+                                                    }
+                                                  },
+                                            child: Text(included
+                                                ? ui.removeFromPrompt
+                                                : t['appendStyle']!),
+                                          );
+                                        }),
                                         IconButton(
                                             tooltip: t['moveUp'],
                                             onPressed: busy || i == 0

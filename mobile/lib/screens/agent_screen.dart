@@ -12,6 +12,7 @@ import '../agent/scene_bindings_ui.dart';
 import '../agent/image_ui.dart';
 import '../agent/style_tag_picker.dart';
 import '../agent/style_draw.dart';
+import '../ui/style_prompt_composer.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -3202,6 +3203,12 @@ class _AgentScreenState extends State<AgentScreen> {
                 ),
                 const SizedBox(height: 10),
                 _field(style, text['stylePrompt']!, lines: 4),
+                StylePromptComposer(
+                  value: style.text,
+                  presets: controller.app.settings.stylePromptPresets,
+                  language: controller.app.settings.language,
+                  onChanged: (next) => setDialogState(() => style.text = next),
+                ),
                 Wrap(spacing: 8, children: [
                   OutlinedButton.icon(
                       onPressed: () async {

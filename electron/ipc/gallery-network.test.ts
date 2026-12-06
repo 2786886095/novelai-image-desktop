@@ -50,3 +50,17 @@ it('caps image downloads at six, releases slots on failure, and does not block d
   while (releases.length) { releases.shift()!(); for (let i = 0; i < 20; i++) await Promise.resolve(); }
   expect((await Promise.all(tasks)).length).toBe(14); expect(peak).toBe(6);
 });
+
+it('retries transient TLS/socket disconnects once without retrying HTTP 4xx', async () => {
+  mocks.get
+    .mockRejectedValueOnce(new Error('Client network socket disconnected before secure TLS connection was established'))
+    .mockResolvedValueOnce({ data: 'recovered' });
+  const recovered = await galleryGet('https://nax.moe/?gallery=danbooru-artist-tags-v5', { timeout: 5000 });
+  expect(recovered.data).toBe('recovered');
+  expect(mocks.get).toHaveBeenCalledTimes(2);
+
+  mocks.get.mockReset();
+  mocks.get.mockRejectedValueOnce(Object.assign(new Error('HTTP 403'), { response: { status: 403 } }));
+  await expect(galleryGet('https://aitag.win/api/config', { timeout: 5000 })).rejects.toThrow('HTTP 403');
+  expect(mocks.get).toHaveBeenCalledTimes(1);
+});

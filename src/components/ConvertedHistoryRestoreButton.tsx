@@ -23,5 +23,5 @@ export function ConvertedHistoryRestoreButton({disabled=false,onRestored}: {disa
     } catch {useAppStore.getState().setToast(text.error);}
     finally {pending.current=false;setBusy(false);}
   }
-  return <Button type="button" disabled={disabled} loading={busy} aria-busy={busy} title={text.confirm} onClick={()=>void restore()}>{busy?text.busy:text.restore}</Button>;
+  return <Button type="button" variant="secondary" className="history-restore-btn" disabled={disabled} loading={busy} aria-busy={busy} title={text.confirm} onClick={()=>void restore()}>{busy?text.busy:text.restore}</Button>;
 }

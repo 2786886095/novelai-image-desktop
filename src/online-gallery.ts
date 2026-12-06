@@ -30,7 +30,7 @@ export const ONLINE_GALLERY_SOURCES: readonly OnlineGallerySourceInfo[] = [
   {
     id: "artist-ranking",
     label: "画师排行榜",
-    siteUrl: "https://danbooru.donmai.us/artists",
+    siteUrl: "https://danbooru.donmai.us/posts",
     supportsPromptSearch: false,
     supportsCollections: false,
   },

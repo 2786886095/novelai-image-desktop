@@ -15,6 +15,8 @@ import 'style_library_screen.dart';
 import 'compatible_images.dart';
 import '../models/style_library.dart';
 import '../i18n/style_library_text.dart';
+import '../services/style_prompt_segments.dart';
+import '../ui/style_prompt_composer.dart';
 import 'dart:convert';
 import '../services/vibe_file.dart';
 import '../ui/studio_dropdown.dart';
@@ -2069,16 +2071,65 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
             Widget presetTile(StylePromptPreset preset) {
               final selected =
                   preset.prompt.trim() == state.params.stylePrompt.trim();
+              final included = isPresetInStylePrompt(
+                  state.params.stylePrompt, preset, state.settings.stylePromptPresets);
+              final composerUi = styleComposerCopy(state.settings.language);
+              final coverPath = preset.previewImages.isNotEmpty
+                  ? preset.previewImages[preset.coverIndex >= 0 ? preset.coverIndex : 0].filePath
+                  : '';
               return ListTile(
                 minTileHeight: 54,
-                contentPadding: const EdgeInsets.only(left: 20, right: 4),
-                leading: Icon(
-                  selected ? Icons.check_circle : Icons.palette_outlined,
-                  color:
-                      selected ? Theme.of(context).colorScheme.primary : null,
-                ),
-                title: Text(preset.name,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                contentPadding: const EdgeInsets.only(left: 16, right: 4),
+                tileColor: included
+                    ? Theme.of(context)
+                        .colorScheme
+                        .primaryContainer
+                        .withOpacity(0.22)
+                    : null,
+                leading: coverPath.isNotEmpty && File(coverPath).existsSync()
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: Image.file(
+                          File(coverPath),
+                          width: 34,
+                          height: 34,
+                          fit: BoxFit.cover,
+                        ),
+                      )
+                    : Icon(
+                        selected || included
+                            ? Icons.check_circle
+                            : Icons.palette_outlined,
+                        color: selected || included
+                            ? Theme.of(context).colorScheme.primary
+                            : null,
+                      ),
+                title: Row(children: [
+                  Expanded(
+                    child: Text(preset.name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                  ),
+                  if (included)
+                    Container(
+                      margin: const EdgeInsets.only(left: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .primary
+                            .withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        composerUi.addedBadge,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              fontSize: 10,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                      ),
+                    ),
+                ]),
                 subtitle: Text(preset.prompt,
                     maxLines: 1, overflow: TextOverflow.ellipsis),
                 onTap: () {
@@ -2088,11 +2139,33 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                   TextButton(
                     key: ValueKey('append-style-${preset.id}'),
-                    onPressed: preset.prompt.trim().isEmpty ? null : () {
-                      state.applyStylePromptPreset(preset, append: true);
-                      setSheetState(() {});
-                    },
-                    child: Text(copy['append']!, semanticsLabel: copy['appendStyle']),
+                    style: included
+                        ? TextButton.styleFrom(
+                            foregroundColor:
+                                Theme.of(context).colorScheme.error)
+                        : null,
+                    onPressed: preset.prompt.trim().isEmpty
+                        ? null
+                        : () {
+                            if (included) {
+                              final next = removePresetFromStylePrompt(
+                                state.params.stylePrompt,
+                                preset,
+                                state.settings.stylePromptPresets,
+                              );
+                              state.setParam((p) => p.stylePrompt = next);
+                            } else {
+                              state.applyStylePromptPreset(preset,
+                                  append: true);
+                            }
+                            setSheetState(() {});
+                          },
+                    child: Text(
+                      included ? composerUi.removeFromPrompt : copy['append']!,
+                      semanticsLabel: included
+                          ? composerUi.removeFromPrompt
+                          : copy['appendStyle'],
+                    ),
                   ),
                   PopupMenuButton<String>(
                   popUpAnimationStyle: MediaQuery.disableAnimationsOf(context)
@@ -2197,8 +2270,23 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                       ),
                     ),
                     if (state.params.stylePrompt.isNotEmpty)
-                      Padding(padding: const EdgeInsets.symmetric(horizontal: 18),
-                        child: Text(state.params.stylePrompt, maxLines: 2, overflow: TextOverflow.ellipsis)),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 160),
+                          child: SingleChildScrollView(
+                            child: StylePromptComposer(
+                              value: state.params.stylePrompt,
+                              presets: state.settings.stylePromptPresets,
+                              language: state.settings.language,
+                              onChanged: (next) {
+                                state.setParam((p) => p.stylePrompt = next);
+                                setSheetState(() {});
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
                     const Padding(
                         padding: EdgeInsets.symmetric(horizontal: 16),
                         child: StyleSortPicker()),
@@ -2323,6 +2411,14 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
         .where(
             (preset) => preset.prompt.trim() == state.params.stylePrompt.trim())
         .firstOrNull;
+    final segments = parseStylePromptSegments(
+        state.params.stylePrompt, state.settings.stylePromptPresets);
+    final composerUi = styleComposerCopy(state.settings.language);
+    final triggerSummary = selected != null
+        ? '${selected.name} · ${selected.group == 'Default' ? labels.defaultGroup : selected.group}'
+        : segments.isNotEmpty
+            ? '${segments.take(2).map((s) => s.label).join(' + ')}${segments.length > 2 ? ' (+${segments.length - 2})' : ''}'
+            : text.chooseStylePreset;
     final messenger = ScaffoldMessenger.of(context);
 
     return Card(
@@ -2337,9 +2433,38 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                   child: Text(text.stylePresets,
                       style: const TextStyle(fontWeight: FontWeight.bold)),
                 ),
+                if (segments.isNotEmpty) ...[
+                  Text(
+                    segments.any((s) => s.preset != null || s.children.length > 1)
+                        ? composerUi.segmentCount
+                            .replaceAll('{count}', '${segments.length}')
+                        : composerUi.artistCount
+                            .replaceAll('{count}', '${segments.length}'),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: Theme.of(context).colorScheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                    onPressed: () =>
+                        state.setParam((params) => params.stylePrompt = ''),
+                    child: Text(composerUi.clearAll),
+                  ),
+                ],
                 Text('${state.settings.stylePromptPresets.length}',
                     style: Theme.of(context).textTheme.labelMedium),
               ],
+            ),
+            StylePromptComposer(
+              value: state.params.stylePrompt,
+              presets: state.settings.stylePromptPresets,
+              language: state.settings.language,
+              onChanged: (next) =>
+                  state.setParam((params) => params.stylePrompt = next),
             ),
             const SizedBox(height: 8),
             InkWell(
@@ -2358,9 +2483,7 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                     const SizedBox(width: 9),
                     Expanded(
                       child: Text(
-                        selected == null
-                            ? text.chooseStylePreset
-                            : '${selected.name} · ${selected.group == 'Default' ? labels.defaultGroup : selected.group}',
+                        triggerSummary,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),

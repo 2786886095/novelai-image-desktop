@@ -477,7 +477,7 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   final query = TextEditingController();
   final scrollController = ScrollController();
   late OnlineGallerySource source =
-      widget.initialSource ?? OnlineGallerySource.aitag;
+      widget.initialSource ?? OnlineGallerySource.danbooru;
   OnlineGalleryPage? result;
   bool loading = false;
   bool safeOnly = true;

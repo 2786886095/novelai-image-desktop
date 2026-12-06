@@ -1,4 +1,5 @@
 import {appendStylePrompt} from "./tavern/style-draw";
+import {isPresetInStylePrompt, removePresetFromStylePrompt, styleComposerCopy} from "./style-prompt-segments";
 import { pageUi } from "./desktop-page-ui";
 import {confirmAction} from './components/confirm';
 import {FilePicker} from './components/FilePicker';
@@ -25,7 +26,7 @@ export function GallerySaveStyleButton({name,prompt,images}:{name:string;prompt:
  return <><Button disabled={busy||!prompt.trim()} onClick={async()=>{setBusy(true);setError('');try{await saveGalleryStyle(name,prompt,images);useAppStore.getState().setToast(t.saved);}catch(e){setError(String(e));}finally{setBusy(false);}}}>{busy?'…':t.saveStyle}</Button>{error&&<span role="alert">{error}</span>}</>;
 }
 export default function StyleLibrary(){
- const settings=useAppStore(s=>s.settings),t=styleText(settings?.language),items=settings?.stylePromptPresets??[];
+ const settings=useAppStore(s=>s.settings),currentStylePrompt=useAppStore(s=>s.params.stylePrompt),t=styleText(settings?.language),composerUi=styleComposerCopy(settings?.language),items=settings?.stylePromptPresets??[];
  const [query,setQuery]=useState(''),[group,setGroup]=useState(''),[draft,setDraft]=useState<StylePromptPreset|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [batch,setBatch]=useState(false),[lines,setLines]=useState(''),[files,setFiles]=useState<File[]>([]),[match,setMatch]=useState('none');
  const [drag,setDrag]=useState(''),[over,setOver]=useState(''),[preview,setPreview]=useState<{preset:StylePromptPreset;index:number}|null>(null),[groupName,setGroupName]=useState('');
@@ -55,6 +56,11 @@ export default function StyleLibrary(){
  async function cancel(){if(draft){const original=items.find(p=>p.id===draft.id);for(const im of draft.previewImages??[])if(!original?.previewImages?.some(x=>x.id===im.id))await window.naiDesktop.deleteStylePromptPresetImage(draft.id,im.id);}setDraft(null);setBatch(false);}
  async function apply(p:StylePromptPreset,append=false){
   const s=useAppStore.getState();
+  if(append && isPresetInStylePrompt(s.params.stylePrompt,p,items)){
+   s.setParam('stylePrompt',removePresetFromStylePrompt(s.params.stylePrompt,p,items));
+   s.setToast(composerUi.removedToast.replace('{name}',p.name));
+   return;
+  }
   s.setParam('stylePrompt',append?appendStylePrompt(s.params.stylePrompt,p.prompt):p.prompt);
   if(!append)s.setActiveTab('generate');
   await countStyleUse(p.id);
@@ -82,7 +88,7 @@ export default function StyleLibrary(){
  {!draft&&!batch&&<div className="style-library-list">{visible.length===0&&<div className="style-library-empty"><p>{query||group?pageUi(settings?.language).noMatch:t.empty}</p>{query||group?<Button onClick={()=>{setQuery("");setGroup("");}}>{pageUi(settings?.language).reset}</Button>:<Button onClick={()=>edit(fresh())}>{t.new}</Button>}</div>}{visible.map((p,i)=><article key={p.id} className={`style-library-card ${drag===p.id?'is-dragging':''} ${over===p.id?'is-drop-target':''}`} onDragOver={e=>{if(drag){e.preventDefault();setOver(p.id);}}} onDrop={e=>{e.preventDefault();if(drag)void run(()=>reorder(drag,p.id));setDrag('');setOver('');}}>
  <button className="style-library-handle" aria-label={`${t.drag}: ${p.name}`} draggable={!busy} onDragStart={e=>{setDrag(p.id);e.dataTransfer.setData('text/plain',p.id);e.dataTransfer.effectAllowed='move';e.dataTransfer.setDragImage(e.currentTarget.parentElement!,20,20);}} onDragEnd={()=>{setDrag('');setOver('');}}><span aria-hidden="true">≡</span></button>
  <div className="style-library-preview-group" role="group" aria-label={`${t.images}: ${p.name}`}><div className="style-library-preview-grid">{p.previewImages?.length?<button aria-label={`${t.images}: ${p.name} · ${styleCoverIndex(p)+1}/${p.previewImages.length}`} onClick={()=>setPreview({preset:p,index:styleCoverIndex(p)})}><img src={p.previewImages[styleCoverIndex(p)].fileUrl} alt={p.previewImages[styleCoverIndex(p)].name} loading="lazy"/></button>:<span className="style-library-empty-preview"><Icon name="images"/></span>}</div>{!!p.previewImages?.length&&<small>{t.images} · {p.previewImages.length}</small>}</div><div className="style-library-info"><h3>{p.name}</h3><small>{p.group} · {t.rating} {p.rating??0}/5 · {t.uses} {p.usageCount??0}</small><p>{p.prompt}</p></div>
- <div className="style-library-actions"><Button disabled={busy} onClick={()=>edit(p)}>{t.edit}</Button><Button disabled={busy} onClick={()=>void run(()=>apply(p))}>{t.apply}</Button><Button disabled={busy} onClick={()=>void run(()=>apply(p,true))}>{t.appendStyle}</Button><Button aria-label={`${t.moveUp}: ${p.name}`} disabled={busy||i===0} onClick={()=>void run(()=>reorder(p.id,visible[i-1].id))}>↑</Button><Button aria-label={`${t.moveDown}: ${p.name}`} disabled={busy||i===visible.length-1} onClick={()=>void run(()=>reorder(p.id,visible[i+1].id))}>↓</Button><Button variant="danger" disabled={busy} onClick={async()=>{if(await confirmAction(t.confirmDelete,t.delete))void run(async()=>{await changeStyles(all=>all.filter(x=>x.id!==p.id));await window.naiDesktop.deleteStylePromptPresetImages(p.id);});}}>{t.delete}</Button></div></article>)}</div>}
+ <div className="style-library-actions"><Button disabled={busy} onClick={()=>edit(p)}>{t.edit}</Button><Button disabled={busy} onClick={()=>void run(()=>apply(p))}>{t.apply}</Button><Button variant={isPresetInStylePrompt(currentStylePrompt,p,items)?'danger':undefined} disabled={busy} onClick={()=>void run(()=>apply(p,true))}>{isPresetInStylePrompt(currentStylePrompt,p,items)?composerUi.removeFromPrompt:t.appendStyle}</Button><Button aria-label={`${t.moveUp}: ${p.name}`} disabled={busy||i===0} onClick={()=>void run(()=>reorder(p.id,visible[i-1].id))}>↑</Button><Button aria-label={`${t.moveDown}: ${p.name}`} disabled={busy||i===visible.length-1} onClick={()=>void run(()=>reorder(p.id,visible[i+1].id))}>↓</Button><Button variant="danger" disabled={busy} onClick={async()=>{if(await confirmAction(t.confirmDelete,t.delete))void run(async()=>{await changeStyles(all=>all.filter(x=>x.id!==p.id));await window.naiDesktop.deleteStylePromptPresetImages(p.id);});}}>{t.delete}</Button></div></article>)}</div>}
  {preview&&<div className="style-image-lightbox" role="dialog" aria-modal="true" onClick={e=>{if(e.target===e.currentTarget)setPreview(null);}}><button aria-label={t.close} onClick={()=>setPreview(null)}>×</button><PreviewImageViewer images={preview.preset.previewImages!.map(im=>({src:im.fileUrl,alt:im.name}))} index={preview.index} onIndex={index=>setPreview({...preview,index})} onBackgroundClick={()=>setPreview(null)}/></div>}
  </main>;
 }

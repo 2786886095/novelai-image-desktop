@@ -1,11 +1,29 @@
+import http from 'node:http';
+import https from 'node:https';
 import axios, { type AxiosRequestConfig } from 'axios';
 import { proxyConfigForUrl } from './proxy';
 import { getSettings } from './store';
+
+// Shared keep-alive agents avoid repeated TLS handshakes across gallery thumbnails and pages.
+const directHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 16, keepAliveMsecs: 15_000 });
+const directHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 16, keepAliveMsecs: 15_000 });
+
+function isTransientGalleryError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const failure = error as { code?: string; message?: string; response?: { status?: number } };
+  if (failure.response?.status !== undefined) return false;
+  if (['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ERR_NETWORK', 'EPIPE', 'ECONNABORTED', 'ENOTFOUND'].includes(failure.code ?? '')) {
+    return true;
+  }
+  const message = String(failure.message ?? '');
+  return /socket disconnected before secure TLS|socket hang up|ECONNRESET|TLS connection/i.test(message);
+}
 
 /** Public gallery GETs must resolve PAC for their own host, not GitHub/update. */
 export async function galleryGet<T = unknown>(url: string, options: AxiosRequestConfig = {}) {
   const controller = new AbortController();
   const timeout = Number(options.timeout) > 0 ? Number(options.timeout) : 30_000;
+  const deadline = Date.now() + timeout;
   const abort = () => controller.abort();
   options.signal?.addEventListener?.('abort', abort);
   if (options.signal?.aborted) abort();
@@ -13,7 +31,23 @@ export async function galleryGet<T = unknown>(url: string, options: AxiosRequest
   try {
     const route = await abortableGalleryWork(proxyConfigForUrl('update', url, getSettings()), controller.signal);
     controller.signal.throwIfAborted();
-    return await abortableGalleryWork(axios.get<T>(url, { ...options, ...route, signal: controller.signal, timeout }), controller.signal);
+    const keepAliveAgents = !('httpAgent' in route) && !('httpsAgent' in route)
+      ? { httpAgent: directHttpAgent, httpsAgent: directHttpsAgent }
+      : {};
+    for (let attempt = 0; ; attempt += 1) {
+      const remaining = Math.max(1, deadline - Date.now());
+      try {
+        return await abortableGalleryWork(
+          axios.get<T>(url, { ...keepAliveAgents, ...options, ...route, signal: controller.signal, timeout: remaining }),
+          controller.signal,
+        );
+      } catch (error) {
+        if (attempt >= 2 || controller.signal.aborted || !isTransientGalleryError(error) || deadline - Date.now() <= 400) {
+          throw error;
+        }
+        await abortableGalleryWork(new Promise<void>((resolve) => setTimeout(resolve, 250 * (attempt + 1))), controller.signal);
+      }
+    }
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener?.('abort', abort);

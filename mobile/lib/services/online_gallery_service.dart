@@ -49,7 +49,7 @@ extension OnlineGallerySourceInfo on OnlineGallerySource {
   String get siteUrl => switch (this) {
         OnlineGallerySource.aitag => 'https://aitag.win',
         OnlineGallerySource.artistRanking =>
-          'https://danbooru.donmai.us/artists',
+          'https://danbooru.donmai.us/posts',
         OnlineGallerySource.safebooru => 'https://safebooru.donmai.us',
         OnlineGallerySource.danbooru => 'https://danbooru.donmai.us',
         OnlineGallerySource.gelbooru => 'https://gelbooru.com',
@@ -435,35 +435,53 @@ class OnlineGalleryService {
     };
   }
 
+  DateTime? _safebooruFallbackUntil;
+
   Future<OnlineGalleryPage> _searchDonmai(
     OnlineGallerySource source,
     int page,
     String query,
     bool safeOnly,
   ) async {
-    final base = source == OnlineGallerySource.safebooru
+    final now = clock();
+    final preferFallback = source == OnlineGallerySource.safebooru &&
+        _safebooruFallbackUntil != null &&
+        _safebooruFallbackUntil!.isAfter(now);
+    final primaryBase = source == OnlineGallerySource.safebooru && !preferFallback
         ? 'https://safebooru.donmai.us'
         : 'https://danbooru.donmai.us';
-    final tags = [query, if (safeOnly) 'rating:g']
+    final effectiveSafeOnly =
+        source == OnlineGallerySource.safebooru ? true : safeOnly;
+    final tags = [query, if (effectiveSafeOnly) 'rating:g']
         .where((item) => item.isNotEmpty)
         .join(' ');
-    final uri = Uri.parse('$base/posts.json').replace(queryParameters: {
-      'tags': tags,
-      'limit': '$_pageSize',
-      'page': '$page',
-    });
-    final decoded = await _getJson(uri, base);
-    final raw = _list(decoded);
-    final items = raw
-        .map((item) => _parseDonmai(item, source))
-        .where((item) => item.id.isNotEmpty && item.cover.previewUrl.isNotEmpty)
-        .toList();
-    return OnlineGalleryPage(
-      source: source,
-      page: page,
-      items: items,
-      hasMore: raw.isNotEmpty,
-    );
+    Future<OnlineGalleryPage> loadFrom(String base) async {
+      final uri = Uri.parse('$base/posts.json').replace(queryParameters: {
+        'tags': tags,
+        'limit': '$_pageSize',
+        'page': '$page',
+      });
+      final decoded = await _getJson(uri, base);
+      final raw = _list(decoded);
+      final items = raw
+          .map((item) => _parseDonmai(item, source))
+          .where((item) => item.id.isNotEmpty && item.cover.previewUrl.isNotEmpty)
+          .toList();
+      return OnlineGalleryPage(
+        source: source,
+        page: page,
+        items: items,
+        hasMore: raw.isNotEmpty,
+      );
+    }
+
+    try {
+      return await loadFrom(primaryBase);
+    } catch (_) {
+      if (source != OnlineGallerySource.safebooru || preferFallback) rethrow;
+      _safebooruFallbackUntil = clock().add(const Duration(minutes: 10));
+      return await loadFrom('https://danbooru.donmai.us');
+    }
   }
 
   OnlineGalleryItem _parseDonmai(Object? value, OnlineGallerySource source) {
@@ -995,19 +1013,33 @@ class OnlineGalleryService {
   }
 
   Future<OnlineGalleryDetail> _donmaiDetail(OnlineGalleryItem item) async {
-    final base = item.source == OnlineGallerySource.safebooru
+    final now = clock();
+    final preferFallback = item.source == OnlineGallerySource.safebooru &&
+        _safebooruFallbackUntil != null &&
+        _safebooruFallbackUntil!.isAfter(now);
+    final primaryBase = item.source == OnlineGallerySource.safebooru && !preferFallback
         ? 'https://safebooru.donmai.us'
         : 'https://danbooru.donmai.us';
-    final decoded = await _getJson(
-        Uri.parse('$base/posts/${Uri.encodeComponent(item.id)}.json'), base);
-    final parsed = _parseDonmai(decoded, item.source);
-    return OnlineGalleryDetail(
-      item: parsed,
-      media: [parsed.cover],
-      prompt: parsed.prompt,
-      negativePrompt: '',
-      metadata: _map(decoded),
-    );
+    Future<OnlineGalleryDetail> loadFrom(String base) async {
+      final decoded = await _getJson(
+          Uri.parse('$base/posts/${Uri.encodeComponent(item.id)}.json'), base);
+      final parsed = _parseDonmai(decoded, item.source);
+      return OnlineGalleryDetail(
+        item: parsed,
+        media: [parsed.cover],
+        prompt: parsed.prompt,
+        negativePrompt: '',
+        metadata: _map(decoded),
+      );
+    }
+
+    try {
+      return await loadFrom(primaryBase);
+    } catch (_) {
+      if (item.source != OnlineGallerySource.safebooru || preferFallback) rethrow;
+      _safebooruFallbackUntil = clock().add(const Duration(minutes: 10));
+      return await loadFrom('https://danbooru.donmai.us');
+    }
   }
 
   Future<OnlineGalleryDetail> _gelbooruDetail(OnlineGalleryItem item) async {

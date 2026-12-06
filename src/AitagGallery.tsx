@@ -452,7 +452,41 @@ function loadGallerySource(): OnlineGallerySourceId {
   const stored = localStorage.getItem(ONLINE_GALLERY_SOURCE_KEY);
   return ONLINE_GALLERY_SOURCES.some((source) => source.id === stored)
     ? stored as OnlineGallerySourceId
-    : "aitag";
+    : "nax";
+}
+
+function galleryFallbackSources(current: OnlineGallerySourceId): OnlineGallerySourceId[] {
+  const candidates: OnlineGallerySourceId[] = ["nax", "danbooru", "safebooru", "quicktag", "artist-ranking"];
+  return candidates.filter((id) => id !== current).slice(0, 3);
+}
+
+function externalSourceFailureMessage(
+  source: Exclude<OnlineGallerySourceId, "aitag" | "artist-ranking" | "nax">,
+  message: string,
+  language: ReturnType<typeof normalizeAppLanguage>,
+  text: GalleryText,
+) {
+  if (/hidden by.*all-ages/i.test(message)) return quickTagLabels[language].filterBlocked;
+  if (source === "gelbooru" && /401|unauthorized|credentials|GELBOORU/i.test(message)) return text.invalidCredentials;
+  if (/status code 429|\b429\b/i.test(message)) {
+    return ({
+      "zh-CN": "该来源请求过于频繁（HTTP 429），请稍后重试，或切换其他可用画廊来源。",
+      "zh-TW": "此來源請求過於頻繁（HTTP 429），請稍後重試，或切換其他可用畫廊來源。",
+      "en-US": "This source rate-limited requests (HTTP 429). Retry later or switch to another gallery source.",
+      "ja-JP": "このソースのリクエストが制限されています（HTTP 429）。時間をおいて再試行するか、別のソースへ切り替えてください。",
+      "ko-KR": "이 소스에서 요청 제한이 발생했습니다(HTTP 429). 잠시 후 다시 시도하거나 다른 소스로 전환하세요.",
+    })[language];
+  }
+  if (/status code 403|\b403\b|cloudflare|just a moment/i.test(message)) {
+    return ({
+      "zh-CN": "该来源网站启用了 Cloudflare 防护（HTTP 403），无法直接读取接口。可点击“打开来源网站”在浏览器查看，或切换其他可用来源。",
+      "zh-TW": "此來源網站啟用了 Cloudflare 防護（HTTP 403），無法直接讀取介面。可點擊「開啟來源網站」於瀏覽器查看，或切換其他可用來源。",
+      "en-US": "This source is protected by Cloudflare (HTTP 403) and blocks direct API access. Open it in your browser or switch to another source.",
+      "ja-JP": "このソースは Cloudflare 保護（HTTP 403）により直接取得できません。ブラウザーで開くか、別のソースへ切り替えてください。",
+      "ko-KR": "이 소스는 Cloudflare 보호(HTTP 403)로 인해 직접 조회할 수 없습니다. 브라우저에서 열거나 다른 소스로 전환하세요.",
+    })[language];
+  }
+  return text.sourceFailed;
 }
 
 function GallerySourcePicker({
@@ -677,7 +711,7 @@ function ArtistRankingGallery({
         <div className="aitag-header-actions">
           <span className="artist-ranking-updated">{text.updated}: {updatedAt ? new Date(updatedAt).toLocaleString() : text.neverUpdated}</span>
           <button type="button" className="btn secondary" disabled={loading} onClick={() => void load(true, page, pageSize, query)}>{text.manualUpdate}</button>
-          <button type="button" className="btn secondary" onClick={() => void window.naiDesktop.openExternal("https://danbooru.donmai.us/artists")}>{text.openDanbooru}</button>
+          <button type="button" className="btn secondary" onClick={() => void window.naiDesktop.openExternal("https://danbooru.donmai.us/posts")}>{text.openDanbooru}</button>
         </div>
       </header>
       <section className="artist-ranking-toolbar">
@@ -1000,9 +1034,7 @@ function ExternalGallery({
     } catch (reason) {
       if (sequence !== requestSequence.current) return;
       const message = String(reason ?? "");
-      setError(/hidden by.*all-ages/i.test(message) ? quickTagLabels[normalizeAppLanguage(language)].filterBlocked : source === "gelbooru" && /401|403|unauthorized|credentials|GELBOORU/i.test(message)
-        ? text.invalidCredentials
-        : text.sourceFailed);
+      setError(externalSourceFailureMessage(source, message, normalizeAppLanguage(language), text));
     } finally {
       if (sequence === requestSequence.current) {
         setPendingPage(null);
@@ -1232,7 +1264,18 @@ function ExternalGallery({
         </div>
       </section>
       {loading && result.items.length === 0 ? <div className="aitag-state">{formatText(text.loadingSource, { source: info.label })}</div> : null}
-      {error ? <div className="aitag-state error"><span>{error}</span><button type="button" className="btn secondary" onClick={() => void search(result.page)}>{text.retry}</button></div> : null}
+      {error ? <div className="aitag-state error">
+        <span>{error}</span>
+        <div className="online-gallery-error-actions">
+          <button type="button" className="btn secondary" onClick={() => void search(result.page)}>{text.retry}</button>
+          <button type="button" className="btn secondary" onClick={() => void window.naiDesktop.openExternal(info.siteUrl)}>{text.openSourceSite}</button>
+          {galleryFallbackSources(source).map((fallbackId) => (
+            <button key={fallbackId} type="button" className="btn secondary" onClick={() => onSourceChange(fallbackId)}>
+              {localizedGallerySourceLabel(fallbackId, text)}
+            </button>
+          ))}
+        </div>
+      </div> : null}
       {!loading && !error && result.items.length === 0 ? <div className="aitag-state">{text.empty}</div> : null}
       {result.items.length > 0 ? (
         <section className="aitag-work-grid online-gallery-work-grid">
@@ -1438,7 +1481,10 @@ function NaxGallery({sourcePicker,language,text}:{
         <h2>{NAX_ATTRIBUTION.name}</h2>
         <p>{description}</p>
       </div>
-      {sourcePicker}
+      <div className="aitag-header-actions">
+        {sourcePicker}
+        <button type="button" className="btn secondary" onClick={() => void window.naiDesktop.openExternal(NAX_ATTRIBUTION.url)}>{text.openSourceSite}</button>
+      </div>
     </header>
     {!row ? <section className="aitag-search-panel nax-collections" aria-labelledby="nax-collections-title">
       <div className="nax-collections-toolbar">
@@ -1452,6 +1498,7 @@ function NaxGallery({sourcePicker,language,text}:{
         {rows.map(row => {
           const [title,detail] = naxExperimentCopy(row.id,language);
           return <li key={row.id}><button className="nax-collection-entry" type="button" data-nax-collection={row.id}
+            onPointerEnter={() => { void window.naiDesktop.readNaxGallery(row.id, 1).catch(() => undefined); }}
             onClick={() => {setChapter(1);setPage(1);setCollection(row.id);}}>
             <span className="nax-entry-copy"><strong>{title}</strong><span>{detail}</span></span>
             <Icon name="chevronRight" aria-hidden="true"/>
@@ -1468,7 +1515,7 @@ function NaxGallery({sourcePicker,language,text}:{
         options={chapters.map(item=>({value:String(item.page),label:item.label||String(item.page)}))}
         onChange={value=>{setChapter(Number(value));setPage(1);setZoom(null);}}/>}
       {loaded?.key!==key ? <p role="status">{formatText(text.loadingSource,{source:"NAX"})}</p>
-       : !album ? <div role="alert"><p>{error}</p><button className="btn secondary" type="button" onClick={()=>setRetry(n=>n+1)}>{language==="zh-CN"?"重试":language==="zh-TW"?"重試":language==="ja-JP"?"再試行":language==="ko-KR"?"재시도":"Retry"}</button></div>
+       : !album ? <div role="alert" className="aitag-state error"><span>{error}</span><div className="online-gallery-error-actions"><button className="btn secondary" type="button" onClick={()=>setRetry(n=>n+1)}>{language==="zh-CN"?"重试":language==="zh-TW"?"重試":language==="ja-JP"?"再試行":language==="ko-KR"?"재시도":"Retry"}</button><button className="btn secondary" type="button" onClick={()=>void window.naiDesktop.openExternal(row.url)}>{text.openSourceSite}</button></div></div>
        : <>
         <ul className="nax-image-grid" aria-label={view}>
           {items.map((item,i)=><NaxAlbumImageCard key={item.url} item={item} language={language} text={text}
@@ -1930,7 +1977,18 @@ export default function AitagGallery({ onBack }: { onBack?: () => void }) {
         <button type="button" className="btn secondary" disabled={configLoading} onClick={() => void reloadConfig()}>{configLoading ? text.loading : text.retry}</button>
       </div> : null}
       {(loading && result.items.length === 0) || detailLoading ? <div className="aitag-state">{text.loading}</div> : null}
-      {error ? <div className="aitag-state error"><span role="alert">{formatAitagFailure(error, language)}</span><button type="button" className="btn secondary" onClick={() => void refresh()}>{text.retry}</button></div> : null}
+      {error ? <div className="aitag-state error">
+        <span role="alert">{formatAitagFailure(error, language)}</span>
+        <div className="online-gallery-error-actions">
+          <button type="button" className="btn secondary" onClick={() => void refresh()}>{text.retry}</button>
+          <button type="button" className="btn secondary" onClick={() => void window.naiDesktop.openExternal(AITAG_SITE_URL)}>{text.source}</button>
+          {galleryFallbackSources("aitag").map((fallbackId) => (
+            <button key={fallbackId} type="button" className="btn secondary" onClick={() => setGallerySource(fallbackId)}>
+              {localizedGallerySourceLabel(fallbackId, text)}
+            </button>
+          ))}
+        </div>
+      </div> : null}
       {!loading && !error && result.items.length === 0 ? <div className="aitag-state">{text.empty}</div> : null}
       {result.items.length > 0 ? (
         <section className="aitag-work-grid">
