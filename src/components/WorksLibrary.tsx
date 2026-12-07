@@ -49,7 +49,7 @@ export function WorksLibrary({active = true}: {active?: boolean}) {
       knownIds.current = present;
       if(removed.length)useAppStore.getState().forgetHistoryItems(removed);
       setItems(all); setGroups(collections);
-      setSelection(old=>new Set([...old].filter(id=>all.some(item=>item.id===id))));
+      setSelection(old=>new Set([...old].filter(id=>present.has(id))));
     } catch(e) { if (token===revision.current) setError(e instanceof Error ? e.message : t.error); }
     finally { if (token===revision.current) setLoading(false); }
   },[t]);
@@ -62,18 +62,35 @@ export function WorksLibrary({active = true}: {active?: boolean}) {
       clearTimeout(timer); timer=setTimeout(()=>void refresh(),200);
     });
     // A cached thumbnail will not emit a new image error after an Explorer
-    // deletion. Check on return to the app and periodically while this page is active.
-    const check = ()=>{if(!busyRef.current && !document.hidden)void refresh(true);};
-    const interval = setInterval(check,10_000);
-    window.addEventListener('focus',check);document.addEventListener('visibilitychange',check);
-    return ()=>{++revision.current;clearTimeout(timer);clearInterval(interval);unsubscribe();window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',check);};
+    // deletion. Check on return to the app and on a relaxed background cadence
+    // so large libraries avoid forcing full disk scans every 10 seconds.
+    const check = (force = false)=>{if(!busyRef.current && !document.hidden)void refresh(force);};
+    const onResume = () => check(false);
+    const interval = setInterval(() => check(false), 60_000);
+    window.addEventListener('focus',onResume);document.addEventListener('visibilitychange',onResume);
+    return ()=>{++revision.current;clearTimeout(timer);clearInterval(interval);unsubscribe();window.removeEventListener('focus',onResume);document.removeEventListener('visibilitychange',onResume);};
   },[active,refresh]);
   const filtered = useMemo(()=>filterWorks(items,{query,date,group,directory,order}),[items,query,date,group,directory,order]);
   const pages = Math.max(1,Math.ceil(filtered.length/WORKS_PAGE_SIZE)), currentPage = Math.min(page,pages-1);
   const visible = filtered.slice(currentPage*WORKS_PAGE_SIZE,(currentPage+1)*WORKS_PAGE_SIZE);
   const selected = filtered.find(item=>item.id===focused);
   const selectedIndex = selected ? filtered.indexOf(selected) : -1;
-  const previewImages = useMemo(()=>filtered.map(item=>({src:item.fileUrl,alt:worksName(item.filePath)})),[filtered]);
+  const previewImages = useMemo(
+    () => (previewOpen ? filtered.map((item) => ({ src: item.fileUrl, alt: worksName(item.filePath) })) : []),
+    [previewOpen, filtered],
+  );
+  const groupCounts = useMemo(() => {
+    let ungrouped = 0;
+    const byGroup = new Map<string, number>();
+    for (const item of items) {
+      if (!item.groupId) {
+        ungrouped += 1;
+      } else {
+        byGroup.set(item.groupId, (byGroup.get(item.groupId) ?? 0) + 1);
+      }
+    }
+    return { ungrouped, byGroup };
+  }, [items]);
   const folders = useMemo(()=>{
     const values = new Map<string,{path:string;count:number}>();
     for (const item of items) {
@@ -158,8 +175,8 @@ export function WorksLibrary({active = true}: {active?: boolean}) {
       <nav className="works-sidebar" aria-label={t.groups}>
         <button aria-pressed={!group&&!directory} onClick={()=>{setGroup('');setDirectory('');}}>{t.all}<span>{items.length}</span></button>
         <h3>{t.groups}</h3>
-        <button aria-pressed={group==='__ungrouped'} onClick={()=>{setGroup('__ungrouped');setDirectory('');}}>{t.ungrouped}<span>{items.filter(i=>!i.groupId).length}</span></button>
-        {groups.map(g=><button key={g.id} aria-pressed={group===g.id} onClick={()=>{setGroup(g.id);setDirectory('');}} title={g.name}><span className="works-ellipsis">{g.name}</span><span>{items.filter(i=>i.groupId===g.id).length}</span></button>)}
+        <button aria-pressed={group==='__ungrouped'} onClick={()=>{setGroup('__ungrouped');setDirectory('');}}>{t.ungrouped}<span>{groupCounts.ungrouped}</span></button>
+        {groups.map(g=><button key={g.id} aria-pressed={group===g.id} onClick={()=>{setGroup(g.id);setDirectory('');}} title={g.name}><span className="works-ellipsis">{g.name}</span><span>{groupCounts.byGroup.get(g.id) ?? 0}</span></button>)}
         <h3>{t.folders}</h3>
         {folders.map(folder=><button key={directoryKey(folder.path)} aria-pressed={directoryKey(directory)===directoryKey(folder.path)} title={folder.path} onClick={()=>{setDirectory(folder.path);setGroup('');}}><span className="works-ellipsis">{worksName(folder.path)}</span><span>{folder.count}</span></button>)}
       </nav>

@@ -1355,6 +1355,9 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Timer? _styleUsageTimer;
+  final Map<String, int> _pendingStyleUsage = {};
+
   void applyStylePromptPreset(StylePromptPreset preset, {bool append = false}) {
     if (append && preset.prompt.trim().isEmpty) return;
     setParam((params) {
@@ -1364,14 +1367,50 @@ class AppState extends ChangeNotifier {
       }
       params.stylePrompt = appendStylePrompt(params.stylePrompt, preset.prompt);
     });
-    unawaited(updateStyleLibrary((s) {
-      final p = s.stylePromptPresets.where((p) => p.id == preset.id).firstOrNull;
-      if (p != null) p.usageCount++;
-    }).catchError((Object e) { status = '$e'; notifyListeners(); }));
+    // Increment in-place immediately and coalesce disk persistence so rapid
+    // style switching never deep-clones AppSettings or triggers a second full
+    // UI rebuild per tap.
+    final live = settings.stylePromptPresets
+        .where((p) => p.id == preset.id)
+        .firstOrNull;
+    if (live != null) live.usageCount++;
+    _pendingStyleUsage[preset.id] = (_pendingStyleUsage[preset.id] ?? 0) + 1;
+    _styleUsageTimer?.cancel();
+    _styleUsageTimer = Timer(
+      const Duration(milliseconds: 600),
+      () => unawaited(_flushPendingStyleUsage()),
+    );
+  }
+
+  Future<void> _flushPendingStyleUsage() {
+    _styleUsageTimer?.cancel();
+    _styleUsageTimer = null;
+    if (_pendingStyleUsage.isEmpty || _compatibleDisposed) return Future.value();
+    final deltas = Map<String, int>.of(_pendingStyleUsage);
+    _pendingStyleUsage.clear();
+    final next = _styleWrites.catchError((Object _) {}).then((_) async {
+      if (_compatibleDisposed) return;
+      await storage.setSettings(settings);
+    }).catchError((Object e) {
+      // Restore pending increments on write failure so a future save retries them.
+      for (final entry in deltas.entries) {
+        _pendingStyleUsage[entry.key] =
+            (_pendingStyleUsage[entry.key] ?? 0) + entry.value;
+      }
+      if (!_compatibleDisposed) {
+        status = '$e';
+        notifyListeners();
+      }
+    });
+    _styleWrites = next;
+    return next;
   }
 
   Future<void> _styleWrites = Future.value();
   Future<void> updateStyleLibrary(void Function(AppSettings) update) {
+    _styleUsageTimer?.cancel();
+    _styleUsageTimer = null;
+    _pendingStyleUsage.clear();
     final next = _styleWrites.catchError((Object _) {}).then((_) async {
       final copy = AppSettings.fromJson(settings.toJson());
       update(copy);
@@ -4784,6 +4823,14 @@ class AppState extends ChangeNotifier {
       _promptTypingTimer!.cancel();
       _promptTypingTimer = null;
       storage.setParams(params);
+    }
+    if (_styleUsageTimer != null) {
+      _styleUsageTimer!.cancel();
+      _styleUsageTimer = null;
+      if (_pendingStyleUsage.isNotEmpty) {
+        _pendingStyleUsage.clear();
+        unawaited(storage.setSettings(settings));
+      }
     }
     externalMcp.dispose();
     multilingualTags.dispose();

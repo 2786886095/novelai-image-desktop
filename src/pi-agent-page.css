@@ -140,7 +140,7 @@ html.motion-reduced .pi-agent button{transition:none}
 .pi-agent .pi-execution-modes button,.pi-agent .pi-option-toggle{min-height:28px;padding:3px 6px;border:0;background:transparent;border-radius:7px;gap:4px;font-size:12px;white-space:nowrap}
 .pi-execution-modes svg,.pi-option-toggle svg{width:14px;height:14px}
 .pi-agent .pi-execution-modes button[aria-pressed=true],.pi-agent .pi-option-toggle[aria-pressed=true]{color:var(--pi-accent);background:var(--accent-soft)}
-.pi-agent .pi-execution-modes .pi-full-auto[aria-pressed=true]{color:var(--accent-text);background:var(--pi-accent)}
+.pi-agent .pi-execution-modes .pi-full-auto[aria-pressed=true]{color:var(--accent-text);background:var(--accent-fill,var(--pi-accent))}
 .pi-auto-note{font-size:12px;color:var(--pi-accent);white-space:nowrap}
 .pi-composer-shell .pi-compose-meta .pi-model-chip{max-width:min(220px,42%);min-width:0}
 .pi-agent .pi-resource-toggle{border:0;background:transparent;min-width:30px;width:30px;min-height:30px;padding:6px}

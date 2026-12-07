@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Significantly improved style-switching and large-library responsiveness across desktop and mobile with incremental store serialization, async non-blocking disk flushes, and persistent history virtualization; fixed iOS favorites failing after importing desktop backups (#101) and polished desktop UI details across light and dark themes.
+
 Fixed translation and online gallery access with faster loading across desktop and mobile; upgraded the visual artist-string composer with expandable sub-artists, click-to-select wheel/swipe weight tuning, and one-click removal; unified desktop quick-preset UI with a built-in default initial settings card.
 
 When drawing artist strings, fixed tags keep their explicit weight. Random tags get a new weight when drawn; unweighted tags use the configured range in either mode.

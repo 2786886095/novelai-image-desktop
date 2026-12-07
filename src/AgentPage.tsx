@@ -1,6 +1,6 @@
 import {appendStylePrompt} from "./tavern/style-draw";
 import {StylePromptComposer} from "./components/StylePromptComposer";
-import {isPresetInStylePrompt, removePresetFromStylePrompt, styleComposerCopy} from "./style-prompt-segments";
+import {parseStylePromptSegments, removePresetFromStylePrompt, styleComposerCopy} from "./style-prompt-segments";
 import styleLabels from "../shared/style-library-ui.json";
 import { pageUi } from "./desktop-page-ui";
 import { supportsNAIMediumEffort } from "./types";
@@ -2553,7 +2553,15 @@ function ImagePanel({ workspace, conversation, character, defaults, stylePresets
               >
                 <label className="tavern-style-menu-search"><SearchIcon /><input value={styleSearch} onChange={(event) => setStyleSearch(event.target.value)} placeholder={tx("searchStyles")} /></label>
                 <div className="style-preset-menu-list">
-                  {groupedStylePresets.length ? groupedStylePresets.map(({ group, items }) => {
+                  {(() => {
+                    const includedStyleIds = new Set(
+                      parseStylePromptSegments(userPromptDraft.style, stylePresets)
+                        .map((seg) => seg.preset?.id)
+                        .filter((id): id is string => Boolean(id)),
+                    );
+                    const ui = styleComposerCopy(language);
+                    const appendStyleLabel = styleLabels[normalizeAppLanguage(language)].appendStyle;
+                    return groupedStylePresets.length ? groupedStylePresets.map(({ group, items }) => {
                     const expanded = Boolean(styleSearch.trim()) || selectedStylePresetGroup === group;
                     return (
                       <section className={`style-folder ${expanded ? "expanded" : ""}`} key={group}>
@@ -2562,16 +2570,18 @@ function ImagePanel({ workspace, conversation, character, defaults, stylePresets
                             <FolderOpenIcon /><span>{group}</span><small>{items.length}</small><ChevronRightIcon />
                           </button>
                         </header>
-                        <AnimatedCollapse open={expanded}><div className="style-folder-children">
-                          {items.map((preset) => (
+                        <AnimatedCollapse open={expanded} lazy><div className="style-folder-children">
+                          {items.map((preset) => {
+                            const included = includedStyleIds.has(preset.id);
+                            return (
                             <div className={`style-preset-menu-item tavern-style-preset-menu-item ${userPromptDraft.style === preset.prompt ? "active" : ""}`} key={preset.id}>
                               <button
                                 type="button"
                                 role="option"
                                 aria-selected={userPromptDraft.style === preset.prompt}
-                                onMouseEnter={() => setHoveredStylePresetId(preset.id)}
+                                onMouseEnter={() => setHoveredStylePresetId((preset.previewImages ?? []).length ? preset.id : "")}
                                 onMouseLeave={() => setHoveredStylePresetId("")}
-                                onFocus={() => setHoveredStylePresetId(preset.id)}
+                                onFocus={() => setHoveredStylePresetId((preset.previewImages ?? []).length ? preset.id : "")}
                                 onBlur={() => setHoveredStylePresetId("")}
                                 onClick={() => {
                                   editUserPromptDraft("style", preset.prompt);
@@ -2583,38 +2593,34 @@ function ImagePanel({ workspace, conversation, character, defaults, stylePresets
                                 <span>{preset.name}</span>
                                 {(preset.previewImages ?? []).length ? <small><ImageIcon />{(preset.previewImages ?? []).length}/9</small> : <small>{tx("noReference")}</small>}
                               </button>
-                              {(() => {
-                                const included = isPresetInStylePrompt(userPromptDraft.style, preset, stylePresets);
-                                const ui = styleComposerCopy(language);
-                                return (
-                                  <button
-                                    type="button"
-                                    className={`style-preset-more ${included ? "is-remove" : ""}`}
-                                    title={included ? ui.removeFromPrompt : styleLabels[normalizeAppLanguage(language)].appendStyle}
-                                    aria-label={(included ? ui.removeFromPrompt : styleLabels[normalizeAppLanguage(language)].appendStyle) + ": " + preset.name}
-                                    onClick={() => {
-                                      const next = included
-                                        ? removePresetFromStylePrompt(userPromptDraft.style, preset, stylePresets)
-                                        : appendStylePrompt(userPromptDraft.style, preset.prompt);
-                                      editUserPromptDraft("style", next);
-                                      updateVisual({ stylePrompt: next });
-                                    }}
-                                  >
-                                    {included ? "×" : "＋"}
-                                  </button>
-                                );
-                              })()}
+                              <button
+                                type="button"
+                                className={`style-preset-more ${included ? "is-remove" : ""}`}
+                                title={included ? ui.removeFromPrompt : appendStyleLabel}
+                                aria-label={(included ? ui.removeFromPrompt : appendStyleLabel) + ": " + preset.name}
+                                onClick={() => {
+                                  const next = included
+                                    ? removePresetFromStylePrompt(userPromptDraft.style, preset, stylePresets)
+                                    : appendStylePrompt(userPromptDraft.style, preset.prompt);
+                                  editUserPromptDraft("style", next);
+                                  updateVisual({ stylePrompt: next });
+                                }}
+                              >
+                                {included ? "×" : "＋"}
+                              </button>
                             </div>
-                          ))}
+                            );
+                          })}
                         </div></AnimatedCollapse>
                       </section>
                     );
-                  }) : <p>{tx("noStyles")}</p>}
+                  }) : <p>{tx("noStyles")}</p>;
+                  })()}
                 </div>
                 {hoveredStylePreset && (hoveredStylePreset.previewImages ?? []).length ? (
                   <aside className="style-preset-hover-preview">
                     <strong>{hoveredStylePreset.name}</strong>
-                    <div>{(hoveredStylePreset.previewImages ?? []).slice(0, 3).map((image) => <img key={image.id} src={image.fileUrl} alt={`${hoveredStylePreset.name} · ${image.name}`} />)}</div>
+                    <div>{(hoveredStylePreset.previewImages ?? []).slice(0, 3).map((image) => <img key={image.id} src={image.fileUrl} alt={`${hoveredStylePreset.name} · ${image.name}`} decoding="async" />)}</div>
                   </aside>
                 ) : null}
               </div>

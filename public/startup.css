@@ -2,4 +2,6 @@
 #studio-startup section{max-width:32rem;width:100%;box-sizing:border-box;padding:28px;border-radius:20px;background:#fff;box-shadow:0 12px 48px #32206012}
 #studio-startup h1{font-size:20px;line-height:1.4;margin:0 0 12px}#studio-startup p{margin:0 0 16px;overflow-wrap:anywhere}
 #studio-startup button{min-height:44px;padding:10px 20px;border:0;border-radius:10px;background:#7043df;color:white;font:inherit;cursor:pointer}#studio-startup button:focus-visible{outline:3px solid #3c2188;outline-offset:3px}
+html.theme-dark #studio-startup{background:#111018;color:#f2f2ef}
+html.theme-dark #studio-startup section{background:#181622;box-shadow:0 12px 48px rgba(0,0,0,.45)}
 #studio-startup[hidden]{display:none}

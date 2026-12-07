@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/nai_models.dart';
+import 'ios_output_folder.dart';
 import 'unified_storage.dart';
 import 'favorite_view.dart';
 export 'favorite_view.dart' show FavoriteView;
@@ -110,6 +111,86 @@ class MobileLocalFavorites extends ChangeNotifier {
   Future<Directory> _defaultDirectory() async =>
       Directory(p.join((await _root()).path, 'images', 'favorites'));
 
+  static final _iosContainerDocsRe = RegExp(
+      r'^(/private)?/var/mobile/Containers/Data/Application/[^/]+/Documents(/.*)?$');
+
+  static String _stripPrivateVar(String path) =>
+      path.startsWith('/private/var/') ? path.substring('/private'.length) : path;
+
+  Future<String> _canonicalDirectoryPath(String directory) async {
+    try {
+      final dir = Directory(directory);
+      if (await dir.exists()) {
+        return p.normalize(await dir.resolveSymbolicLinks());
+      }
+    } catch (_) {}
+    return p.normalize(directory);
+  }
+
+  Future<bool> isDefaultDirectory(String directory) async {
+    final defaultDir = await _defaultDirectory();
+    if (p.normalize(directory) == p.normalize(defaultDir.path)) return true;
+    if (_stripPrivateVar(p.normalize(directory)) ==
+        _stripPrivateVar(p.normalize(defaultDir.path))) {
+      return true;
+    }
+    final resolvedA = await _canonicalDirectoryPath(directory);
+    final resolvedB = await _canonicalDirectoryPath(defaultDir.path);
+    return resolvedA == resolvedB ||
+        (Platform.isIOS && resolvedA.toLowerCase() == resolvedB.toLowerCase());
+  }
+
+  /// Remaps stale iOS container UUID paths (after reinstall/update/backup) and
+  /// foreign-device paths (when no local copies exist yet) back to the current
+  /// app-owned Documents directory so iOS OutputFolderBridge never rejects them.
+  Future<String> _resolveStoredDirectory(
+      String custom, Directory defaultDirectory, bool hasItems) async {
+    if (custom.isEmpty) return defaultDirectory.path;
+    final currentDocs = await _root();
+    final containerMatch = _iosContainerDocsRe.firstMatch(custom);
+    if (containerMatch != null) {
+      final currentDocsNorm = _stripPrivateVar(p.normalize(currentDocs.path));
+      final customNorm = _stripPrivateVar(p.normalize(custom));
+      if (!customNorm.startsWith('$currentDocsNorm/') &&
+          customNorm != currentDocsNorm) {
+        final suffix = containerMatch.group(2) ?? '';
+        final remapped = suffix.isEmpty
+            ? defaultDirectory.path
+            : p.normalize('${currentDocs.path}$suffix');
+        return remapped;
+      }
+    }
+    if (Platform.isIOS && !hasItems) {
+      if (await isDefaultDirectory(custom)) return defaultDirectory.path;
+      final currentDocsNorm = _stripPrivateVar(p.normalize(currentDocs.path));
+      final customNorm = _stripPrivateVar(p.normalize(custom));
+      final insideApp = customNorm == currentDocsNorm ||
+          customNorm.startsWith('$currentDocsNorm/');
+      if (!insideApp) {
+        try {
+          final grants = await IosOutputFolder.status();
+          final hasActiveGrant = grants.any((row) {
+            if (row['available'] != true || row['path'] is! String) return false;
+            final root = _stripPrivateVar(p.normalize(row['path'] as String));
+            return customNorm == root || customNorm.startsWith('$root/');
+          });
+          if (!hasActiveGrant) return defaultDirectory.path;
+        } catch (_) {
+          // Non-native test host or unavailable bridge: fall back safely when empty.
+          if (custom.startsWith('/storage/') ||
+              RegExp(r'^[A-Za-z]:[/\\]').hasMatch(custom)) {
+            return defaultDirectory.path;
+          }
+        }
+      }
+    } else if (!hasItems &&
+        (RegExp(r'^[A-Za-z]:[/\\]').hasMatch(custom) ||
+            (!Platform.isAndroid && custom.startsWith('/storage/')))) {
+      return defaultDirectory.path;
+    }
+    return custom;
+  }
+
   Future<LocalFavoriteLibrary> _read() async {
     final prefs = await UnifiedStorage.preferences();
     final raw = prefs.getString(localFavoritesKey);
@@ -125,9 +206,6 @@ class MobileLocalFavorites extends ChangeNotifier {
       throw const FormatException('Invalid local favorite index');
     }
     final custom = value['directory'] as String;
-    if (custom.isNotEmpty && !p.isAbsolute(custom)) {
-      throw const FormatException('Invalid local favorite directory');
-    }
     final items = (value['items'] as List)
         .map((entry) =>
             LocalFavorite.fromJson(Map<String, dynamic>.from(entry as Map)))
@@ -136,16 +214,23 @@ class MobileLocalFavorites extends ChangeNotifier {
         items.map((e) => e.fileName).toSet().length != items.length) {
       throw const FormatException('Duplicate local favorite');
     }
+    if (custom.isNotEmpty && !p.isAbsolute(custom)) {
+      if (items.isEmpty) {
+        return LocalFavoriteLibrary(defaultDirectory.path, items,
+            view: FavoriteView.fromJson(value['view']));
+      }
+      throw const FormatException('Invalid local favorite directory');
+    }
+    final resolvedDirectory =
+        await _resolveStoredDirectory(custom, defaultDirectory, items.isNotEmpty);
     return LocalFavoriteLibrary(
-        custom.isEmpty ? defaultDirectory.path : custom, items,view:FavoriteView.fromJson(value['view']));
+        resolvedDirectory, items, view: FavoriteView.fromJson(value['view']));
   }
 
   Future<void> _write(LocalFavoriteLibrary data) async {
-    final defaultDirectory = await _defaultDirectory();
-    final custom =
-        p.normalize(data.directory) == p.normalize(defaultDirectory.path)
-            ? ''
-            : data.directory;
+    final custom = await isDefaultDirectory(data.directory)
+        ? ''
+        : data.directory;
     final prefs = await UnifiedStorage.preferences();
     if (!await prefs.setString(
         localFavoritesKey,
@@ -156,6 +241,11 @@ class MobileLocalFavorites extends ChangeNotifier {
           'view':data.view.toJson(),
         }))) throw const FileSystemException('Failed to save local favorites');
     notifyListeners();
+  }
+
+  Future<void> resetDirectory() async {
+    final defaultDir = await _defaultDirectory();
+    await setDirectory(defaultDir.path);
   }
 
   Future<String> _safeDirectory(String directory) async {
@@ -307,16 +397,26 @@ class MobileLocalFavorites extends ChangeNotifier {
 
   Future<void> setDirectory(String next) => _serial(() async {
         final data = await _read();
-        final source = await _safeDirectory(data.directory);
         final destination = await _safeDirectory(next);
+        if (data.items.isEmpty) {
+          if (await _canonicalDirectoryPath(data.directory) ==
+              await _canonicalDirectoryPath(destination)) {
+            await _write(LocalFavoriteLibrary(destination, data.items, view: data.view));
+            return;
+          }
+          await _write(LocalFavoriteLibrary(destination, data.items, view: data.view));
+          return;
+        }
+        final source = await _safeDirectory(data.directory);
         if (p.normalize(source) == p.normalize(destination)) return;
         final copied = <File>[];
         try {
           for (final item in data.items) {
             final old = File(p.join(source, item.fileName));
             final target = File(p.join(destination, item.fileName));
-            if (await FileSystemEntity.type(old.path, followLinks: false) !=
-                    FileSystemEntityType.file ||
+            if ((!Platform.isIOS &&
+                    await FileSystemEntity.type(old.path, followLinks: false) !=
+                        FileSystemEntityType.file) ||
                 await target.exists()) {
               throw FileSystemException(
                   'Missing or conflicting favorite image', target.path);

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -92,5 +93,44 @@ void main() {
         store.setDirectory(next.path), throwsA(isA<FileSystemException>()));
     expect((await store.list()).directory, isNot(next.path));
     expect(await (await store.file(item)).exists(), isTrue);
+  });
+
+  test('persists default directory as empty string and recovers stale iOS/foreign paths (Issue #101)',
+      () async {
+    // 1. Adding to default directory persists empty custom directory string.
+    await store.add(history());
+    final prefs = await SharedPreferences.getInstance();
+    final saved = jsonDecode(prefs.getString(localFavoritesKey)!) as Map;
+    expect(saved['directory'], '');
+
+    // 2. Stale iOS container UUID path from backup/reinstall remaps to current root.
+    await prefs.setString(
+      localFavoritesKey,
+      jsonEncode({
+        'version': 1,
+        'directory':
+            '/private/var/mobile/Containers/Data/Application/OLD-UUID-1234/Documents/images/favorites',
+        'items': <Object>[],
+      }),
+    );
+    final remapped = await store.list();
+    expect(await store.isDefaultDirectory(remapped.directory), isTrue);
+    final addedAfterRemap = await store.add(history());
+    expect(addedAfterRemap.prefix, '20260928_10x15_02');
+
+    // 3. Foreign Windows/Android path with empty items recovers to default directory.
+    await prefs.setString(
+      localFavoritesKey,
+      jsonEncode({
+        'version': 1,
+        'directory': r'C:\Users\DesktopUser\Pictures\Favorites',
+        'items': <Object>[],
+      }),
+    );
+    final recovered = await store.list();
+    expect(await store.isDefaultDirectory(recovered.directory), isTrue);
+    await store.resetDirectory();
+    final afterReset = jsonDecode(prefs.getString(localFavoritesKey)!) as Map;
+    expect(afterReset['directory'], '');
   });
 }

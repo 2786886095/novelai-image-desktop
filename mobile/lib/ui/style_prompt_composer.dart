@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import '../images/coordinated_file_image.dart';
 import '../models/nai_models.dart';
 import '../services/style_prompt_segments.dart';
 import 'studio_theme.dart';
@@ -10,6 +11,7 @@ import 'studio_theme.dart';
 class StylePromptComposer extends StatefulWidget {
   final String value;
   final List<StylePromptPreset> presets;
+  final List<StylePromptSegment>? segments;
   final String? language;
   final ValueChanged<String> onChanged;
 
@@ -17,6 +19,7 @@ class StylePromptComposer extends StatefulWidget {
     super.key,
     required this.value,
     required this.presets,
+    this.segments,
     required this.language,
     required this.onChanged,
   });
@@ -29,6 +32,27 @@ class _StylePromptComposerState extends State<StylePromptComposer> {
   final Map<String, bool> _expanded = {};
   bool _looseExpanded = false;
   String? _activeWeightKey;
+  late List<StylePromptSegment> _segments;
+
+  @override
+  void initState() {
+    super.initState();
+    _segments = widget.segments ??
+        parseStylePromptSegments(widget.value, widget.presets);
+  }
+
+  @override
+  void didUpdateWidget(covariant StylePromptComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.segments != null) {
+      _segments = widget.segments!;
+    } else if (oldWidget.segments != null ||
+        oldWidget.value != widget.value ||
+        !identical(oldWidget.presets, widget.presets) ||
+        oldWidget.presets.length != widget.presets.length) {
+      _segments = parseStylePromptSegments(widget.value, widget.presets);
+    }
+  }
 
   void _toggleSelect(String key) {
     setState(() => _activeWeightKey = _activeWeightKey == key ? null : key);
@@ -36,7 +60,7 @@ class _StylePromptComposerState extends State<StylePromptComposer> {
 
   @override
   Widget build(BuildContext context) {
-    final segments = parseStylePromptSegments(widget.value, widget.presets);
+    final segments = _segments;
     if (segments.isEmpty) return const SizedBox.shrink();
 
     final ui = styleComposerCopy(widget.language);
@@ -386,9 +410,14 @@ class _StyleThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final hasFile = coverPath != null &&
-        coverPath!.isNotEmpty &&
-        File(coverPath!).existsSync();
+    final path = coverPath;
+    final hasPath = path != null && path.isNotEmpty;
+    final fallback = Icon(
+      isArtistTag ? Icons.palette_outlined : Icons.auto_awesome_outlined,
+      size: 14,
+      color: cs.primary,
+    );
+    final thumbPx = (24 * MediaQuery.devicePixelRatioOf(context)).round().clamp(24, 96);
     return Container(
       width: 24,
       height: 24,
@@ -397,13 +426,19 @@ class _StyleThumb extends StatelessWidget {
         color: cs.primary.withOpacity(0.12),
         borderRadius: BorderRadius.circular(5),
       ),
-      child: hasFile
-          ? Image.file(File(coverPath!), fit: BoxFit.cover)
-          : Icon(
-              isArtistTag ? Icons.palette_outlined : Icons.auto_awesome_outlined,
-              size: 14,
-              color: cs.primary,
-            ),
+      child: hasPath
+          ? imageFile(
+              File(path),
+              width: 24,
+              height: 24,
+              fit: BoxFit.cover,
+              cacheWidth: thumbPx,
+              cacheHeight: thumbPx,
+              filterQuality: FilterQuality.low,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) => fallback,
+            )
+          : fallback,
     );
   }
 }

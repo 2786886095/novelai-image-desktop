@@ -25,7 +25,7 @@ class NaiOption {
 }
 
 const appName = 'Langbai NovelAI Studio';
-const appVersion = '3.2.8';
+const appVersion = '3.2.9';
 
 const naiModels = <NaiOption>[
   NaiOption(

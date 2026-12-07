@@ -227,13 +227,19 @@ class _StyleLibraryScreenState extends State<StyleLibraryScreen> {
       ...s.stylePromptPresetGroups,
       ...s.stylePromptPresets.map((p) => p.group)
     }.toList();
+    final queryLower = query.toLowerCase();
     final visible = sortStyles(s.stylePromptPresets, s.stylePromptPresetSort)
         .where((p) =>
             (group.isEmpty || p.group == group) &&
-            '${p.name}\n${p.prompt}'
-                .toLowerCase()
-                .contains(query.toLowerCase()))
+            (queryLower.isEmpty ||
+                '${p.name}\n${p.prompt}'.toLowerCase().contains(queryLower)))
         .toList();
+    final includedIds = <String>{
+      for (final seg
+          in parseStylePromptSegments(state.params.stylePrompt, s.stylePromptPresets))
+        if (seg.preset != null) seg.preset!.id,
+    };
+    final composerUi = styleComposerCopy(s.language);
     Future<void> manage(bool attach) async {
       final move = await showDialog<MobileStyleMove>(context: context, builder: (_) =>
         MoveMobileStylesDialog(styles: visible, groups: groups, language: s.language, attach: attach));
@@ -414,11 +420,8 @@ class _StyleLibraryScreenState extends State<StyleLibraryScreen> {
                                                   },
                                             child: Text(t['apply']!)),
                                         Builder(builder: (context) {
-                                          final included = isPresetInStylePrompt(
-                                              state.params.stylePrompt,
-                                              p,
-                                              s.stylePromptPresets);
-                                          final ui = styleComposerCopy(s.language);
+                                          final included =
+                                              includedIds.contains(p.id);
                                           return TextButton(
                                             style: included
                                                 ? TextButton.styleFrom(
@@ -444,7 +447,7 @@ class _StyleLibraryScreenState extends State<StyleLibraryScreen> {
                                                     }
                                                   },
                                             child: Text(included
-                                                ? ui.removeFromPrompt
+                                                ? composerUi.removeFromPrompt
                                                 : t['appendStyle']!),
                                           );
                                         }),
@@ -880,10 +883,14 @@ class _StylePreviewCover extends StatelessWidget {
   const _StylePreviewCover({required this.preset});
   @override
   Widget build(BuildContext context) {
-    final t = styleLibraryText(context.watch<AppState>().settings.language);
+    final t = styleLibraryText(
+        context.select<AppState, String>((s) => s.settings.language));
     final images = preset.previewImages;
     final index = preset.coverIndex;
     if (index < 0) return const SizedBox.shrink();
+    final coverCacheWidth = (96 * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(96, 384);
     return SizedBox(
         width: 96,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -901,7 +908,9 @@ class _StylePreviewCover extends StatelessWidget {
                         borderRadius: BorderRadius.circular(6),
                         child: imageFile(File(images[index].filePath),
                             width: 96,
+                            cacheWidth: coverCacheWidth,
                             fit: BoxFit.contain,
+                            gaplessPlayback: true,
                             errorBuilder: (_, __, ___) => const SizedBox(
                                 width: 96, height: 64,
                                 child: Icon(Icons.broken_image_outlined))))),

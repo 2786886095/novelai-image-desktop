@@ -1,5 +1,6 @@
 /* Independent of the large application module graph: never reads credentials or resets storage. */
 (()=>{
+ try{if(window.localStorage.getItem('langbai.theme-hint.v1')==='dark'){document.documentElement.classList.add('theme-dark');}}catch{}
  const host=document.getElementById('studio-startup');if(!host)return;
  const rows={
   'zh-CN':['正在启动 Langbai NovelAI Studio','正在加载界面，请稍候。','加载时间较长或界面加载失败。可以重试；不会清除账号、设置或图片。','重新加载界面'],

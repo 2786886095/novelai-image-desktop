@@ -1,45 +1,44 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   QUANTIZED LINE FIELD × DESKTOP STUDIO THEME (final layer)
-   Inspired by StyleKit's Quantized Line Field (https://www.stylekit.top/zh/styles/quantized-line-field):
-   - Paper (#f3f4f1 / #fafaf8) & Night Field (#111212) opaque surfaces
-   - 1px hairline structure (#d9dbd5 / #2d302f), zero blur / zero glass glow
-   - Electric Blue (#2152e7 / #2962f6) primary CTA & Detection Blue (#267dff / #4eaeff)
-     interaction lines & focus rings
+   STUDIO VIOLET × DESKTOP WORKBENCH THEME (final layer)
+   - Paper (#f6f5fb / #ffffff) & Night Violet (#111018 / #181622) opaque surfaces
+   - 1px hairline structure (#dfdbec / #302b44), zero blur / zero glass glow
+   - Studio Violet (#7047d8 / #7c3aed / #8b5cf6) primary CTA & interaction lines
    - Unblurred structural plates + tactile spring press & directional motion
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root,
 html:not(.theme-dark) {
+  color-scheme: light;
   --qf-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --qf-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --qf-ease-in: cubic-bezier(0.4, 0, 1, 1);
 
-  --bg-window: #f3f4f1;
-  --bg-panel: #f8f8f6;
+  --bg-window: #f5f4f8;
+  --bg-panel: #f9f8fc;
   --bg-canvas: #ffffff;
   --bg-dialog: #ffffff;
   --bg-input: #ffffff;
-  --bg-subtle: #eeeeeb;
-  --bg-hover: #e9eae5;
-  --bg-selected: #eaf1ff;
-  --rail-bg: #eeeeeb;
-  --rail-hover: rgba(32, 34, 32, 0.06);
+  --bg-subtle: #efedf5;
+  --bg-hover: #eae6f4;
+  --bg-selected: #f1ecfe;
+  --rail-bg: #efedf5;
+  --rail-hover: rgba(34, 28, 56, 0.06);
   --rail-active: #ffffff;
 
-  --border: #d9dbd5;
-  --border-strong: #b7bab1;
-  --qf-plate: rgba(32, 34, 32, 0.09);
+  --border: #ddd9e8;
+  --border-strong: #c0b8d6;
+  --qf-plate: rgba(34, 28, 56, 0.09);
 
-  --accent: #2152e7;
-  --accent-fill: #2152e7;
-  --accent-hover: #1b46cc;
-  --accent-pressed: #1539ad;
-  --accent-plate: #112e8f;
-  --detection: #267dff;
-  --accent-soft: #edf3ff;
+  --accent: #7047d8;
+  --accent-fill: #7047d8;
+  --accent-hover: #5e35c7;
+  --accent-pressed: #4c27ad;
+  --accent-plate: #3b1c8c;
+  --detection: #8257eb;
+  --accent-soft: #f2edff;
   --accent-text: #ffffff;
-  --accent-cyan: #2152e7;
-  --accent-2: #267dff;
+  --accent-cyan: #7047d8;
+  --accent-2: #8257eb;
   --accent-gold: #d97300;
   --primary: var(--accent);
 
@@ -72,37 +71,38 @@ html:not(.theme-dark) {
   --shadow-md: 0 6px 18px rgba(32, 34, 32, 0.08);
   --shadow-lg: 0 12px 32px rgba(32, 34, 32, 0.11);
   --shadow-xl: 0 16px 44px rgba(32, 34, 32, 0.15);
-  --focus-ring: 0 0 0 2px rgba(38, 125, 255, 0.22);
+  --focus-ring: 0 0 0 2px rgba(112, 71, 216, 0.22);
 }
 
 .theme-dark,
 html.theme-dark {
-  --bg-window: #111212;
-  --bg-panel: #181a1a;
-  --bg-canvas: #1f2121;
-  --bg-dialog: #232626;
-  --bg-input: #141616;
-  --bg-subtle: #272a2a;
-  --bg-hover: rgba(250, 250, 248, 0.06);
-  --bg-selected: rgba(41, 98, 246, 0.18);
-  --rail-bg: #151717;
-  --rail-hover: rgba(250, 250, 248, 0.07);
-  --rail-active: #252828;
+  color-scheme: dark;
+  --bg-window: #111018;
+  --bg-panel: #181622;
+  --bg-canvas: #201d2d;
+  --bg-dialog: #242033;
+  --bg-input: #14121d;
+  --bg-subtle: #282438;
+  --bg-hover: rgba(244, 240, 255, 0.07);
+  --bg-selected: rgba(139, 92, 246, 0.22);
+  --rail-bg: #15131f;
+  --rail-hover: rgba(244, 240, 255, 0.08);
+  --rail-active: #27223a;
 
-  --border: #2d302f;
-  --border-strong: #454947;
+  --border: #302b44;
+  --border-strong: #474063;
   --qf-plate: rgba(0, 0, 0, 0.45);
 
-  --accent: #5294ff;
-  --accent-fill: #2962f6;
-  --accent-hover: #3d73ff;
-  --accent-pressed: #1f4fd1;
-  --accent-plate: #13338f;
-  --detection: #4eaeff;
-  --accent-soft: rgba(56, 118, 255, 0.20);
+  --accent: #8b5cf6;
+  --accent-fill: #7c3aed;
+  --accent-hover: #7c3aed;
+  --accent-pressed: #6d28d9;
+  --accent-plate: #4c1d95;
+  --detection: #a78bfa;
+  --accent-soft: rgba(139, 92, 246, 0.20);
   --accent-text: #ffffff;
-  --accent-cyan: #4eaeff;
-  --accent-2: #4eaeff;
+  --accent-cyan: #a78bfa;
+  --accent-2: #c4b5fd;
   --primary: var(--accent);
 
   --danger: #ff525a;
@@ -126,7 +126,7 @@ html.theme-dark {
   --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.42);
   --shadow-lg: 0 14px 36px rgba(0, 0, 0, 0.54);
   --shadow-xl: 0 20px 52px rgba(0, 0, 0, 0.64);
-  --focus-ring: 0 0 0 2px rgba(78, 174, 255, 0.28);
+  --focus-ring: 0 0 0 2px rgba(167, 139, 250, 0.28);
 }
 
 /* ── 1. Root & Shell Surfaces (100% Opaque in Light AND Dark Modes) ────── */
@@ -157,11 +157,11 @@ html.theme-dark body .studio-shell {
 }
 
 ::selection {
-  background: #c2dcff;
-  color: #202220;
+  background: #ddd2fe;
+  color: #201a33;
 }
 html.theme-dark ::selection {
-  background: rgba(78, 174, 255, 0.32);
+  background: rgba(167, 139, 250, 0.34);
   color: #ffffff;
 }
 
@@ -468,7 +468,7 @@ html.theme-dark body .history-group-actions > button {
     border-color 170ms var(--qf-ease-out),
     color 160ms var(--qf-ease-out),
     box-shadow 170ms var(--qf-ease-out),
-    transform 190ms cubic-bezier(0.34, 1.45, 0.64, 1) !important;
+    transform 190ms cubic-bezier(0.34, 1.45, 0.64, 1);
 }
 
 html body .btn:hover:not(:disabled),
@@ -495,18 +495,29 @@ html body .reference-ui-dialog-button:active:not(:disabled) {
   transform: translateY(1.5px) scale(0.968) !important;
   box-shadow: 0 0 0 transparent !important;
   filter: none !important;
-  transition-duration: 90ms !important;
+  transition-duration: 90ms;
 }
 
-/* Primary CTA Button (Electric Blue + Structural Plate) */
+/* Active toggle buttons (aria-pressed="true", e.g. NAX V5/V4.5/V4, filter pills) */
+html body .btn[aria-pressed="true"],
+html.theme-dark body .btn[aria-pressed="true"] {
+  background: var(--accent-soft) !important;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border)) !important;
+  color: var(--accent) !important;
+  box-shadow: none !important;
+}
+
+/* Primary CTA Button (Studio Violet + Structural Plate) */
 html body .btn.btn-primary,
 html body .btn.primary,
 html body .nai-account-primary,
 html body .pi-agent .pi-primary,
+html body .reference-ui-btn-primary,
 html body .reference-ui-dialog-button-primary,
 html.theme-dark body .btn.btn-primary,
 html.theme-dark body .nai-account-primary,
-html.theme-dark body .pi-agent .pi-primary {
+html.theme-dark body .pi-agent .pi-primary,
+html.theme-dark body .reference-ui-btn-primary {
   background: var(--accent-fill, var(--accent)) !important;
   background-image: none !important;
   border: 1px solid var(--accent-pressed) !important;
@@ -516,6 +527,7 @@ html.theme-dark body .pi-agent .pi-primary {
 html body .btn.btn-primary:hover:not(:disabled),
 html body .btn.primary:hover:not(:disabled),
 html body .nai-account-primary:hover:not(:disabled),
+html body .reference-ui-btn-primary:hover:not(:disabled),
 html body .reference-ui-dialog-button-primary:hover:not(:disabled) {
   background: var(--accent-hover) !important;
   border-color: var(--accent) !important;
@@ -525,11 +537,18 @@ html body .reference-ui-dialog-button-primary:hover:not(:disabled) {
 html body .btn.btn-primary:active:not(:disabled),
 html body .btn.primary:active:not(:disabled),
 html body .nai-account-primary:active:not(:disabled),
+html body .reference-ui-btn-primary:active:not(:disabled),
 html body .reference-ui-dialog-button-primary:active:not(:disabled) {
   background: var(--accent-pressed) !important;
   transform: translateY(2px) scale(0.972) !important;
   box-shadow: 0 0 0 transparent !important;
-  transition-duration: 90ms !important;
+  transition-duration: 90ms;
+}
+html.theme-dark body .char-position-mode button.active,
+html.theme-dark body .tag-comic-steps button.active b,
+html.theme-dark body .prompt-codex-message {
+  background: var(--accent-fill, var(--accent));
+  color: var(--accent-text);
 }
 
 /* Danger Button (Signal Red) */
@@ -549,7 +568,7 @@ html body .btn.btn-danger:hover:not(:disabled) {
 html body .btn.btn-danger:active:not(:disabled) {
   transform: translateY(2px) scale(0.972) !important;
   box-shadow: 0 0 0 transparent !important;
-  transition-duration: 90ms !important;
+  transition-duration: 90ms;
 }
 
 /* Ghost Button */
@@ -672,15 +691,15 @@ html body :is(
   .mode-selector button.active,
   .nai-account-method-tabs button[aria-selected="true"]
 ) {
-  background: var(--bg-canvas) !important;
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-canvas)) !important;
   color: var(--text-primary) !important;
-  border-color: var(--border) !important;
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--border)) !important;
   box-shadow: 0 1px 2px var(--qf-plate) !important;
 }
 
 /* ── 7. Form Inputs, Textareas & Select Triggers (Workspace + Portals) ─── */
 html body :is(
-  .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.style-preset-search-input),
   .field textarea,
   .prompt-box,
   .prompt-chip-search,
@@ -689,7 +708,7 @@ html body :is(
   .style-preset-trigger
 ),
 html.theme-dark body :is(
-  .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.style-preset-search-input),
   .field textarea,
   .prompt-box,
   .prompt-chip-search,
@@ -710,7 +729,7 @@ html.theme-dark body :is(
 }
 
 html body :is(
-  .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.style-preset-search-input),
   .field textarea,
   .prompt-box,
   .prompt-chip-search,
@@ -729,7 +748,7 @@ html body :is(.nai-account-settings, .nai-account-panel) .nai-account-selector {
 }
 
 html body :is(
-  .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.style-preset-search-input),
   .field textarea,
   .prompt-box,
   .prompt-chip-search,
@@ -995,15 +1014,15 @@ html.theme-dark .studio-shell .image-viewer-toolbar {
 
 /* Toast */
 html body .toast {
-  background: #202220 !important;
-  color: #fafaf8 !important;
-  border: 1px solid #3a3d3a !important;
+  background: #1e1a2e !important;
+  color: #f6f4ff !important;
+  border: 1px solid #3e3658 !important;
   border-radius: 999px !important;
   padding: 8px 16px !important;
   box-shadow: var(--shadow-lg) !important;
   backdrop-filter: none !important;
 }
-html body .toast button { color: #fafaf8 !important; }
+html body .toast button { color: #f6f4ff !important; }
 
 /* Settings page covers the workspace cleanly */
 .studio-shell .shell-main > .workspace[inert] { visibility: hidden; }
@@ -1011,7 +1030,8 @@ html body .toast button { color: #fafaf8 !important; }
 
 /* Keep history reachable on compact windows */
 @media (max-width: 1360px) {
-  .studio-shell .history-rail > .history-panel { display: grid; }
+  .studio-shell .history-rail > .history-panel:not(.quick-cards) { display: grid; }
+  .studio-shell .history-rail > .history-panel.quick-cards { display: flex; }
   .studio-shell .history-rail-control { display: flex; }
 }
 
@@ -1039,7 +1059,7 @@ html body :is(
     border-color 170ms var(--qf-ease-out),
     color 160ms var(--qf-ease-out),
     box-shadow 170ms var(--qf-ease-out),
-    transform 190ms cubic-bezier(0.34, 1.45, 0.64, 1) !important;
+    transform 190ms cubic-bezier(0.34, 1.45, 0.64, 1);
 }
 
 html body :is(
@@ -1081,7 +1101,7 @@ html body :is(
   .image-preview-controls button
 ):active:not(:disabled) {
   transform: translateY(1.5px) scale(0.955) !important;
-  transition-duration: 85ms !important;
+  transition-duration: 85ms;
   filter: none !important;
 }
 
@@ -1104,7 +1124,7 @@ html body :is(
     border-color 170ms var(--qf-ease-out),
     color 160ms var(--qf-ease-out),
     box-shadow 170ms var(--qf-ease-out),
-    transform 190ms cubic-bezier(0.34, 1.45, 0.64, 1) !important;
+    transform 190ms cubic-bezier(0.34, 1.45, 0.64, 1);
 }
 html body :is(
   .generate-mode-switcher,
@@ -1120,7 +1140,7 @@ html body :is(
   .tavern-inspector-tabs
 ) button:active:not(:disabled) {
   transform: scale(0.945) !important;
-  transition-duration: 80ms !important;
+  transition-duration: 80ms;
 }
 html body :is(
   .generate-mode-switcher button.active,
@@ -1152,17 +1172,17 @@ html body :is(.select-menu-trigger, .style-preset-trigger) {
     border-color 160ms var(--qf-ease-out),
     box-shadow 160ms var(--qf-ease-out),
     background-color 160ms var(--qf-ease-out),
-    transform 180ms cubic-bezier(0.34, 1.45, 0.64, 1) !important;
+    transform 180ms cubic-bezier(0.34, 1.45, 0.64, 1);
 }
 html body :is(.select-menu-trigger, .style-preset-trigger):hover:not(:disabled) {
   transform: translateY(-0.5px);
 }
 html body :is(.select-menu-trigger, .style-preset-trigger):active:not(:disabled) {
   transform: scale(0.985) !important;
-  transition-duration: 80ms !important;
+  transition-duration: 80ms;
 }
 html body :is(.select-menu-trigger, .style-preset-trigger) :is(.select-menu-chevron, svg:last-child) {
-  transition: transform 200ms cubic-bezier(0.34, 1.45, 0.64, 1), color 150ms ease !important;
+  transition: transform 200ms cubic-bezier(0.34, 1.45, 0.64, 1), color 150ms ease;
 }
 html body :is(.select-menu-trigger, .style-preset-trigger)[aria-expanded="true"] :is(.select-menu-chevron, svg:last-child) {
   transform: rotate(180deg) !important;
@@ -1181,7 +1201,7 @@ html body :is(
   transition:
     background-color 140ms var(--qf-ease-out),
     color 140ms var(--qf-ease-out),
-    transform 170ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+    transform 170ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 html body :is(
   .select-menu-option,
@@ -1201,7 +1221,7 @@ html body :is(
   .ac-item
 ):active:not(:disabled) {
   transform: scale(0.975) !important;
-  transition-duration: 75ms !important;
+  transition-duration: 75ms;
 }
 
 /* Accordions & AnimatedCollapse downward reveal */
@@ -1209,13 +1229,13 @@ html .animated-collapse {
   transition:
     grid-template-rows 200ms var(--qf-ease-in),
     opacity 150ms var(--qf-ease-in),
-    visibility 0s 200ms !important;
+    visibility 0s 200ms;
 }
 html .animated-collapse.is-open {
   transition:
     grid-template-rows 240ms var(--qf-spring),
     opacity 190ms var(--qf-ease-out),
-    visibility 0s !important;
+    visibility 0s;
 }
 html .animated-collapse > div {
   transform: translateY(-5px);
@@ -1227,13 +1247,13 @@ html .animated-collapse.is-open > div {
 
 /* Switches, checkboxes, radios & range sliders: spring bounce */
 html body :is(.toggle, .toggle-switch, .compact-switch, .char-enabled-toggle, .tavern-toggle, [role="switch"]) {
-  transition: background-color 180ms var(--qf-ease-out), border-color 150ms var(--qf-ease-out), transform 170ms cubic-bezier(0.34, 1.45, 0.64, 1) !important;
+  transition: background-color 180ms var(--qf-ease-out), border-color 150ms var(--qf-ease-out), transform 170ms cubic-bezier(0.34, 1.45, 0.64, 1);
 }
 html body :is(.toggle, .char-enabled-toggle):active:not(:disabled) {
   transform: scale(0.95) !important;
 }
 html body :is(input[type="checkbox"], input[type="radio"]) {
-  transition: transform 180ms cubic-bezier(0.34, 1.5, 0.64, 1) !important;
+  transition: transform 180ms cubic-bezier(0.34, 1.5, 0.64, 1);
 }
 html body :is(input[type="checkbox"], input[type="radio"]):active:not(:disabled) {
   transform: scale(0.84) !important;
@@ -1247,7 +1267,7 @@ html body :is(input[type="checkbox"], input[type="radio"]):checked {
   100% { transform: scale(1); }
 }
 html body input[type="range"]::-webkit-slider-thumb {
-  transition: transform 170ms cubic-bezier(0.34, 1.45, 0.64, 1), box-shadow 150ms var(--qf-ease-out), background-color 150ms ease !important;
+  transition: transform 170ms cubic-bezier(0.34, 1.45, 0.64, 1), box-shadow 150ms var(--qf-ease-out), background-color 150ms ease;
 }
 html body input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb {
   transform: scale(1.16);
@@ -1272,7 +1292,7 @@ html body input[type="range"]:active:not(:disabled)::-webkit-slider-thumb {
   transition:
     border-color 170ms var(--qf-ease-out),
     transform 200ms var(--qf-spring),
-    box-shadow 180ms var(--qf-ease-out) !important;
+    box-shadow 180ms var(--qf-ease-out);
 }
 .studio-shell :is(
   .works-tile,
@@ -1300,7 +1320,7 @@ html body input[type="range"]:active:not(:disabled)::-webkit-slider-thumb {
   .redraw-project-card
 ):active {
   transform: translateY(0) scale(0.985) !important;
-  transition-duration: 85ms !important;
+  transition-duration: 85ms;
 }
 
 /* Page & settings view transitions: crisp 200ms directional spring reveal */
@@ -1341,10 +1361,21 @@ body::after {
 html body :is(canvas, .inpaint-base-img, .inpaint-cursor, .inpaint-region-overlay, .inpaint-mask-canvas, .ws-resizer, .workbench-dock-resizer, .shell-rail-resizer, .image-preview-stage > img, .image-preview-transform, .char-position-marker) {
   transition: none !important;
 }
+html.motion-reduced,
 html.motion-reduced *,
 html.motion-reduced *::before,
 html.motion-reduced *::after {
   animation: none !important;
   transition: none !important;
   scroll-behavior: auto !important;
+}
+html.theme-switching,
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after,
+html[data-studio-theme-changing],
+html[data-studio-theme-changing] *,
+html[data-studio-theme-changing] *::before,
+html[data-studio-theme-changing] *::after {
+  transition: none !important;
 }

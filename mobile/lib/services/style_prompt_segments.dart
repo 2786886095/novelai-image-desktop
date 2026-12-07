@@ -253,15 +253,71 @@ class _IndexedPreset {
   });
 }
 
-List<_IndexedPreset> _indexPresets(List<StylePromptPreset> presets) {
+class _PresetIndex {
+  final List<_IndexedPreset> all;
+  final Map<String, List<_IndexedPreset>> byFirstCore;
+  final Map<String, List<_IndexedPreset>> byContainedCore;
+  final List<StylePromptPreset> sourceRef;
+  final int length;
+  final List<StylePromptPreset> refs;
+  final List<String> prompts;
+  final List<String> names;
+  final List<String?> covers;
+
+  const _PresetIndex({
+    required this.all,
+    required this.byFirstCore,
+    required this.byContainedCore,
+    required this.sourceRef,
+    required this.length,
+    required this.refs,
+    required this.prompts,
+    required this.names,
+    required this.covers,
+  });
+
+  bool matches(List<StylePromptPreset> presets) {
+    if (length != presets.length) return false;
+    for (var i = 0; i < length; i += 1) {
+      final preset = presets[i];
+      if (!identical(preset, refs[i]) ||
+          preset.prompt != prompts[i] ||
+          preset.name != names[i] ||
+          _presetCoverPath(preset) != covers[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+_PresetIndex? _cachedPresetIndex;
+String _lastParsePrompt = '';
+_PresetIndex? _lastParseIndex;
+List<StylePromptSegment> _lastParseResult = const [];
+
+_PresetIndex _getPresetIndex(List<StylePromptPreset> presets) {
+  final cached = _cachedPresetIndex;
+  if (cached != null && cached.matches(presets)) {
+    return cached;
+  }
+
+  final refs = List<StylePromptPreset>.of(presets, growable: false);
+  final prompts = <String>[];
+  final names = <String>[];
+  final covers = <String?>[];
   final entries = <_IndexedPreset>[];
+
   for (final preset in presets) {
+    prompts.add(preset.prompt);
+    names.add(preset.name);
+    covers.add(_presetCoverPath(preset));
     final atoms = splitStylePromptAtoms(preset.prompt);
     if (atoms.isEmpty) continue;
     entries.add(_IndexedPreset(
       preset: preset,
-      exactAtoms: atoms.map(_normalizeAtom).toList(),
-      coreAtoms: atoms.map(_normalizeCoreAtom).toList(),
+      exactAtoms: atoms.map(_normalizeAtom).toList(growable: false),
+      coreAtoms: atoms.map(_normalizeCoreAtom).toList(growable: false),
       normalized: _normalizeAtom(preset.prompt),
     ));
   }
@@ -269,18 +325,50 @@ List<_IndexedPreset> _indexPresets(List<StylePromptPreset> presets) {
     final byLen = b.exactAtoms.length.compareTo(a.exactAtoms.length);
     return byLen != 0 ? byLen : b.normalized.length.compareTo(a.normalized.length);
   });
-  return entries;
+
+  final byFirstCore = <String, List<_IndexedPreset>>{};
+  final byContainedCore = <String, List<_IndexedPreset>>{};
+  for (final entry in entries) {
+    (byFirstCore[entry.coreAtoms.first] ??= <_IndexedPreset>[]).add(entry);
+    if (entry.coreAtoms.length >= 2) {
+      final seen = <String>{};
+      for (final core in entry.coreAtoms) {
+        if (seen.add(core)) {
+          (byContainedCore[core] ??= <_IndexedPreset>[]).add(entry);
+        }
+      }
+    }
+  }
+
+  final index = _PresetIndex(
+    all: entries,
+    byFirstCore: byFirstCore,
+    byContainedCore: byContainedCore,
+    sourceRef: presets,
+    length: presets.length,
+    refs: refs,
+    prompts: prompts,
+    names: names,
+    covers: covers,
+  );
+  _cachedPresetIndex = index;
+  return index;
 }
 
 List<StylePromptSegment> parseStylePromptSegments(
   String stylePrompt, [
   List<StylePromptPreset> presets = const [],
 ]) {
+  if (stylePrompt.trim().isEmpty) return const [];
+  final index = _getPresetIndex(presets);
+  if (identical(_lastParseIndex, index) && _lastParsePrompt == stylePrompt) {
+    return List<StylePromptSegment>.of(_lastParseResult);
+  }
+
   final rawAtoms = splitStylePromptAtoms(stylePrompt);
   if (rawAtoms.isEmpty) return const [];
-  final exactAtoms = rawAtoms.map(_normalizeAtom).toList();
-  final coreAtoms = rawAtoms.map(_normalizeCoreAtom).toList();
-  final indexed = _indexPresets(presets);
+  final exactAtoms = rawAtoms.map(_normalizeAtom).toList(growable: false);
+  final coreAtoms = rawAtoms.map(_normalizeCoreAtom).toList(growable: false);
   final segments = <StylePromptSegment>[];
 
   var i = 0;
@@ -289,47 +377,51 @@ List<StylePromptSegment> parseStylePromptSegments(
     var span = 1;
 
     // 1. Exact or weight-tweaked full-sequence preset match
-    for (final candidate in indexed) {
-      final len = candidate.exactAtoms.length;
-      if (i + len > rawAtoms.length) continue;
-      var exactOk = true;
-      var coreOk = true;
-      for (var j = 0; j < len; j += 1) {
-        if (exactAtoms[i + j] != candidate.exactAtoms[j]) exactOk = false;
-        if (coreAtoms[i + j] != candidate.coreAtoms[j]) coreOk = false;
-      }
-      if (exactOk || coreOk) {
-        final slice = rawAtoms.sublist(i, i + len);
-        final raw = slice.join(', ');
-        final children = [
-          for (var idx = 0; idx < slice.length; idx += 1)
-            _buildSubItem(slice[idx], '${segments.length}-$idx')
-        ];
-        final outerWrapped =
-            len == 1 && splitStylePromptAtoms(children.first.content).length > 1;
-        final expandedChildren = outerWrapped
-            ? [
-                for (final entry in splitStylePromptAtoms(children.first.content)
-                    .indexed)
-                  _buildSubItem(entry.$2, '${segments.length}-${entry.$1}')
-              ]
-            : children;
-        matched = StylePromptSegment(
-          id: '${segments.length}:${candidate.preset.id}',
-          raw: raw,
-          content: outerWrapped ? children.first.content : raw,
-          weight: outerWrapped
-              ? children.first.weight
-              : _summarizeGroupWeight(expandedChildren),
-          label: candidate.preset.name,
-          isArtistTag: expandedChildren.any((c) => c.isArtistTag),
-          preset: candidate.preset,
-          coverPath: _presetCoverPath(candidate.preset),
-          children: expandedChildren,
-          outerWrapped: outerWrapped,
-        );
-        span = len;
-        break;
+    final firstCandidates = index.byFirstCore[coreAtoms[i]];
+    if (firstCandidates != null) {
+      for (final candidate in firstCandidates) {
+        final len = candidate.exactAtoms.length;
+        if (i + len > rawAtoms.length) continue;
+        var exactOk = true;
+        var coreOk = true;
+        for (var j = 0; j < len; j += 1) {
+          if (exactAtoms[i + j] != candidate.exactAtoms[j]) exactOk = false;
+          if (coreAtoms[i + j] != candidate.coreAtoms[j]) coreOk = false;
+          if (!exactOk && !coreOk) break;
+        }
+        if (exactOk || coreOk) {
+          final slice = rawAtoms.sublist(i, i + len);
+          final raw = slice.join(', ');
+          final children = [
+            for (var idx = 0; idx < slice.length; idx += 1)
+              _buildSubItem(slice[idx], '${segments.length}-$idx')
+          ];
+          final outerWrapped =
+              len == 1 && splitStylePromptAtoms(children.first.content).length > 1;
+          final expandedChildren = outerWrapped
+              ? [
+                  for (final entry in splitStylePromptAtoms(children.first.content)
+                      .indexed)
+                    _buildSubItem(entry.$2, '${segments.length}-${entry.$1}')
+                ]
+              : children;
+          matched = StylePromptSegment(
+            id: '${segments.length}:${candidate.preset.id}',
+            raw: raw,
+            content: outerWrapped ? children.first.content : raw,
+            weight: outerWrapped
+                ? children.first.weight
+                : _summarizeGroupWeight(expandedChildren),
+            label: candidate.preset.name,
+            isArtistTag: expandedChildren.any((c) => c.isArtistTag),
+            preset: candidate.preset,
+            coverPath: _presetCoverPath(candidate.preset),
+            children: expandedChildren,
+            outerWrapped: outerWrapped,
+          );
+          span = len;
+          break;
+        }
       }
     }
 
@@ -339,30 +431,39 @@ List<StylePromptSegment> parseStylePromptSegments(
       if (unwrapped.weight != null) {
         final innerAtoms = splitStylePromptAtoms(unwrapped.content);
         if (innerAtoms.length > 1) {
-          final innerCores = innerAtoms.map(_normalizeCoreAtom).toList();
-          for (final candidate in indexed) {
-            if (candidate.coreAtoms.length == innerCores.length &&
-                List.generate(innerCores.length,
-                        (idx) => candidate.coreAtoms[idx] == innerCores[idx])
-                    .every((ok) => ok)) {
-              final children = [
-                for (var idx = 0; idx < innerAtoms.length; idx += 1)
-                  _buildSubItem(innerAtoms[idx], '${segments.length}-$idx')
-              ];
-              matched = StylePromptSegment(
-                id: '${segments.length}:${candidate.preset.id}',
-                raw: rawAtoms[i],
-                content: unwrapped.content,
-                weight: unwrapped.weight,
-                label: candidate.preset.name,
-                isArtistTag: children.any((c) => c.isArtistTag),
-                preset: candidate.preset,
-                coverPath: _presetCoverPath(candidate.preset),
-                children: children,
-                outerWrapped: true,
-              );
-              span = 1;
-              break;
+          final innerCores = innerAtoms.map(_normalizeCoreAtom).toList(growable: false);
+          final wrappedCandidates = index.byFirstCore[innerCores.first];
+          if (wrappedCandidates != null) {
+            for (final candidate in wrappedCandidates) {
+              if (candidate.coreAtoms.length == innerCores.length) {
+                var allMatch = true;
+                for (var idx = 0; idx < innerCores.length; idx += 1) {
+                  if (candidate.coreAtoms[idx] != innerCores[idx]) {
+                    allMatch = false;
+                    break;
+                  }
+                }
+                if (allMatch) {
+                  final children = [
+                    for (var idx = 0; idx < innerAtoms.length; idx += 1)
+                      _buildSubItem(innerAtoms[idx], '${segments.length}-$idx')
+                  ];
+                  matched = StylePromptSegment(
+                    id: '${segments.length}:${candidate.preset.id}',
+                    raw: rawAtoms[i],
+                    content: unwrapped.content,
+                    weight: unwrapped.weight,
+                    label: candidate.preset.name,
+                    isArtistTag: children.any((c) => c.isArtistTag),
+                    preset: candidate.preset,
+                    coverPath: _presetCoverPath(candidate.preset),
+                    children: children,
+                    outerWrapped: true,
+                  );
+                  span = 1;
+                  break;
+                }
+              }
             }
           }
         }
@@ -373,23 +474,25 @@ List<StylePromptSegment> parseStylePromptSegments(
     if (matched == null) {
       _IndexedPreset? bestCandidate;
       var bestSpan = 0;
-      for (final candidate in indexed) {
-        if (candidate.coreAtoms.length < 2) continue;
-        final firstAt = candidate.coreAtoms.indexOf(coreAtoms[i]);
-        if (firstAt < 0) continue;
-        var count = 1;
-        var scanPreset = firstAt + 1;
-        while (i + count < rawAtoms.length &&
-            scanPreset < candidate.coreAtoms.length) {
-          final nextAt =
-              candidate.coreAtoms.indexOf(coreAtoms[i + count], scanPreset);
-          if (nextAt < 0) break;
-          count += 1;
-          scanPreset = nextAt + 1;
-        }
-        if (count >= 2 && count > bestSpan) {
-          bestCandidate = candidate;
-          bestSpan = count;
+      final subsetCandidates = index.byContainedCore[coreAtoms[i]];
+      if (subsetCandidates != null) {
+        for (final candidate in subsetCandidates) {
+          final firstAt = candidate.coreAtoms.indexOf(coreAtoms[i]);
+          if (firstAt < 0) continue;
+          var count = 1;
+          var scanPreset = firstAt + 1;
+          while (i + count < rawAtoms.length &&
+              scanPreset < candidate.coreAtoms.length) {
+            final nextAt =
+                candidate.coreAtoms.indexOf(coreAtoms[i + count], scanPreset);
+            if (nextAt < 0) break;
+            count += 1;
+            scanPreset = nextAt + 1;
+          }
+          if (count >= 2 && count > bestSpan) {
+            bestCandidate = candidate;
+            bestSpan = count;
+          }
         }
       }
       if (bestCandidate != null) {
@@ -450,7 +553,10 @@ List<StylePromptSegment> parseStylePromptSegments(
     i += 1;
   }
 
-  return segments;
+  _lastParsePrompt = stylePrompt;
+  _lastParseIndex = index;
+  _lastParseResult = segments;
+  return List<StylePromptSegment>.of(segments);
 }
 
 String composeStylePromptSegments(List<String> rawSegments) =>

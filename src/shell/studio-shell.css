@@ -439,6 +439,16 @@ html body button.shell-rail-subitem:active { transform: translateX(1px) scale(0.
 .shell-rail-footer { flex: none; display: grid; gap: 4px; padding: 6px 8px 8px; border-top: 1px solid var(--border); }
 .shell-rail-utility { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
 .shell-rail.is-collapsed .shell-rail-utility { flex-direction: column; }
+
+@media (max-height: 820px) {
+  .shell-rail-nav { padding: 4px 6px; gap: 4px; }
+  .shell-rail-group { gap: 1px; }
+  .shell-rail.is-collapsed .shell-rail-group-title { margin: 3px 8px; }
+  html body button.shell-rail-item { height: 28px; }
+  .shell-rail-footer { padding: 4px 6px 6px; gap: 2px; }
+  .shell-rail.is-collapsed .shell-rail-utility { gap: 1px; }
+  html body .shell-rail-footer button.shell-icon-btn { height: 28px; width: 28px; }
+}
 .shell-rail-collapse-icon { transition: transform 220ms var(--qf-spring); }
 .shell-rail-collapse-icon.is-open { transform: rotate(180deg); }
 html body button.shell-icon-btn.shell-rail-expand-btn.active {
@@ -1081,10 +1091,11 @@ html body .studio-shell button.prompt-advanced-button {
   position: absolute;
   left: 6px;
   top: 4px;
-  bottom: 4px;
+  bottom: auto;
+  max-height: calc(100% - 8px);
   width: min(var(--subpanel-w, 368px), calc(100% - 16px));
   z-index: calc(var(--z-raised) + 4);
-  padding: 8px;
+  padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--bg-dialog);
@@ -1168,17 +1179,18 @@ html body .studio-shell button.prompt-advanced-button {
   transform: none !important;
   animation: none !important;
   box-shadow: none !important;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md) !important;
-  background: var(--bg-canvas) !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: var(--bg-dialog) !important;
+  overflow: visible !important;
 }
 .workbench-dock .modal-backdrop > .modal > header {
   position: sticky;
   top: 0;
   z-index: var(--z-base);
   padding: 10px 14px !important;
-  background: var(--bg-canvas);
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: var(--bg-dialog);
+  border-radius: 0;
 }
 .workbench-dock .modal-backdrop > .modal > header h2 {
   font-size: 14px;
@@ -1190,9 +1202,11 @@ html body .studio-shell button.prompt-advanced-button {
 .workbench-dock .modal-backdrop > .modal > footer {
   position: sticky;
   bottom: 0;
+  z-index: var(--z-base);
   padding: 10px 14px;
-  background: var(--bg-canvas);
-  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: var(--bg-dialog);
+  border-top: 1px solid var(--border);
+  border-radius: 0;
 }
 .workbench-dock .advanced-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 .workbench-dock .char-row-head { flex-wrap: wrap; row-gap: 6px; }
@@ -1288,7 +1302,7 @@ html body button.shell-task-button.is-busy {
 html body button.shell-task-button.is-paused { color: var(--warning); }
 html body button.shell-task-button.has-failure { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 .shell-task-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.shell-task-count { padding: 0 6px; border-radius: 999px; background: var(--accent); color: #ffffff; font-size: 11px; line-height: 18px; }
+.shell-task-count { padding: 0 6px; border-radius: 999px; background: var(--accent-fill, var(--accent)); color: #ffffff; font-size: 11px; line-height: 18px; }
 .shell-task-percent { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .shell-task-ring {
   width: 16px;

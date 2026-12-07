@@ -60,9 +60,18 @@ export function openSettings(section?: string) {
 async function toggleTheme() {
   const settings = useAppStore.getState().settings;
   if (!settings) return;
-  const nextDark = !document.documentElement.classList.contains("theme-dark");
+  const root = document.documentElement;
+  const nextDark = !root.classList.contains("theme-dark");
   const nextTheme = nextDark ? "dark" : "light";
-  document.documentElement.classList.toggle("theme-dark", nextDark);
+  root.classList.add("theme-switching");
+  root.classList.toggle("theme-dark", nextDark);
+  void root.offsetHeight;
+  window.requestAnimationFrame(() => root.classList.remove("theme-switching"));
+  try {
+    window.localStorage.setItem("langbai.theme-hint.v1", nextTheme);
+  } catch {
+    // Ignore storage failures in restricted contexts.
+  }
   useAppStore.setState({ settings: { ...settings, theme: nextTheme } });
   await window.naiDesktop.setSetting("theme", nextTheme);
   await useAppStore.getState().refreshSettings();

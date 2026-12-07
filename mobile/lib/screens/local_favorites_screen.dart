@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import '../i18n/local_favorites_text.dart';
 import '../i18n/app_locales.dart';
+import '../services/ios_output_folder.dart';
 import '../services/local_favorites.dart';
 import '../state/app_state.dart';
 import '../widgets/image_import_sheet.dart';
@@ -26,6 +27,7 @@ class LocalFavoritesScreen extends StatefulWidget {
 class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
   final store = MobileLocalFavorites.instance;
   LocalFavoriteLibrary? library;
+  bool usingDefaultDirectory = true;
   String? error;
   String date = '', layout = 'grid';
   int page = 1, pageSize = 24;
@@ -47,9 +49,11 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
   Future<void> _load() async {
     try {
       final result = await store.list();
+      final isDefault = await store.isDefaultDirectory(result.directory);
       if (mounted) {
         setState(() {
           library = result;
+          usingDefaultDirectory = isDefault;
           layout=result.view.layout;pageSize=result.view.pageSize;
           if (date.isNotEmpty &&
               !result.items.any((item) => item.prefix.startsWith(date))) {
@@ -86,7 +90,9 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
   Future<void> _chooseDirectory(String language) async {
     String? selected;
     try {
-      selected = await FilePicker.platform.getDirectoryPath();
+      selected = Platform.isIOS
+          ? await IosOutputFolder.choose()
+          : await FilePicker.platform.getDirectoryPath();
     } catch (_) {
       if (mounted) {
         setState(() => error = localFavoritesText(language, 'noFolder'));
@@ -222,7 +228,13 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
                       OutlinedButton(
                           onPressed:
                               busy ? null : () => _chooseDirectory(language),
-                          child: Text(t('choose')))
+                          child: Text(t('choose'))),
+                      if (!usingDefaultDirectory) ...[
+                        const SizedBox(width: 6),
+                        TextButton(
+                            onPressed: busy ? null : () => _run(store.resetDirectory),
+                            child: Text(t('resetDir'))),
+                      ],
                     ]),
                     Wrap(spacing: 8, children: [
                       StudioDropdownButton<String>(

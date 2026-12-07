@@ -47,6 +47,8 @@ const MEDIA_TYPES: Record<string, string> = {
 // exposed that exact path. This keeps a compromised renderer from guessing a
 // private image path elsewhere on disk and reading it through the protocol.
 const allowedMediaPaths = new Set<string>();
+const localMediaUrlCache = new Map<string, string>();
+const MAX_LOCAL_MEDIA_URL_CACHE = 50_000;
 
 function mediaPathKey(filePath: string) {
   const resolved = path.resolve(filePath);
@@ -71,6 +73,9 @@ export function registerLocalMediaScheme() {
 
 /** Build a renderer-safe URL without disabling Chromium web security. */
 export function toLocalMediaUrl(filePath: string, revision?: string): string {
+  const cacheKey = revision === undefined ? filePath : `${filePath}\0${revision}`;
+  const cached = localMediaUrlCache.get(cacheKey);
+  if (cached !== undefined) return cached;
   const resolved = path.resolve(filePath);
   allowedMediaPaths.add(mediaPathKey(resolved));
   const fileUrl = pathToFileURL(resolved).toString();
@@ -78,7 +83,12 @@ export function toLocalMediaUrl(filePath: string, revision?: string): string {
   // A deleted output filename may be reused, so records must carry their own
   // stable identity through save, history refresh and restart.
   const suffix = revision === undefined ? "" : `?v=${encodeURIComponent(revision)}`;
-  return `${LOCAL_MEDIA_SCHEME}://file/${encodeURIComponent(fileUrl)}${suffix}`;
+  const built = `${LOCAL_MEDIA_SCHEME}://file/${encodeURIComponent(fileUrl)}${suffix}`;
+  if (localMediaUrlCache.size >= MAX_LOCAL_MEDIA_URL_CACHE) {
+    localMediaUrlCache.clear();
+  }
+  localMediaUrlCache.set(cacheKey, built);
+  return built;
 }
 
 export function localMediaUrlToPath(value: string): string | null {

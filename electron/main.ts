@@ -215,6 +215,7 @@ import {
   clearToken,
   clearTextToolHistory,
   completeSetup,
+  flushPendingStoreWrites,
   getAccountSummary,
   getReversePromptTemplateDefaults,
   getSetting,
@@ -1859,11 +1860,15 @@ app.on("before-quit", (event) => {
   }
   quittingMainWindow = true;
   preventDesktopWorkerStarts();
+  try { flushPendingStoreWrites(); }
+  catch (error) { console.warn("[store] flush before quit failed", error); }
   void stopAgentRuntime();
   void mcpServer?.close();
 });
 
 app.on("will-quit", () => {
+  try { flushPendingStoreWrites(); }
+  catch (error) { console.warn("[store] final flush failed", error); }
   disposeWindowTray();
   try { shutdownOwnedComfySync(); }
   catch (error) { console.warn("[comfyui] final owned-process cleanup failed", error); }

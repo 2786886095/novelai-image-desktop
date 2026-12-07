@@ -16,6 +16,7 @@ import "./layout-motion.css";
 import "./studio-interactions.css";
 import "./studio-typography.css";
 import "./studio-controls.css";
+import "./style-prompt-composer.css";
 import "./studio-desktop-polish.css";
 import "./desktop-pages.css";
 import "./desktop-tool-workspaces.css";

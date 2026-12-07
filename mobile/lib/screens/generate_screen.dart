@@ -1992,6 +1992,7 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
     BuildContext context,
     GenerateScreenText text,
   ) async {
+    final expandedGroups = <String>{};
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -2013,6 +2014,30 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                       preset.prompt.trim() == state.params.stylePrompt.trim())
                   .firstOrNull;
               _selectedGroup = current?.group ?? 'Default';
+            }
+            if (expandedGroups.isEmpty) {
+              expandedGroups.add(_selectedGroup);
+            }
+            final sheetSegments = parseStylePromptSegments(
+                state.params.stylePrompt, state.settings.stylePromptPresets);
+            final includedIds = <String>{
+              for (final seg in sheetSegments)
+                if (seg.preset != null) seg.preset!.id,
+            };
+            final composerUi = styleComposerCopy(state.settings.language);
+            final trimmedStylePrompt = state.params.stylePrompt.trim();
+            final thumbPx = (34 * MediaQuery.devicePixelRatioOf(context))
+                .round()
+                .clamp(34, 128);
+            final sortedAllPresets = sortStyles(
+              state.settings.stylePromptPresets,
+              state.settings.stylePromptPresetSort,
+            );
+            final presetsByGroup = <String, List<StylePromptPreset>>{
+              for (final g in groups) g: <StylePromptPreset>[],
+            };
+            for (final preset in sortedAllPresets) {
+              presetsByGroup[preset.group]?.add(preset);
             }
 
             Future<void> createGroup() async {
@@ -2069,14 +2094,19 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
             }
 
             Widget presetTile(StylePromptPreset preset) {
-              final selected =
-                  preset.prompt.trim() == state.params.stylePrompt.trim();
-              final included = isPresetInStylePrompt(
-                  state.params.stylePrompt, preset, state.settings.stylePromptPresets);
-              final composerUi = styleComposerCopy(state.settings.language);
+              final selected = preset.prompt.trim() == trimmedStylePrompt;
+              final included = includedIds.contains(preset.id);
               final coverPath = preset.previewImages.isNotEmpty
                   ? preset.previewImages[preset.coverIndex >= 0 ? preset.coverIndex : 0].filePath
                   : '';
+              final fallbackIcon = Icon(
+                selected || included
+                    ? Icons.check_circle
+                    : Icons.palette_outlined,
+                color: selected || included
+                    ? Theme.of(context).colorScheme.primary
+                    : null,
+              );
               return ListTile(
                 minTileHeight: 54,
                 contentPadding: const EdgeInsets.only(left: 16, right: 4),
@@ -2086,24 +2116,22 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                         .primaryContainer
                         .withOpacity(0.22)
                     : null,
-                leading: coverPath.isNotEmpty && File(coverPath).existsSync()
+                leading: coverPath.isNotEmpty
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(6),
-                        child: Image.file(
+                        child: imageFile(
                           File(coverPath),
                           width: 34,
                           height: 34,
                           fit: BoxFit.cover,
+                          cacheWidth: thumbPx,
+                          cacheHeight: thumbPx,
+                          filterQuality: FilterQuality.low,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, __, ___) => fallbackIcon,
                         ),
                       )
-                    : Icon(
-                        selected || included
-                            ? Icons.check_circle
-                            : Icons.palette_outlined,
-                        color: selected || included
-                            ? Theme.of(context).colorScheme.primary
-                            : null,
-                      ),
+                    : fallbackIcon,
                 title: Row(children: [
                   Expanded(
                     child: Text(preset.name,
@@ -2278,6 +2306,7 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                             child: StylePromptComposer(
                               value: state.params.stylePrompt,
                               presets: state.settings.stylePromptPresets,
+                              segments: sheetSegments,
                               language: state.settings.language,
                               onChanged: (next) {
                                 state.setParam((p) => p.stylePrompt = next);
@@ -2309,18 +2338,15 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                         padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
                         children: [
                           ...groups.map((group) {
-                            final presets = sortStyles(
-                                    state.settings.stylePromptPresets,
-                                    state.settings.stylePromptPresetSort)
-                                .where((preset) => preset.group == group)
-                                .toList();
+                            final presets = presetsByGroup[group] ?? const <StylePromptPreset>[];
+                            final isExpanded = expandedGroups.contains(group);
                             return Card(
                               margin: const EdgeInsets.only(bottom: 6),
                               clipBehavior: Clip.antiAlias,
                               child: ExpansionTile(
                                 key: PageStorageKey('style-group-$group'),
-                                initiallyExpanded: _selectedGroup == group,
-                                leading: Icon(_selectedGroup == group
+                                initiallyExpanded: isExpanded,
+                                leading: Icon(isExpanded
                                     ? Icons.folder_open_outlined
                                     : Icons.folder_outlined),
                                 title: Row(
@@ -2360,6 +2386,9 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                                           if (!context.mounted) return;
                                           setState(
                                               () => _selectedGroup = 'Default');
+                                          expandedGroups
+                                            ..remove(group)
+                                            ..add('Default');
                                           setSheetState(() {});
                                         },
                                         icon: const Icon(Icons.delete_outline,
@@ -2369,18 +2398,23 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                                 ),
                                 onExpansionChanged: (expanded) {
                                   if (expanded) {
+                                    expandedGroups.add(group);
                                     setState(() => _selectedGroup = group);
-                                    setSheetState(() {});
+                                  } else {
+                                    expandedGroups.remove(group);
                                   }
+                                  setSheetState(() {});
                                 },
-                                children: presets.isEmpty
-                                    ? [
-                                        Padding(
-                                          padding: const EdgeInsets.all(16),
-                                          child: Text(text.chooseStylePreset),
-                                        ),
-                                      ]
-                                    : presets.map(presetTile).toList(),
+                                children: !isExpanded
+                                    ? const []
+                                    : presets.isEmpty
+                                        ? [
+                                            Padding(
+                                              padding: const EdgeInsets.all(16),
+                                              child: Text(text.chooseStylePreset),
+                                            ),
+                                          ]
+                                        : presets.map(presetTile).toList(),
                               ),
                             );
                           }),
@@ -2462,6 +2496,7 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
             StylePromptComposer(
               value: state.params.stylePrompt,
               presets: state.settings.stylePromptPresets,
+              segments: segments,
               language: state.settings.language,
               onChanged: (next) =>
                   state.setParam((params) => params.stylePrompt = next),

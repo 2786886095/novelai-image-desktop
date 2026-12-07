@@ -1647,6 +1647,324 @@ export function StylePresetImagesModal({
   );
 }
 
+interface StylePresetMenuProps {
+  menuRef: React.RefObject<HTMLDivElement | null>;
+  open: boolean;
+  redesign: boolean;
+  position: { left: number; top?: number; bottom?: number; width: number; maxHeight?: number };
+  stylePromptPresetGroups: readonly string[];
+  sortedPresets: readonly StylePromptPreset[];
+  language: AppSettings["language"] | undefined;
+  selectedGroup: string;
+  selectedPresetId: string;
+  includedPresetIds: ReadonlySet<string>;
+  initialActionId?: string;
+  styleComposerUi: ReturnType<typeof styleComposerCopy>;
+  placeholderText: string;
+  deleteText: string;
+  t: (key: string) => string;
+  f: (key: string, values: Record<string, unknown>) => string;
+  onSelectGroup: (group: string) => void;
+  onApplyPreset: (id: string) => void;
+  onTogglePreset: (id: string) => void;
+  onEditPreset: (preset: StylePromptPreset) => void;
+  onMovePreset: (id: string, group: string) => Promise<void>;
+  onDeletePreset: (id: string) => Promise<void>;
+  onDeleteGroup: (group: string) => void;
+  onCreateGroup: () => void;
+}
+
+const StylePresetMenu = memo(function StylePresetMenu({
+  menuRef,
+  open,
+  redesign,
+  position,
+  stylePromptPresetGroups,
+  sortedPresets,
+  language,
+  selectedGroup,
+  selectedPresetId,
+  includedPresetIds,
+  initialActionId = "",
+  styleComposerUi,
+  placeholderText,
+  deleteText,
+  t,
+  f,
+  onSelectGroup,
+  onApplyPreset,
+  onTogglePreset,
+  onEditPreset,
+  onMovePreset,
+  onDeletePreset,
+  onDeleteGroup,
+  onCreateGroup,
+}: StylePresetMenuProps) {
+  const [search, setSearch] = useState("");
+  const [actionId, setActionId] = useState(initialActionId);
+  const [hoveredId, setHoveredId] = useState("");
+  const hoverTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (initialActionId) setActionId(initialActionId);
+  }, [initialActionId]);
+
+  useEffect(() => {
+    if (!open) {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+      }
+      setHoveredId("");
+      setActionId("");
+      setSearch("");
+    }
+  }, [open]);
+
+  useEffect(() => () => {
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+  }, []);
+
+  const scheduleHoverPreview = useCallback((id: string) => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (!id) {
+      setHoveredId("");
+      return;
+    }
+    hoverTimerRef.current = window.setTimeout(() => {
+      hoverTimerRef.current = null;
+      setHoveredId(id);
+    }, 120);
+  }, []);
+
+  const queryLower = search.trim().toLocaleLowerCase();
+
+  const groupedPresets = useMemo(() => {
+    const map = new Map<string, StylePromptPreset[]>();
+    for (const group of stylePromptPresetGroups) map.set(group, []);
+    for (const preset of sortedPresets) {
+      const group = preset.group || "Default";
+      const bucket = map.get(group);
+      if (!bucket) continue;
+      if (queryLower && !`${preset.name}\n${preset.prompt}`.toLocaleLowerCase().includes(queryLower)) {
+        continue;
+      }
+      bucket.push(preset);
+    }
+    return map;
+  }, [stylePromptPresetGroups, sortedPresets, queryLower]);
+
+  const hoveredPreset = useMemo(
+    () => (hoveredId ? sortedPresets.find((item) => item.id === hoveredId) : undefined),
+    [hoveredId, sortedPresets],
+  );
+
+  const appendStyleLabel = styleLabels[normalizeAppLanguage(language)].appendStyle;
+  const editNameRatingLabel = ({
+    "zh-CN": "编辑名称与评分",
+    "zh-TW": "編輯名稱與評分",
+    "en-US": "Edit name and rating",
+    "ja-JP": "名前・評価を編集",
+    "ko-KR": "이름 및 평점 편집",
+  })[language ?? "zh-CN"];
+
+  return (
+    <AppPortal>
+      <div
+        ref={menuRef}
+        className={clsx("style-preset-menu disclosure-popover", redesign && "qf-dropdown-panel")}
+        {...disclosureAttributes(open)}
+        role="listbox"
+        onMouseLeave={() => scheduleHoverPreview("")}
+        style={{
+          left: position.left,
+          ...(position.bottom != null ? { bottom: position.bottom } : { top: position.top }),
+          width: position.width,
+          ...(position.maxHeight != null ? { maxHeight: position.maxHeight } : {}),
+        }}
+      >
+        <div className="style-preset-menu-list">
+          <div className="style-preset-search-bar">
+            <Icon name="search" />
+            <input
+              type="search"
+              className="style-preset-search-input"
+              value={search}
+              placeholder={styleComposerUi.searchPlaceholder}
+              aria-label={styleComposerUi.searchPlaceholder}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            {search && (
+              <button
+                type="button"
+                className="style-preset-search-clear"
+                aria-label={styleComposerUi.clearAll}
+                onClick={() => setSearch("")}
+              >
+                <Icon name="close" />
+              </button>
+            )}
+          </div>
+          <p className="style-preset-multi-hint">{styleComposerUi.multiSelectHint}</p>
+          {stylePromptPresetGroups.map((group) => {
+            const groupPresets = groupedPresets.get(group) ?? [];
+            if (queryLower && groupPresets.length === 0) return null;
+            const expanded = queryLower ? true : selectedGroup === group;
+            return (
+              <section className={clsx("style-folder", expanded && "expanded")} key={group}>
+                <header>
+                  <button type="button" onClick={() => onSelectGroup(expanded ? "all" : group)} aria-expanded={expanded}>
+                    <Icon name={expanded ? "folderOpen" : "folder"} />
+                    <span>{group === "Default" ? t("prompt.styleGroupDefault") : group}</span>
+                    <small>{groupPresets.length}</small>
+                    <Icon name="chevronRight" />
+                  </button>
+                  {group !== "Default" && (
+                    <button
+                      type="button"
+                      className="style-folder-delete"
+                      title={t("prompt.styleGroupDelete")}
+                      aria-label={t("prompt.styleGroupDelete")}
+                      onClick={() => onDeleteGroup(group)}
+                    >
+                      <Icon name="trash" />
+                    </button>
+                  )}
+                </header>
+                <AnimatedCollapse open={expanded} lazy>
+                  <div className="style-folder-children">
+                    {groupPresets.length === 0 && (
+                      <p>{queryLower ? styleComposerUi.noSearchMatch : placeholderText}</p>
+                    )}
+                    {groupPresets.map((preset) => {
+                      const isIncluded = includedPresetIds.has(preset.id);
+                      const images = preset.previewImages ?? [];
+                      const coverImage = images[styleCoverIndex(preset)] ?? images[0];
+                      return (
+                        <div
+                          className={clsx(
+                            "style-preset-menu-item",
+                            preset.id === selectedPresetId && "active",
+                            isIncluded && "is-included",
+                          )}
+                          key={preset.id}
+                        >
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={preset.id === selectedPresetId || isIncluded}
+                            onMouseEnter={() => scheduleHoverPreview(images.length > 0 ? preset.id : "")}
+                            onFocus={() => scheduleHoverPreview(images.length > 0 ? preset.id : "")}
+                            onClick={() => onApplyPreset(preset.id)}
+                          >
+                            <span className="style-preset-item-thumb" aria-hidden="true">
+                              {coverImage ? (
+                                <img src={coverImage.fileUrl} alt="" loading="lazy" decoding="async" />
+                              ) : (
+                                <Icon name="palette" />
+                              )}
+                            </span>
+                            <span className="style-preset-item-copy">
+                              <span className="style-preset-item-title-row">
+                                <strong>{preset.name}</strong>
+                                {isIncluded && <em className="style-preset-added-badge">{styleComposerUi.addedBadge}</em>}
+                              </span>
+                              <span className="style-preset-item-prompt">{preset.prompt}</span>
+                            </span>
+                            <small>
+                              <Icon name="eye" /> {images.length}/9
+                            </small>
+                          </button>
+                          <button
+                            type="button"
+                            className={clsx("style-preset-more", isIncluded && "is-remove")}
+                            title={isIncluded ? styleComposerUi.removeFromPrompt : appendStyleLabel}
+                            aria-label={(isIncluded ? styleComposerUi.removeFromPrompt : appendStyleLabel) + ": " + preset.name}
+                            onClick={() => onTogglePreset(preset.id)}
+                          >
+                            <Icon name={isIncluded ? "close" : "plus"} />
+                          </button>
+                          <button
+                            type="button"
+                            className="style-preset-more"
+                            title={t("prompt.styleMove")}
+                            aria-label={f("prompt.styleMoveTo", { name: preset.name })}
+                            onClick={() => setActionId((current) => (current === preset.id ? "" : preset.id))}
+                          >
+                            <Icon name="moreHorizontal" />
+                          </button>
+                          {actionId === preset.id && (
+                            <div className="style-preset-item-popover">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActionId("");
+                                  onEditPreset(preset);
+                                }}
+                              >
+                                {editNameRatingLabel}
+                              </button>
+                              <strong>{t("prompt.styleMove")}</strong>
+                              {stylePromptPresetGroups.map((targetGroup) => (
+                                <button
+                                  type="button"
+                                  key={targetGroup}
+                                  disabled={(preset.group || "Default") === targetGroup}
+                                  onClick={() => {
+                                    setActionId("");
+                                    void onMovePreset(preset.id, targetGroup);
+                                  }}
+                                >
+                                  {(preset.group || "Default") === targetGroup && <Icon name="check" />}
+                                  <span>{targetGroup === "Default" ? t("prompt.styleGroupDefault") : targetGroup}</span>
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                className="danger"
+                                onClick={() => {
+                                  setActionId("");
+                                  void onDeletePreset(preset.id);
+                                }}
+                              >
+                                <Icon name="trash" />
+                                <span>{deleteText}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </AnimatedCollapse>
+              </section>
+            );
+          })}
+          <button type="button" className="style-folder-create" onClick={onCreateGroup}><Icon name="plus" /><span>{t("prompt.styleGroupCreate")}</span></button>
+        </div>
+        {hoveredPreset && (hoveredPreset.previewImages ?? []).length > 0 && (
+          <aside className="style-preset-hover-preview">
+            <strong>{hoveredPreset.name}</strong>
+            <div>
+              {(hoveredPreset.previewImages ?? []).map((image) => (
+                <img
+                  key={image.id}
+                  src={image.fileUrl}
+                  alt={`${hoveredPreset.name} · ${image.name}`}
+                  decoding="async"
+                />
+              ))}
+            </div>
+          </aside>
+        )}
+      </div>
+    </AppPortal>
+  );
+});
+
 // ── Prompt + Params ───────────────────────────────────────────────────────────
 export function PromptAndParams({
   includeModel = true,
@@ -1732,13 +2050,12 @@ export function PromptAndParams({
   const [selectedStylePresetGroup, setSelectedStylePresetGroup] = useState("all");
   const [styleGroupPromptOpen, setStyleGroupPromptOpen] = useState(false);
   const [stylePresetMenuOpen, setStylePresetMenuOpen] = useState(false);
-  const [stylePresetActionId, setStylePresetActionId] = useState("");
-  const [hoveredStylePresetId, setHoveredStylePresetId] = useState("");
+  const [initialStyleActionId, setInitialStyleActionId] = useState("");
   const [styleImageManagerPresetId, setStyleImageManagerPresetId] = useState("");
   const stylePresetPickerRef = useRef<HTMLDivElement>(null);
   const stylePresetMenuRef = useRef<HTMLDivElement>(null);
   const styleMenuPresent = useDisclosurePresence(stylePresetMenuOpen, stylePresetMenuRef);
-  const [stylePresetMenuPosition, setStylePresetMenuPosition] = useState({ left: 0, top: 0, width: 240 });
+  const [stylePresetMenuPosition, setStylePresetMenuPosition] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight?: number }>({ left: 0, top: 0, width: 240 });
   const [styleNamePrompt, setStyleNamePrompt] = useState<{ stylePrompt: string; fallbackName: string; presetId?: string } | null>(null);
   const adaptiveI2ISize = workbenchImage
     ? adaptiveNAIImageSize(workbenchImage.width, workbenchImage.height, params)
@@ -1785,22 +2102,35 @@ export function PromptAndParams({
   const assistantMode=resolvePromptAssistantMode(settings);
   const assistantVersion=settings?.promptAssistantTemplateVersion??settings?.convertPromptTemplateVersion??'v5';
   const assistantEdition=skillVersionForModel(settings?.promptAssistantSkillVersion,assistantVersion);
-  const assistantContext=JSON.stringify([!!promptOverride,params.model,assistantMode,assistantVersion,assistantEdition,settings?.convertPromptTemplatesV2,settings?.promptOptimizeTemplateV2,settings?.promptAssistantTemplateV2,settings?.convertPromptTemplates,settings?.convertPromptTemplatesV45,settings?.convertSystemPrompt,settings?.promptOptimizeTemplate,settings?.promptAssistantTemplate]);
+  const hasPromptOverride = !!promptOverride;
+  const assistantContext=useMemo(()=>JSON.stringify([hasPromptOverride,params.model,assistantMode,assistantVersion,assistantEdition,settings?.convertPromptTemplatesV2,settings?.promptOptimizeTemplateV2,settings?.promptAssistantTemplateV2,settings?.convertPromptTemplates,settings?.convertPromptTemplatesV45,settings?.convertSystemPrompt,settings?.promptOptimizeTemplate,settings?.promptAssistantTemplate]),[hasPromptOverride,params.model,assistantMode,assistantVersion,assistantEdition,settings?.convertPromptTemplatesV2,settings?.promptOptimizeTemplateV2,settings?.promptAssistantTemplateV2,settings?.convertPromptTemplates,settings?.convertPromptTemplatesV45,settings?.convertSystemPrompt,settings?.promptOptimizeTemplate,settings?.promptAssistantTemplate]);
   const templates: PromptTemplate[] = settings?.promptTemplates ?? [];
   const stylePromptPresets: StylePromptPreset[] = settings?.stylePromptPresets ?? [];
-  const stylePreviewRecoverySignature = stylePromptPresets
-    .map((preset) => `${preset.id}:${(preset.previewImages ?? []).map((image) => image.id).join(",")}`)
-    .join("|");
+  const stylePreviewRecoverySignature = useMemo(
+    () =>
+      stylePromptPresets
+        .map((preset) => `${preset.id}:${(preset.previewImages ?? []).map((image) => image.id).join(",")}`)
+        .join("|"),
+    [stylePromptPresets],
+  );
   const attemptedStylePreviewRecoveryRef = useRef("");
   const stylePromptPresetGroups = useMemo(() => {
     const groups = new Set<string>(["Default", ...(settings?.stylePromptPresetGroups ?? [])]);
     stylePromptPresets.forEach((preset) => groups.add(preset.group || "Default"));
     return [...groups];
   }, [settings?.stylePromptPresetGroups, stylePromptPresets]);
-  const selectedStylePreset = stylePromptPresets.find((item) => item.id === selectedStylePresetId);
-  const hoveredStylePreset = stylePromptPresets.find((item) => item.id === hoveredStylePresetId);
-  const styleImageManagerPreset = stylePromptPresets.find((item) => item.id === styleImageManagerPresetId);
-  const [stylePresetSearch, setStylePresetSearch] = useState("");
+  const sortedStylePromptPresets = useMemo(
+    () => sortStyles(stylePromptPresets, settings?.stylePromptPresetSort),
+    [stylePromptPresets, settings?.stylePromptPresetSort],
+  );
+  const selectedStylePreset = useMemo(
+    () => stylePromptPresets.find((item) => item.id === selectedStylePresetId),
+    [stylePromptPresets, selectedStylePresetId],
+  );
+  const styleImageManagerPreset = useMemo(
+    () => stylePromptPresets.find((item) => item.id === styleImageManagerPresetId),
+    [stylePromptPresets, styleImageManagerPresetId],
+  );
   const styleComposerUi = useMemo(() => styleComposerCopy(settings?.language), [settings?.language]);
   const styleSegments = useMemo(
     () => parseStylePromptSegments(params.stylePrompt, stylePromptPresets),
@@ -1851,7 +2181,7 @@ export function PromptAndParams({
         setStylePresetMenuPosition({ left, top: rect.bottom + 6, width });
         setStylePresetMenuOpen(true);
         if (new URLSearchParams(window.location.search).get("uiStylePresetActions") === "1") {
-          setStylePresetActionId("ui-style-3");
+          setInitialStyleActionId("ui-style-3");
         }
       });
     };
@@ -1920,7 +2250,6 @@ export function PromptAndParams({
         !stylePresetMenuRef.current?.contains(target)
       ) {
         setStylePresetMenuOpen(false);
-        setHoveredStylePresetId("");
       }
     };
     const closeFloatingMenu = (event: Event) => {
@@ -1928,7 +2257,6 @@ export function PromptAndParams({
         return;
       }
       setStylePresetMenuOpen(false);
-      setHoveredStylePresetId("");
     };
     document.addEventListener("pointerdown", close);
     document.addEventListener("scroll", closeFloatingMenu, true);
@@ -1943,17 +2271,31 @@ export function PromptAndParams({
   function toggleStylePresetMenu() {
     if (stylePresetMenuOpen) {
       setStylePresetMenuOpen(false);
-      setHoveredStylePresetId("");
       return;
     }
     const rect = stylePresetPickerRef.current?.getBoundingClientRect();
     if (rect) {
       const width = Math.min(window.innerWidth - 24, Math.max(260, rect.width));
       const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
-      setStylePresetMenuPosition({ left, top: rect.bottom + 6, width });
+      const spaceBelow = window.innerHeight - rect.bottom - 16;
+      const spaceAbove = rect.top - 16;
+      if (spaceBelow < 260 && spaceAbove > spaceBelow) {
+        setStylePresetMenuPosition({
+          left,
+          bottom: Math.max(12, window.innerHeight - rect.top + 6),
+          width,
+          maxHeight: Math.min(360, Math.max(180, spaceAbove)),
+        });
+      } else {
+        setStylePresetMenuPosition({
+          left,
+          top: rect.bottom + 6,
+          width,
+          maxHeight: Math.min(360, Math.max(180, spaceBelow)),
+        });
+      }
     }
     setSelectedStylePresetGroup(selectedStylePreset?.group || "Default");
-    setStylePresetSearch("");
     setStylePresetMenuOpen(true);
   }
 
@@ -1963,11 +2305,10 @@ export function PromptAndParams({
     if (!append) {
       setSelectedStylePresetId(id);
       setStylePresetMenuOpen(false);
-      setHoveredStylePresetId("");
     }
     setPromptField("stylePrompt", append ? appendStylePrompt(useAppStore.getState().params.stylePrompt, preset.prompt) : preset.prompt);
-    await countStyleUse(preset.id);
     setToast(f("prompt.stylePresetApplied", { name: preset.name }));
+    void countStyleUse(preset.id).catch(() => undefined);
   }
 
   async function toggleStylePromptPreset(id: string) {
@@ -2049,7 +2390,6 @@ export function PromptAndParams({
       stylePromptPresets.map((preset) => preset.id === presetId ? { ...preset, group } : preset),
     );
     await refreshSettings();
-    setStylePresetActionId("");
     const preset = stylePromptPresets.find((item) => item.id === presetId);
     if (preset) setToast(f("prompt.styleMoved", { name: preset.name, group: group === "Default" ? t("prompt.styleGroupDefault") : group }));
   }
@@ -2082,7 +2422,6 @@ export function PromptAndParams({
     );
     await refreshSettings();
     setSelectedStylePresetId("");
-    setStylePresetActionId("");
     setToast(f("prompt.stylePresetDeleted", { name: preset.name }));
   }
 
@@ -2220,6 +2559,17 @@ export function PromptAndParams({
     setToast(mode === "furry" ? t("prompt.modeFurryToast") : t("prompt.modeAnimeToast"));
   }
 
+  const handleStyleComposerChange = useCallback(
+    (next: string) => setParam("stylePrompt", next),
+    [setParam],
+  );
+  const handleEditStylePreset = useCallback(
+    (preset: StylePromptPreset) =>
+      setStyleNamePrompt({ stylePrompt: preset.prompt, fallbackName: preset.name, presetId: preset.id }),
+    [],
+  );
+  const handleCreateStyleGroupOpen = useCallback(() => setStyleGroupPromptOpen(true), []);
+
   // Persisted by the store for every edit; no separate locked snapshot.
   function setPromptField(key: "stylePrompt" | "positivePrompt" | "negativePrompt", value: string) {
     if (key === "positivePrompt") positiveHistory.commit(value);
@@ -2343,9 +2693,10 @@ export function PromptAndParams({
       <StylePromptComposer
         value={params.stylePrompt}
         presets={stylePromptPresets}
+        segments={styleSegments}
         language={settings?.language}
         ariaLabel={generateText.prompt.stylePrompt}
-        onChange={(next) => setPromptField("stylePrompt", next)}
+        onChange={handleStyleComposerChange}
       />
       <div className="style-preset-row">
         <div className="style-preset-picker" ref={stylePresetPickerRef}>
@@ -2383,127 +2734,32 @@ export function PromptAndParams({
         </div>
       </div>
       {styleMenuPresent && (
-        <AppPortal>
-          <div
-            ref={stylePresetMenuRef}
-            className={clsx("style-preset-menu disclosure-popover", redesign && "qf-dropdown-panel")} {...disclosureAttributes(stylePresetMenuOpen)}
-            role="listbox"
-            style={{
-              left: stylePresetMenuPosition.left,
-              top: stylePresetMenuPosition.top,
-              width: stylePresetMenuPosition.width,
-            }}
-          >
-            <div className="style-preset-menu-list">
-              <div className="style-preset-search-bar">
-                <Icon name="search" />
-                <input
-                  type="search"
-                  value={stylePresetSearch}
-                  placeholder={styleComposerUi.searchPlaceholder}
-                  aria-label={styleComposerUi.searchPlaceholder}
-                  onChange={(event) => setStylePresetSearch(event.target.value)}
-                />
-                {stylePresetSearch && (
-                  <button type="button" className="style-preset-search-clear" aria-label={styleComposerUi.clearAll} onClick={() => setStylePresetSearch("")}>
-                    <Icon name="close" />
-                  </button>
-                )}
-              </div>
-              <p className="style-preset-multi-hint">{styleComposerUi.multiSelectHint}</p>
-              {stylePromptPresetGroups.map((group) => {
-                const queryLower = stylePresetSearch.trim().toLocaleLowerCase();
-                const groupPresets = sortStyles(stylePromptPresets, settings?.stylePromptPresetSort).filter((preset) => {
-                  if ((preset.group || "Default") !== group) return false;
-                  if (!queryLower) return true;
-                  return `${preset.name}\n${preset.prompt}`.toLocaleLowerCase().includes(queryLower);
-                });
-                if (queryLower && groupPresets.length === 0) return null;
-                const expanded = queryLower ? true : selectedStylePresetGroup === group;
-                return (
-                  <section className={clsx("style-folder", expanded && "expanded")} key={group}>
-                    <header>
-                      <button type="button" onClick={() => setSelectedStylePresetGroup(expanded ? "all" : group)} aria-expanded={expanded}>
-                        <Icon name={expanded ? "folderOpen" : "folder"} />
-                        <span>{group === "Default" ? t("prompt.styleGroupDefault") : group}</span>
-                        <small>{groupPresets.length}</small>
-                        <Icon name="chevronRight" />
-                      </button>
-                      {group !== "Default" && <button type="button" className="style-folder-delete" title={t("prompt.styleGroupDelete")} aria-label={t("prompt.styleGroupDelete")} onClick={() => void deleteStylePromptGroup(group)}><Icon name="trash" /></button>}
-                    </header>
-                    <AnimatedCollapse open={expanded}>{<div className="style-folder-children">
-                      {groupPresets.length === 0 && <p>{queryLower ? styleComposerUi.noSearchMatch : generateText.prompt.stylePresetPlaceholder}</p>}
-                      {groupPresets.map((preset) => {
-                        const isIncluded = includedStylePresetIds.has(preset.id);
-                        const coverImage = (preset.previewImages ?? [])[styleCoverIndex(preset)] ?? (preset.previewImages ?? [])[0];
-                        return (
-                    <div className={clsx("style-preset-menu-item", preset.id === selectedStylePresetId && "active", isIncluded && "is-included")} key={preset.id}>
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={preset.id === selectedStylePresetId || isIncluded}
-                        onMouseEnter={() => setHoveredStylePresetId(preset.id)}
-                        onFocus={() => setHoveredStylePresetId(preset.id)}
-                        onClick={() => void applyStylePromptPreset(preset.id)}
-                      >
-                        <span className="style-preset-item-thumb" aria-hidden="true">
-                          {coverImage ? <img src={coverImage.fileUrl} alt="" loading="lazy" /> : <Icon name="palette" />}
-                        </span>
-                        <span className="style-preset-item-copy">
-                          <span className="style-preset-item-title-row">
-                            <strong>{preset.name}</strong>
-                            {isIncluded && <em className="style-preset-added-badge">{styleComposerUi.addedBadge}</em>}
-                          </span>
-                          <span className="style-preset-item-prompt">{preset.prompt}</span>
-                        </span>
-                        <small>
-                          <Icon name="eye" /> {(preset.previewImages ?? []).length}/9
-                        </small>
-                      </button>
-                      <button
-                        type="button"
-                        className={clsx("style-preset-more", isIncluded && "is-remove")}
-                        title={isIncluded ? styleComposerUi.removeFromPrompt : styleLabels[normalizeAppLanguage(settings?.language)].appendStyle}
-                        aria-label={(isIncluded ? styleComposerUi.removeFromPrompt : styleLabels[normalizeAppLanguage(settings?.language)].appendStyle) + ": " + preset.name}
-                        onClick={() => void toggleStylePromptPreset(preset.id)}
-                      >
-                        <Icon name={isIncluded ? "close" : "plus"} />
-                      </button>
-                      <button type="button" className="style-preset-more" title={t("prompt.styleMove")} aria-label={f("prompt.styleMoveTo", { name: preset.name })} onClick={() => setStylePresetActionId((current) => current === preset.id ? "" : preset.id)}><Icon name="moreHorizontal" /></button>
-                      {stylePresetActionId === preset.id && (
-                        <div className="style-preset-item-popover">
-                          <button type="button" onClick={() => {setStylePresetActionId(""); setStyleNamePrompt({stylePrompt: preset.prompt, fallbackName: preset.name, presetId: preset.id});}}>{({'zh-CN':'编辑名称与评分','zh-TW':'編輯名稱與評分','en-US':'Edit name and rating','ja-JP':'名前・評価を編集','ko-KR':'이름 및 평점 편집'}[settings?.language ?? 'zh-CN'])}</button>
-                          <strong>{t("prompt.styleMove")}</strong>
-                          {stylePromptPresetGroups.map((group) => (
-                            <button type="button" key={group} disabled={(preset.group || "Default") === group} onClick={() => void moveStylePromptPreset(preset.id, group)}>
-                              {(preset.group || "Default") === group && <Icon name="check" />}
-                              <span>{group === "Default" ? t("prompt.styleGroupDefault") : group}</span>
-                            </button>
-                          ))}
-                          <button type="button" className="danger" onClick={() => void deleteStylePromptPreset(preset.id)}><Icon name="trash" /><span>{generateText.prompt.stylePresetDelete}</span></button>
-                        </div>
-                      )}
-                    </div>
-                        );
-                      })}
-                    </div>}</AnimatedCollapse>
-                  </section>
-                );
-              })}
-              <button type="button" className="style-folder-create" onClick={() => setStyleGroupPromptOpen(true)}><Icon name="plus" /><span>{t("prompt.styleGroupCreate")}</span></button>
-            </div>
-            {hoveredStylePreset && (hoveredStylePreset.previewImages ?? []).length > 0 && (
-              <aside className="style-preset-hover-preview">
-                <strong>{hoveredStylePreset.name}</strong>
-                <div>
-                  {(hoveredStylePreset.previewImages ?? []).map((image) => (
-                    <img key={image.id} src={image.fileUrl} alt={`${hoveredStylePreset.name} · ${image.name}`} />
-                  ))}
-                </div>
-              </aside>
-            )}
-          </div>
-        </AppPortal>
+        <StylePresetMenu
+          menuRef={stylePresetMenuRef}
+          open={stylePresetMenuOpen}
+          redesign={redesign}
+          position={stylePresetMenuPosition}
+          stylePromptPresetGroups={stylePromptPresetGroups}
+          sortedPresets={sortedStylePromptPresets}
+          language={settings?.language}
+          selectedGroup={selectedStylePresetGroup}
+          selectedPresetId={selectedStylePresetId}
+          includedPresetIds={includedStylePresetIds}
+          initialActionId={initialStyleActionId}
+          styleComposerUi={styleComposerUi}
+          placeholderText={generateText.prompt.stylePresetPlaceholder}
+          deleteText={generateText.prompt.stylePresetDelete}
+          t={t}
+          f={f}
+          onSelectGroup={setSelectedStylePresetGroup}
+          onApplyPreset={(id) => void applyStylePromptPreset(id)}
+          onTogglePreset={(id) => void toggleStylePromptPreset(id)}
+          onEditPreset={handleEditStylePreset}
+          onMovePreset={moveStylePromptPreset}
+          onDeletePreset={deleteStylePromptPreset}
+          onDeleteGroup={(group) => void deleteStylePromptGroup(group)}
+          onCreateGroup={handleCreateStyleGroupOpen}
+        />
       )}
       {styleNamePrompt && (
         <InputModal
@@ -3706,14 +3962,13 @@ function GeneratePanel({openSettings}:{openSettings:()=>void}) {
           </button>
         </div>
 
-        {!redesign && costPreview}
+        {costPreview}
       </div>
       <AccountAndRunButton
         label={batchCount > 1 ? f("generate.batchRun", { count: batchCount }) : t("generate.run")}
         usesPreciseReferences onRun={() => void generate()}
         openSettings={openSettings}
         model={model}
-        costPreview={redesign ? costPreview : undefined}
         allowQueue
       />
     </>
@@ -3770,14 +4025,13 @@ function I2IPanel({ openSettings }: { openSettings: () => void }) {
           <div className="batch-inline-grid">{batchFields}</div>
         </> : batchFields}
         
-        {!redesign && costPreview}
+        {costPreview}
       </div>
       <AccountAndRunButton
         label={batchCount > 1 ? f("generate.batchRun", { count: batchCount }) : t("i2i.run")}
         usesPreciseReferences onRun={() => void generateI2I()}
         openSettings={openSettings}
         model={model}
-        costPreview={redesign ? costPreview : undefined}
       />
     </>
   );
@@ -5197,11 +5451,17 @@ function ZoomableImageStage({
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
   const canCompare = Boolean(compareBeforeImage?.fileUrl);
   const history = useAppStore((state) => state.history);
-  const navigation = imageStageNavigation(history, image);
+  const navigation = useMemo(() => imageStageNavigation(history, image), [history, image]);
   const navigationText = historyPickerText(language);
-  const previewImages = navigation.index < 0 ? [{ src: image.fileUrl, alt }] : history.map((item, index) => ({
-    src: index === navigation.index ? image.fileUrl : item.fileUrl, alt,
-  }));
+  const previewImages = useMemo(() => {
+    if (!fullscreen) return [];
+    return navigation.index < 0
+      ? [{ src: image.fileUrl, alt }]
+      : history.map((item, index) => ({
+          src: index === navigation.index ? image.fileUrl : item.fileUrl,
+          alt,
+        }));
+  }, [fullscreen, navigation.index, image.fileUrl, alt, history]);
   const frameSize = useMemo(() => {
     const shellWidth = shellSize.width;
     const shellHeight = shellSize.height;
@@ -5999,7 +6259,9 @@ function HistoryPanel({ redesign }: { redesign: boolean }) {
     });
   }
   const historyScrollRef = useRef<HTMLDivElement>(null);
-  const virtualizeHistory = history.length >= 80 && !isGenerating;
+  // Keep large history lists virtualized even while generating so toggling
+  // isGenerating never mounts thousands of history cards at once.
+  const virtualizeHistory = history.length >= 80;
   const historyRowVirtualizer = useVirtualizer({
     count: virtualizeHistory ? Math.ceil(history.length / 2) : 0,
     getScrollElement: () => historyScrollRef.current,
@@ -6007,6 +6269,13 @@ function HistoryPanel({ redesign }: { redesign: boolean }) {
     overscan: 4,
     getItemKey: (index) => history[index * 2]?.id ?? index,
   });
+  const historyItemGroupOptions = useMemo(
+    () => [
+      { value: "", label: t("history.ungrouped") },
+      ...groups.map((group) => ({ value: group.id, label: group.name })),
+    ],
+    [groups, t],
+  );
 
   function renameItem(item: HistoryItem) {
     const current = item.filePath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
@@ -6087,10 +6356,7 @@ function HistoryPanel({ redesign }: { redesign: boolean }) {
             value={item.groupId ?? ""}
             ariaLabel={t("history.itemGroupTitle")}
             label={<Icon name="folder" />}
-            options={[
-              { value: "", label: t("history.ungrouped") },
-              ...groups.map((group) => ({ value: group.id, label: group.name })),
-            ]}
+            options={historyItemGroupOptions}
             onChange={(value) => void setHistoryItemGroup(item.id, value || undefined)}
           />
         </div>
@@ -7977,11 +8243,21 @@ function MainPage() {
 
   useGlobalTypography(settings?.uiTypography);
 
-  // Apply theme class
+  // Apply theme class atomically (no mid-transition muddy-grey buttons) & cache hint for next cold start
   useEffect(() => {
     if (!settings) return;
+    const applyAtomic = (nextDark: boolean) => {
+      const root = document.documentElement;
+      if (root.classList.contains("theme-dark") === nextDark) return;
+      root.classList.add("theme-switching");
+      root.classList.toggle("theme-dark", nextDark);
+      void root.offsetHeight;
+      window.requestAnimationFrame(() => {
+        root.classList.remove("theme-switching");
+      });
+    };
     if (uiCaptureTheme === "dark" || uiCaptureTheme === "light") {
-      document.documentElement.classList.toggle("theme-dark", uiCaptureTheme === "dark");
+      applyAtomic(uiCaptureTheme === "dark");
       return;
     }
     const resolved =
@@ -7990,7 +8266,12 @@ function MainPage() {
           ? "dark"
           : "light"
         : settings.theme;
-    document.documentElement.classList.toggle("theme-dark", resolved === "dark");
+    applyAtomic(resolved === "dark");
+    try {
+      window.localStorage.setItem("langbai.theme-hint.v1", resolved);
+    } catch {
+      // Ignore storage failures in restricted contexts.
+    }
   }, [settings?.theme, uiCaptureTheme]);
 
   // Motion is an explicit in-app accessibility choice. Do not inherit Windows'

@@ -211,24 +211,114 @@ interface IndexedPreset {
   coreAtoms: string[];
   coreSet: Set<string>;
   normalized: string;
+  order: number;
 }
 
-function indexPresets(presets: readonly StylePromptPreset[]): IndexedPreset[] {
-  return presets
-    .map((preset) => {
-      const atoms = splitStylePromptAtoms(preset.prompt);
-      const exactAtoms = atoms.map(normalizeAtom);
-      const coreAtoms = atoms.map(normalizeCoreAtom);
-      return {
-        preset,
-        exactAtoms,
-        coreAtoms,
-        coreSet: new Set(coreAtoms),
-        normalized: normalizeAtom(preset.prompt),
-      };
-    })
-    .filter((entry) => entry.exactAtoms.length > 0)
-    .sort((a, b) => b.exactAtoms.length - a.exactAtoms.length || b.normalized.length - a.normalized.length);
+interface PresetIndex {
+  all: IndexedPreset[];
+  byFirstCore: Map<string, IndexedPreset[]>;
+  byContainedCore: Map<string, IndexedPreset[]>;
+  // Snapshot for O(N) mutation guard so even in-place array/preset edits stay 100% accurate.
+  length: number;
+  refs: readonly StylePromptPreset[];
+  prompts: readonly string[];
+  names: readonly string[];
+  covers: readonly (string | undefined)[];
+}
+
+const presetIndexCache = new WeakMap<readonly StylePromptPreset[], PresetIndex>();
+let lastParsePrompt = "";
+let lastParseIndex: PresetIndex | null = null;
+let lastParseResult: StylePromptSegment[] = [];
+
+function isPresetIndexValid(cached: PresetIndex, presets: readonly StylePromptPreset[]): boolean {
+  if (cached.length !== presets.length) return false;
+  for (let i = 0; i < presets.length; i += 1) {
+    const preset = presets[i];
+    if (
+      preset !== cached.refs[i] ||
+      preset.prompt !== cached.prompts[i] ||
+      preset.name !== cached.names[i] ||
+      presetCoverUrl(preset) !== cached.covers[i]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getPresetIndex(presets: readonly StylePromptPreset[]): PresetIndex {
+  const cached = presetIndexCache.get(presets);
+  if (cached && isPresetIndexValid(cached, presets)) {
+    return cached;
+  }
+
+  const refs: StylePromptPreset[] = new Array(presets.length);
+  const prompts: string[] = new Array(presets.length);
+  const names: string[] = new Array(presets.length);
+  const covers: (string | undefined)[] = new Array(presets.length);
+  const all: IndexedPreset[] = [];
+
+  for (let i = 0; i < presets.length; i += 1) {
+    const preset = presets[i];
+    refs[i] = preset;
+    prompts[i] = preset.prompt;
+    names[i] = preset.name;
+    covers[i] = presetCoverUrl(preset);
+
+    const atoms = splitStylePromptAtoms(preset.prompt);
+    if (atoms.length === 0) continue;
+    const exactAtoms = atoms.map(normalizeAtom);
+    const coreAtoms = atoms.map(normalizeCoreAtom);
+    all.push({
+      preset,
+      exactAtoms,
+      coreAtoms,
+      coreSet: new Set(coreAtoms),
+      normalized: normalizeAtom(preset.prompt),
+      order: 0,
+    });
+  }
+
+  all.sort((a, b) => b.exactAtoms.length - a.exactAtoms.length || b.normalized.length - a.normalized.length);
+
+  const byFirstCore = new Map<string, IndexedPreset[]>();
+  const byContainedCore = new Map<string, IndexedPreset[]>();
+  for (let i = 0; i < all.length; i += 1) {
+    const entry = all[i];
+    entry.order = i;
+    const firstCore = entry.coreAtoms[0];
+    let firstBucket = byFirstCore.get(firstCore);
+    if (!firstBucket) {
+      firstBucket = [];
+      byFirstCore.set(firstCore, firstBucket);
+    }
+    firstBucket.push(entry);
+
+    if (entry.coreAtoms.length >= 2) {
+      for (const core of entry.coreSet) {
+        let containedBucket = byContainedCore.get(core);
+        if (!containedBucket) {
+          containedBucket = [];
+          byContainedCore.set(core, containedBucket);
+        }
+        containedBucket.push(entry);
+      }
+    }
+  }
+
+  const index: PresetIndex = {
+    all,
+    byFirstCore,
+    byContainedCore,
+    length: presets.length,
+    refs,
+    prompts,
+    names,
+    covers,
+  };
+  presetIndexCache.set(presets, index);
+  return index;
 }
 
 function summarizeGroupWeight(children: readonly StylePromptSubItem[]): number | null {
@@ -251,11 +341,17 @@ export function parseStylePromptSegments(
   stylePrompt: string,
   presets: readonly StylePromptPreset[] = [],
 ): StylePromptSegment[] {
-  const rawAtoms = splitStylePromptAtoms(stylePrompt);
+  const promptText = stylePrompt ?? "";
+  if (!promptText.trim()) return [];
+  const index = getPresetIndex(presets);
+  if (lastParseIndex === index && lastParsePrompt === promptText) {
+    return lastParseResult.slice();
+  }
+
+  const rawAtoms = splitStylePromptAtoms(promptText);
   if (!rawAtoms.length) return [];
   const exactAtoms = rawAtoms.map(normalizeAtom);
   const coreAtoms = rawAtoms.map(normalizeCoreAtom);
-  const indexed = indexPresets(presets);
   const segments: StylePromptSegment[] = [];
 
   let i = 0;
@@ -271,33 +367,37 @@ export function parseStylePromptSegments(
     } | null = null;
 
     // 1. Exact or weight-tweaked full-sequence preset match starting at i
-    for (const candidate of indexed) {
-      const span = candidate.exactAtoms.length;
-      if (i + span > rawAtoms.length) continue;
-      let exactMatch = true;
-      let coreMatch = true;
-      for (let j = 0; j < span; j += 1) {
-        if (exactAtoms[i + j] !== candidate.exactAtoms[j]) exactMatch = false;
-        if (coreAtoms[i + j] !== candidate.coreAtoms[j]) coreMatch = false;
-      }
-      if (exactMatch || coreMatch) {
-        const slice = rawAtoms.slice(i, i + span);
-        const raw = slice.join(", ");
-        const children = slice.map((atom, idx) => buildSubItem(atom, `${segments.length}-${idx}`));
-        const outerWrapped = span === 1 && splitStylePromptAtoms(children[0].content).length > 1;
-        const expandedChildren = outerWrapped
-          ? splitStylePromptAtoms(children[0].content).map((atom, idx) => buildSubItem(atom, `${segments.length}-${idx}`))
-          : children;
-        matched = {
-          preset: candidate.preset,
-          span,
-          raw,
-          weight: outerWrapped ? children[0].weight : summarizeGroupWeight(expandedChildren),
-          content: outerWrapped ? children[0].content : raw,
-          children: expandedChildren,
-          outerWrapped,
-        };
-        break;
+    const firstCandidates = index.byFirstCore.get(coreAtoms[i]);
+    if (firstCandidates) {
+      for (const candidate of firstCandidates) {
+        const span = candidate.exactAtoms.length;
+        if (i + span > rawAtoms.length) continue;
+        let exactMatch = true;
+        let coreMatch = true;
+        for (let j = 0; j < span; j += 1) {
+          if (exactAtoms[i + j] !== candidate.exactAtoms[j]) exactMatch = false;
+          if (coreAtoms[i + j] !== candidate.coreAtoms[j]) coreMatch = false;
+          if (!exactMatch && !coreMatch) break;
+        }
+        if (exactMatch || coreMatch) {
+          const slice = rawAtoms.slice(i, i + span);
+          const raw = slice.join(", ");
+          const children = slice.map((atom, idx) => buildSubItem(atom, `${segments.length}-${idx}`));
+          const outerWrapped = span === 1 && splitStylePromptAtoms(children[0].content).length > 1;
+          const expandedChildren = outerWrapped
+            ? splitStylePromptAtoms(children[0].content).map((atom, idx) => buildSubItem(atom, `${segments.length}-${idx}`))
+            : children;
+          matched = {
+            preset: candidate.preset,
+            span,
+            raw,
+            weight: outerWrapped ? children[0].weight : summarizeGroupWeight(expandedChildren),
+            content: outerWrapped ? children[0].content : raw,
+            children: expandedChildren,
+            outerWrapped,
+          };
+          break;
+        }
       }
     }
 
@@ -308,21 +408,24 @@ export function parseStylePromptSegments(
         const innerRawAtoms = splitStylePromptAtoms(unwrapped.content);
         if (innerRawAtoms.length > 1) {
           const innerCores = innerRawAtoms.map(normalizeCoreAtom);
-          for (const candidate of indexed) {
-            if (
-              candidate.coreAtoms.length === innerCores.length &&
-              candidate.coreAtoms.every((core, idx) => core === innerCores[idx])
-            ) {
-              matched = {
-                preset: candidate.preset,
-                span: 1,
-                raw: rawAtoms[i],
-                weight: unwrapped.weight,
-                content: unwrapped.content,
-                children: innerRawAtoms.map((atom, idx) => buildSubItem(atom, `${segments.length}-${idx}`)),
-                outerWrapped: true,
-              };
-              break;
+          const wrappedCandidates = index.byFirstCore.get(innerCores[0]);
+          if (wrappedCandidates) {
+            for (const candidate of wrappedCandidates) {
+              if (
+                candidate.coreAtoms.length === innerCores.length &&
+                candidate.coreAtoms.every((core, idx) => core === innerCores[idx])
+              ) {
+                matched = {
+                  preset: candidate.preset,
+                  span: 1,
+                  raw: rawAtoms[i],
+                  weight: unwrapped.weight,
+                  content: unwrapped.content,
+                  children: innerRawAtoms.map((atom, idx) => buildSubItem(atom, `${segments.length}-${idx}`)),
+                  outerWrapped: true,
+                };
+                break;
+              }
             }
           }
         }
@@ -332,21 +435,23 @@ export function parseStylePromptSegments(
     // 3. Ordered contiguous subset match (when user expanded a multi-artist preset and deleted 1+ sub-artists)
     if (!matched) {
       let bestSubset: { candidate: IndexedPreset; span: number } | null = null;
-      for (const candidate of indexed) {
-        if (candidate.coreAtoms.length < 2) continue;
-        let pIdx = candidate.coreAtoms.indexOf(coreAtoms[i]);
-        if (pIdx < 0) continue;
-        let span = 1;
-        let scanPreset = pIdx + 1;
-        while (i + span < rawAtoms.length && scanPreset < candidate.coreAtoms.length) {
-          const foundAt = candidate.coreAtoms.indexOf(coreAtoms[i + span], scanPreset);
-          if (foundAt < 0) break;
-          span += 1;
-          scanPreset = foundAt + 1;
-        }
-        // Require at least 2 matching atoms so we don't steal an unrelated single artist
-        if (span >= 2 && (!bestSubset || span > bestSubset.span)) {
-          bestSubset = { candidate, span };
+      const subsetCandidates = index.byContainedCore.get(coreAtoms[i]);
+      if (subsetCandidates) {
+        for (const candidate of subsetCandidates) {
+          const pIdx = candidate.coreAtoms.indexOf(coreAtoms[i]);
+          if (pIdx < 0) continue;
+          let span = 1;
+          let scanPreset = pIdx + 1;
+          while (i + span < rawAtoms.length && scanPreset < candidate.coreAtoms.length) {
+            const foundAt = candidate.coreAtoms.indexOf(coreAtoms[i + span], scanPreset);
+            if (foundAt < 0) break;
+            span += 1;
+            scanPreset = foundAt + 1;
+          }
+          // Require at least 2 matching atoms so we don't steal an unrelated single artist
+          if (span >= 2 && (!bestSubset || span > bestSubset.span)) {
+            bestSubset = { candidate, span };
+          }
         }
       }
       if (bestSubset) {
@@ -404,7 +509,10 @@ export function parseStylePromptSegments(
     i += 1;
   }
 
-  return segments;
+  lastParsePrompt = promptText;
+  lastParseIndex = index;
+  lastParseResult = segments;
+  return segments.slice();
 }
 
 export function composeStylePromptSegments(segments: readonly Pick<StylePromptSegment, "raw">[]): string {

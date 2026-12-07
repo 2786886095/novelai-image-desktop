@@ -58,6 +58,199 @@ export interface PersistedData {
 }
 
 let cache: PersistedData | null = null;
+let cachedHistoryRef: HistoryItem[] | null = null;
+let cachedHistoryJson: string | null = null;
+let storeWriteVersion = 0;
+let asyncWriteInFlight = false;
+let asyncWriteChain: Promise<void> = Promise.resolve();
+let deferredFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let deferredFlushDirty = false;
+const DEFERRED_STORE_FLUSH_MS = 1500;
+// Non-credential, high-frequency UI draft/view preferences that commit to memory
+// immediately and flush asynchronously off the main thread (with guaranteed sync
+// flush on app quit).
+const ASYNC_DEFERRED_SETTING_KEYS = new Set<string>([
+  "lastGenerationState",
+  "theme",
+  "streamPreviewEnabled",
+  "activeHistoryGroupId",
+  "generationGroupId",
+  "modelMode",
+]);
+
+function serializeHistoryItems(items: HistoryItem[]): string {
+  if (cachedHistoryRef === items && cachedHistoryJson !== null) {
+    return cachedHistoryJson;
+  }
+  const json = JSON.stringify(items);
+  cachedHistoryRef = items;
+  cachedHistoryJson = json;
+  return json;
+}
+
+function updatePrependHistoryCache(prevItems: HistoryItem[], added: HistoryItem[], nextItems: HistoryItem[]): void {
+  if (cachedHistoryRef !== prevItems || cachedHistoryJson === null) {
+    cachedHistoryRef = null;
+    cachedHistoryJson = null;
+    return;
+  }
+  if (added.length === 0) {
+    cachedHistoryRef = nextItems;
+    return;
+  }
+  const addedJson = JSON.stringify(added);
+  if (cachedHistoryJson === "[]") {
+    cachedHistoryJson = addedJson;
+  } else {
+    cachedHistoryJson = `${addedJson.slice(0, -1)},${cachedHistoryJson.slice(1)}`;
+  }
+  cachedHistoryRef = nextItems;
+}
+
+function serializeStoreForDisk(data: PersistedData, replacements: ReadonlySet<string> = new Set()): string {
+  const encrypted = encryptForDisk(data, replacements);
+  const { history, ...rest } = encrypted;
+  const restJson = JSON.stringify(rest, null, 2);
+  const historyJson = serializeHistoryItems(history);
+  if (restJson === "{}") {
+    return `{\n  "history": ${historyJson}\n}`;
+  }
+  return `${restJson.slice(0, -2)},\n  "history": ${historyJson}\n}`;
+}
+
+async function atomicWriteFileAsync(file: string, data: string, isStale?: () => boolean): Promise<void> {
+  if (isStale?.()) return;
+  const tmp = path.join(path.dirname(file), "." + path.basename(file) + ".tmp-" + process.pid + "-" + crypto.randomBytes(8).toString("hex"));
+  let owned = false;
+  try {
+    const fh = await fs.promises.open(tmp, "wx");
+    owned = true;
+    try {
+      await fh.writeFile(data, "utf8");
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+    for (let attempt = 0; ; attempt++) {
+      if (isStale?.()) return;
+      try {
+        await fs.promises.rename(tmp, file);
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (attempt >= 4 || !["EPERM", "EBUSY", "EACCES"].includes(code ?? "")) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 20 * 2 ** attempt));
+      }
+    }
+  } finally {
+    if (owned) {
+      try { await fs.promises.unlink(tmp); } catch { /* Renamed already, or retain original error. */ }
+    }
+  }
+}
+
+async function rotateBackupsAsync(file: string): Promise<void> {
+  try {
+    const bak1 = `${file}.bak`;
+    const bak2 = `${file}.bak2`;
+    try { await fs.promises.unlink(bak2); } catch { /* ignore ENOENT */ }
+    try { await fs.promises.rename(bak1, bak2); } catch { /* ignore ENOENT */ }
+    try {
+      await fs.promises.link(file, bak1);
+    } catch {
+      try { await fs.promises.copyFile(file, bak1); } catch { /* ignore ENOENT */ }
+    }
+  } catch {
+    // best-effort
+  }
+}
+
+function cancelDeferredStoreFlush() {
+  if (deferredFlushTimer) {
+    clearTimeout(deferredFlushTimer);
+    deferredFlushTimer = null;
+  }
+  deferredFlushDirty = false;
+}
+
+function scheduleDeferredStoreFlush() {
+  deferredFlushDirty = true;
+  if (deferredFlushTimer) clearTimeout(deferredFlushTimer);
+  deferredFlushTimer = setTimeout(() => {
+    deferredFlushTimer = null;
+    if (!deferredFlushDirty || !cache) return;
+    const snapshot = cache;
+    const version = ++storeWriteVersion;
+    const file = storePath();
+    let payload: string;
+    try {
+      payload = serializeStoreForDisk(snapshot);
+    } catch (error) {
+      console.warn("[store] deferred serialization failed", error);
+      return;
+    }
+    deferredFlushDirty = false;
+    asyncWriteInFlight = true;
+    asyncWriteChain = asyncWriteChain.then(async () => {
+      if (version !== storeWriteVersion) return;
+      try {
+        await fs.promises.mkdir(path.dirname(file), { recursive: true });
+        if (version !== storeWriteVersion) return;
+        await rotateBackupsAsync(file);
+        if (version !== storeWriteVersion) return;
+        await atomicWriteFileAsync(file, payload, () => version !== storeWriteVersion);
+      } catch (error) {
+        console.warn("[store] deferred async flush failed", error);
+      } finally {
+        if (version === storeWriteVersion) asyncWriteInFlight = false;
+      }
+    });
+  }, DEFERRED_STORE_FLUSH_MS);
+  deferredFlushTimer.unref?.();
+}
+
+export function flushPendingStoreWrites() {
+  if ((!deferredFlushDirty && !asyncWriteInFlight) || !cache) {
+    cancelDeferredStoreFlush();
+    return;
+  }
+  const snapshot = cache;
+  cancelDeferredStoreFlush();
+  writeStore(snapshot);
+}
+
+function isUsageCountOnlyStyleUpdate(
+  prev: AppSettings["stylePromptPresets"],
+  next: AppSettings["stylePromptPresets"],
+): boolean {
+  if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) return false;
+  let usageChanged = false;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (!a || !b) return false;
+    if (
+      a.id !== b.id ||
+      a.name !== b.name ||
+      a.prompt !== b.prompt ||
+      a.group !== b.group ||
+      (a.rating ?? 0) !== (b.rating ?? 0) ||
+      a.sortOrder !== b.sortOrder ||
+      a.coverImageId !== b.coverImageId ||
+      a.createdAt !== b.createdAt
+    ) {
+      return false;
+    }
+    const imgsA = a.previewImages ?? [];
+    const imgsB = b.previewImages ?? [];
+    if (imgsA.length !== imgsB.length) return false;
+    for (let j = 0; j < imgsA.length; j += 1) {
+      if (imgsA[j]?.id !== imgsB[j]?.id || imgsA[j]?.filePath !== imgsB[j]?.filePath) return false;
+    }
+    if ((a.usageCount ?? 0) !== (b.usageCount ?? 0)) usageChanged = true;
+  }
+  return usageChanged;
+}
 configureLegacyNaiBinding(()=>{const data=readStore();return {token:data.token,apiBaseUrl:data.settings.apiBaseUrl,imageBaseUrl:data.settings.imageBaseUrl,allowCustomEndpoint:data.settings.allowCustomEndpoint};});
 
 function storePath() {
@@ -634,7 +827,7 @@ export function readStore(): PersistedData {
   const recovered = readWithBackupRecoverySync<PersistedData>(
     file,
     (raw) => normalize(decryptFromDisk(JSON.parse(raw) as Partial<PersistedData>)),
-    (value) => JSON.stringify(encryptForDisk(value), null, 2),
+    (value) => serializeStoreForDisk(value),
   );
   if (recovered) {
     if (recovered.recoveredFrom) {
@@ -677,10 +870,15 @@ export function writeStore(next: PersistedData, replaceCredentials: readonly str
     }
   }
   const file = storePath();
+  // Supersede any queued/in-flight async write so it can never overwrite this
+  // synchronous commit.
+  storeWriteVersion += 1;
+  asyncWriteInFlight = false;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   rotateBackupsSync(file);
-  atomicWriteFileSync(file, JSON.stringify(encryptForDisk(next, new Set(replaceCredentials)), null, 2));
+  atomicWriteFileSync(file, serializeStoreForDisk(next, new Set(replaceCredentials)));
   for (const key of replaceCredentials) credentialVault.forget(key);
+  cancelDeferredStoreFlush();
   cache = next; // commit cache only after persistence succeeds
   commitImageSettings(next.settings);
 }
@@ -723,12 +921,27 @@ export function setSetting<K extends SettingKey>(key: K, value: AppSettings[K]):
   if ((PROTECTED_DIRECTORY_KEYS as readonly string[]).includes(key) && typeof value === "string") {
     assertSafeDataDirectory(value, installedAppDir());
   }
-  const data = { ...readStore() }; // Failed persistence must not mutate the live settings cache.
+  const prevData = readStore();
+  const data = { ...prevData }; // Failed persistence must not mutate the live settings cache.
   const replaceCredential = (SENSITIVE_SETTING_KEYS as readonly string[]).includes(key);
   data.settings = {
     ...data.settings,
     [key]: key === "negativePromptPresets" ? normalizeNegativePromptPresets(value) : key === "automaticComparison" ? normalizeAutomaticComparison(value) : key === "uiTypography" ? normalizeTypography(value) : key === "agentUiPreferences" ? normalizeAgentUiPreferences(value) : key === "language" ? normalizeLanguage(value) : key === "completionSound" ? normalizeCompletionSound(value) : key === "openaiImageEdit" ? normalizeOpenAIImageEditSettings(value) : key === "inpaintEngine" ? (value === "openai" ? "openai" : "novelai") : value,
   };
+  // High-frequency draft updates (every keystroke / slider tick / style switch)
+  // and usageCount-only telemetry updates commit immediately to the in-memory
+  // cache and coalesce disk fsync writes on a short debounce + app quit flush,
+  // avoiding synchronous multi-MB JSON + fsyncSync stalls on the main thread.
+  const deferFlush =
+    !replaceCredential &&
+    (ASYNC_DEFERRED_SETTING_KEYS.has(key) ||
+      (key === "stylePromptPresets" &&
+        isUsageCountOnlyStyleUpdate(prevData.settings.stylePromptPresets, data.settings.stylePromptPresets)));
+  if (deferFlush) {
+    cache = { ...data, settings: normalizeNovelAiSettings(data.settings) };
+    scheduleDeferredStoreFlush();
+    return cache.settings[key];
+  }
   writeStore(data, replaceCredential ? [key] : []);
   return data.settings[key];
 }
@@ -798,8 +1011,10 @@ export function addHistory(items: HistoryItem[]) {
   // The selected history group is a view filter, not a save destination.
   // Callers that own a destination (for example a comic project) set groupId
   // explicitly on their history items.
-  data.history = [...items, ...data.history];
-  writeStore(data);
+  const prevHistory = data.history;
+  const nextHistory = [...items, ...prevHistory];
+  updatePrependHistoryCache(prevHistory, items, nextHistory);
+  writeStore({ ...data, history: nextHistory });
 }
 
 function textToolHistoryKey(kind: "convert" | "reverse"): "convertHistory" | "reverseHistory" {
@@ -1017,7 +1232,7 @@ export function findMovedHistoryFile(
 // it actually completed (see findMovedHistoryFile's `inconclusive`), so an
 // offline drive or a huge library can't wipe the whole index in one pass.
 let lastHistoryReconcileAt = 0;
-const HISTORY_RECONCILE_INTERVAL_MS = 10_000;
+const HISTORY_RECONCILE_INTERVAL_MS = 5 * 60_000;
 
 export type MissingHistoryRecoveryResult = {
   status: "present" | "relinked" | "removed" | "unavailable";

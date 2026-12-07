@@ -136,7 +136,45 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
   }
   private func beneath(_ url: URL, _ root: URL) -> Bool {
     let base = root.standardizedFileURL.path
-    return url.standardizedFileURL.path.hasPrefix(base + "/")
+    let target = url.standardizedFileURL.path
+    return target.hasPrefix(base + "/") ||
+      target.precomposedStringWithCanonicalMapping.lowercased()
+        .hasPrefix(base.precomposedStringWithCanonicalMapping.lowercased() + "/")
+  }
+
+  private func pathsEqualOnAPFS(_ a: String, _ b: String) -> Bool {
+    a.precomposedStringWithCanonicalMapping.lowercased() ==
+      b.precomposedStringWithCanonicalMapping.lowercased()
+  }
+
+  private func hasNoNestedSymlink(under realRoot: URL, suffix: String) -> Bool {
+    var cursor = realRoot
+    for part in suffix.split(separator: "/") {
+      cursor.appendPathComponent(String(part))
+      var info = stat()
+      if Darwin.lstat(cursor.path, &info) == 0 {
+        if (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) { return false }
+      } else if errno != ENOENT {
+        return false
+      }
+    }
+    return true
+  }
+
+  private func matchingRememberedRoot(for raw: String) -> String? {
+    let resolvedRaw = URL(fileURLWithPath: raw).standardizedFileURL.resolvingSymlinksInPath().path
+    let normRaw = resolvedRaw.precomposedStringWithCanonicalMapping.lowercased()
+    let candidates = records.compactMap { $0["path"] as? String }.sorted(by: { $0.count > $1.count })
+    for root in candidates {
+      let resolvedRoot = URL(fileURLWithPath: root).standardizedFileURL.resolvingSymlinksInPath().path
+      let normRoot = resolvedRoot.precomposedStringWithCanonicalMapping.lowercased()
+      if raw.hasPrefix(root + "/") ||
+          resolvedRaw.hasPrefix(resolvedRoot + "/") ||
+          normRaw.hasPrefix(normRoot + "/") {
+        return root
+      }
+    }
+    return nil
   }
 
   private func canonicalAppURL(_ raw: String) -> URL? {
@@ -148,10 +186,18 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
     let realHome = home.resolvingSymlinksInPath()
     // /var -> /private/var is a system alias ABOVE the container. A symlink
     // within the app tree, even one that points back inside, is not authorized.
+    // On iOS APFS (case-insensitive, case-preserving, NFC/NFD), realpath returns
+    // the on-disk casing (e.g. Images/Favorites vs images/favorites), so compare
+    // canonically while still rejecting any nested symlink via lstat.
     for spelling in [home, realHome] where url == spelling || beneath(url, spelling) {
       let suffix = String(url.path.dropFirst(spelling.path.count))
       let expected = URL(fileURLWithPath: realHome.path + suffix).standardizedFileURL
-      if url.resolvingSymlinksInPath().path == expected.path { return url }
+      let resolved = url.resolvingSymlinksInPath()
+      if (resolved == realHome || beneath(resolved, realHome)) &&
+          pathsEqualOnAPFS(resolved.path, expected.path) &&
+          hasNoNestedSymlink(under: realHome, suffix: suffix) {
+        return url
+      }
     }
     return nil
   }
@@ -230,8 +276,7 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
       result(FlutterError(code: "output_folder_invalid", message: "Invalid image size limit", details: nil)); return
     }
     let file = URL(fileURLWithPath: raw).standardizedFileURL
-    let remembered = records.compactMap { $0["path"] as? String }.sorted(by: { $0.count > $1.count })
-      .first(where: { raw.hasPrefix($0 + "/") })
+    let remembered = matchingRememberedRoot(for: raw)
     let base: URL
     let external: Bool
     if let root = remembered {
@@ -428,7 +473,7 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
           !raw.dropFirst().split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
           roots.count <= 2 else { throw problem("Invalid mutation path") }
     let file = URL(fileURLWithPath: raw).standardizedFileURL
-    let remembered = records.compactMap { $0["path"] as? String }.sorted(by: { $0.count > $1.count }).first(where: { raw.hasPrefix($0 + "/") })
+    let remembered = matchingRememberedRoot(for: raw)
     let base: URL
     let external: Bool
     if let root = remembered {
@@ -451,7 +496,7 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
     let realBase = base.resolvingSymlinksInPath()
     let suffix = String(original.path.dropFirst(base.path.count))
     let expected = URL(fileURLWithPath: realBase.path + suffix).standardizedFileURL
-    guard coordinated.resolvingSymlinksInPath().path == expected.path,
+    guard pathsEqualOnAPFS(coordinated.resolvingSymlinksInPath().path, expected.path),
           beneath(expected, realBase) else { throw problem("Coordinator changed file identity or root") }
     // Permit only system aliases above root, never links within its subtree.
     var cursor = realBase

@@ -58,6 +58,7 @@ html body .field .select-menu-trigger {
   border: 1px solid var(--border); border-radius: var(--studio-control-radius);
   background: var(--bg-input); color: var(--text-primary); line-height: 1.4;
 }
+html body .field .select-menu-trigger { padding-inline-end: 36px; }
 html body .field textarea { padding: 8px var(--studio-control-padding-x); border-radius: var(--studio-control-radius); background: var(--bg-input); color: var(--text-primary); }
 html body .field :is(input, select, textarea, .select-menu-trigger):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-color: var(--accent); box-shadow: var(--focus-ring); }
 html body .field :is(input, select, textarea, .select-menu-trigger):disabled { background: var(--bg-subtle); color: var(--text-muted); cursor: not-allowed; opacity: 1; }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { Icon } from "./icons";
 import {
@@ -57,21 +57,27 @@ function WheelWeightSlot({
   );
 }
 
-export function StylePromptComposer({
+export const StylePromptComposer = memo(function StylePromptComposer({
   value,
   presets,
+  segments: providedSegments,
   language,
   ariaLabel,
   onChange,
 }: {
   value: string;
   presets: readonly StylePromptPreset[];
+  segments?: readonly StylePromptSegment[];
   language: unknown;
   ariaLabel: string;
   onChange: (next: string) => void;
 }) {
   const ui = useMemo(() => styleComposerCopy(language), [language]);
-  const segments = useMemo(() => parseStylePromptSegments(value, presets), [value, presets]);
+  const computedSegments = useMemo(
+    () => (providedSegments ? providedSegments : parseStylePromptSegments(value, presets)),
+    [providedSegments, value, presets],
+  );
+  const segments = computedSegments;
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [looseExpanded, setLooseExpanded] = useState(false);
   const [activeWheelKey, setActiveWheelKey] = useState<string | null>(null);
@@ -186,7 +192,7 @@ export function StylePromptComposer({
                 >
                   <span className="style-segment-visual" aria-hidden="true">
                     {segment.coverUrl ? (
-                      <img src={segment.coverUrl} alt="" loading="lazy" />
+                      <img src={segment.coverUrl} alt="" loading="lazy" decoding="async" />
                     ) : (
                       <Icon name={segment.isArtistTag ? "palette" : "sparkles"} />
                     )}
@@ -207,7 +213,7 @@ export function StylePromptComposer({
                 >
                   <span className="style-segment-visual" aria-hidden="true">
                     {segment.coverUrl ? (
-                      <img src={segment.coverUrl} alt="" loading="lazy" />
+                      <img src={segment.coverUrl} alt="" loading="lazy" decoding="async" />
                     ) : (
                       <Icon name={segment.isArtistTag ? "palette" : "sparkles"} />
                     )}
@@ -348,4 +354,4 @@ export function StylePromptComposer({
       })}
     </div>
   );
-}
+});

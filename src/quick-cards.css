@@ -150,7 +150,7 @@
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill, 999px);
   white-space: nowrap;
 }
 
@@ -193,20 +193,28 @@
   outline: none;
 }
 
-.history-title-heading {
+.history-title .history-title-heading {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.history-title .history-title-heading > strong {
+  white-space: nowrap;
 }
 
 .quick-rail-button {
-  min-height: 26px !important;
+  width: auto !important;
+  flex: 0 0 auto;
+  min-height: 24px !important;
   padding: 2px 9px !important;
   font-size: 11.5px !important;
   font-weight: 600 !important;
-  border-radius: 999px !important;
+  border-radius: var(--radius-pill, 999px) !important;
   gap: 4px !important;
+  white-space: nowrap;
 }
 
 .history-restore-btn {
@@ -214,14 +222,4 @@
   padding: 3px 10px !important;
   font-size: 11.5px !important;
   white-space: nowrap;
-}
-
-.theme-dark .quick-card-apply {
-  background: rgba(31, 26, 52, 0.86);
-  border-color: rgba(196, 181, 253, 0.22);
-}
-
-.theme-dark .quick-cards fieldset {
-  background: rgba(19, 16, 33, 0.72);
-  border-color: rgba(196, 181, 253, 0.2);
 }

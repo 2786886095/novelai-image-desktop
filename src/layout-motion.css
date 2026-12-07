@@ -26,9 +26,11 @@ html .favorites-directory p {overflow-wrap:anywhere;}
 html .gallery-favorites-body {flex:1 1 auto;min-height:0;}
 html .gallery-favorites-filters {align-items:start;grid-auto-rows:auto;}
 html .gallery-favorites-filters :is(input,.select-menu-trigger),html .gallery-favorites-modal footer input {height:38px;min-height:38px;max-height:38px;min-width:0;box-sizing:border-box;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-input);color:var(--text-primary);}
+html .gallery-favorites-filters .select-menu-trigger {padding-inline-end:34px;}
 html .gallery-favorites-modal footer {flex:0 0 auto;min-height:58px;}
 html .gallery-favorites-search {width:100%;}
 html .gallery-favorites-page {width:72px;}
+html .favorites-filter label {white-space:nowrap;flex-shrink:0;}
 html .favorites-filter .select-menu {min-width:140px;}
 html .works-toolbar>.select-menu {flex:0 1 150px;min-width:120px;max-width:100%;}
 /* inpaint: wrap all actions; no invisible sideways command strip. */

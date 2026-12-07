@@ -200,6 +200,7 @@ class DataBackupService {
     'history_index_v2',
     'history_groups',
     'app_settings',
+    'local_favorites_v1',
     'texttool_convert_history_v1',
     'texttool_reverse_history_v1',
     'reference_preset_library_v1',
