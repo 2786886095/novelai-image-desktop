@@ -188,7 +188,7 @@ class MobileLocalFavorites extends ChangeNotifier {
             (!Platform.isAndroid && custom.startsWith('/storage/')))) {
       return defaultDirectory.path;
     }
-    return custom;
+    return Platform.isIOS ? _stripPrivateVar(custom) : custom;
   }
 
   Future<LocalFavoriteLibrary> _read() async {
@@ -258,7 +258,8 @@ class MobileLocalFavorites extends ChangeNotifier {
       throw FileSystemException(
           'Linked favorites directory is not allowed', directory);
     }
-    return Directory(directory).resolveSymbolicLinks();
+    final resolved = await Directory(directory).resolveSymbolicLinks();
+    return Platform.isIOS ? _stripPrivateVar(resolved) : resolved;
   }
 
   Future<LocalFavoriteLibrary> list() => _serial(_read);

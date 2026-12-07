@@ -15,6 +15,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 
 import '../billing/anlas.dart';
 import '../i18n/runtime_text.dart';
@@ -1147,7 +1148,7 @@ class BatchRedrawController extends ChangeNotifier implements BatchRestoreEditor
         try {
           final file = File('${temp.path}/${_safe(_projectName())}.batch.json');
           await BatchSources.writePortable(file, project);
-          await Share.shareXFiles([XFile(file.path)]);
+          await shareFilesSafely([XFile(file.path)]);
         } finally {
           await temp.delete(recursive: true);
         }
@@ -1313,7 +1314,7 @@ class BatchRedrawController extends ChangeNotifier implements BatchRestoreEditor
               ? staged
               : await staged.rename('${temp.path}/$name.zip');
           check();
-          await Share.shareXFiles([XFile(shared.path)]);
+          await shareFilesSafely([XFile(shared.path)]);
         } finally {
           await temp.delete(recursive: true);
         }

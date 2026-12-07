@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Fixed physical-device iOS path and temporary-directory validation for favorites, photo-library/reference imports, paste/drop, and file mutations (including LiveContainer support and self-healing sandbox bookmarks), and unified all 15 mobile share entrypoints with valid in-bounds iOS popover origins (#102).
+
 Significantly improved style-switching and large-library responsiveness across desktop and mobile with incremental store serialization, async non-blocking disk flushes, and persistent history virtualization; fixed iOS favorites failing after importing desktop backups (#101) and polished desktop UI details across light and dark themes.
 
 Fixed translation and online gallery access with faster loading across desktop and mobile; upgraded the visual artist-string composer with expandable sub-artists, click-to-select wheel/swipe weight tuning, and one-click removal; unified desktop quick-preset UI with a built-in default initial settings card.

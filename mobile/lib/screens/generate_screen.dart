@@ -34,7 +34,7 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
-import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../billing/anlas.dart';
@@ -3950,16 +3950,14 @@ class _ReferenceControls extends StatelessWidget {
   Future<void> _exportVibes(BuildContext context) async {
     try {
       final text = exportVibeFile(context.read<AppState>().extras.vibeImages);
-      final box = context.findRenderObject() as RenderBox?;
-      await Share.shareXFiles([
+      await shareFilesSafely([
         XFile.fromData(Uint8List.fromList(utf8.encode(text)),
             mimeType: 'application/json', name: 'vibes.naiv4vibebundle')
       ],
+          context: context,
           fileNameOverrides: [
             'vibes.naiv4vibebundle'
-          ],
-          sharePositionOrigin:
-              box == null ? null : box.localToGlobal(Offset.zero) & box.size);
+          ]);
     } catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -4910,12 +4908,10 @@ class _ReferencePresetLibraryPanelState
       final file =
           await state.exportReferencePresets(presetId: presetId, group: group);
       if (!context.mounted) return;
-      final box = context.findRenderObject() as RenderBox?;
-      await Share.shareXFiles(
+      await shareFilesSafely(
         [XFile(file.path)],
+        context: context,
         text: t('referencePresets.title'),
-        sharePositionOrigin:
-            box == null ? null : box.localToGlobal(Offset.zero) & box.size,
       );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

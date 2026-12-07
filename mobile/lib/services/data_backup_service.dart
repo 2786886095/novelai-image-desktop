@@ -21,6 +21,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'platform_share.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../agent/agent_merge.dart';
@@ -1039,7 +1040,7 @@ class DataBackupService {
     }
   }
 
-  Future<void> shareBackup(File file) => Share.shareXFiles(
+  Future<void> shareBackup(File file) => shareFilesSafely(
         [
           XFile(
             file.path,

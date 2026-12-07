@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 
 import '../images/metadata_edit.dart';
 import '../images/metadata_recovery.dart';
@@ -307,13 +308,9 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
             await encoder.close();
           }
           if (!mounted) return;
-          final box = context.findRenderObject() as RenderBox?;
-          final origin = box != null && box.hasSize
-              ? box.localToGlobal(Offset.zero) & box.size
-              : null;
-          final result = await Share.shareXFiles(
+          final result = await shareFilesSafely(
               [XFile(zip.path, mimeType: 'application/zip')],
-              sharePositionOrigin: origin);
+              context: context);
           kept = result.status != ShareResultStatus.dismissed;
           if (mounted) {
             setState(() => _message = '${l[14]} $successful/${_files.length}'

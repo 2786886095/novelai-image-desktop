@@ -8,6 +8,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 import 'comic_models.dart';
 import 'comic_project_transfer.dart';
 
@@ -37,7 +38,7 @@ class ComicAssetStore {
                 'comic-assets'))),
         share = share ??
             ((file) async {
-              final result = await Share.shareXFiles([
+              final result = await shareFilesSafely([
                 XFile(file.path,
                     mimeType: file.path.endsWith('.zip')
                         ? 'application/zip'

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 import '../state/app_state.dart';
 import '../prompts/negative_prompt_library.dart';
 
@@ -43,8 +44,8 @@ class _LibraryDialogState extends State<_LibraryDialog> {
  Future<void> exportFile()async{
   final entries=context.read<AppState>().settings.negativePromptPresets;
   final dir=await getTemporaryDirectory();final file=File('${dir.path}/negative-prompt-library-${DateTime.now().microsecondsSinceEpoch}.json');await file.writeAsString(exportNegativeLibrary(entries));
-  if(!mounted)return;final box=context.findRenderObject();final origin=box is RenderBox?box.localToGlobal(Offset.zero)&box.size:const Rect.fromLTWH(0,0,1,1);
-  await Share.shareXFiles([XFile(file.path,mimeType:'application/json')],sharePositionOrigin:origin);
+  if(!mounted)return;
+  await shareFilesSafely([XFile(file.path,mimeType:'application/json')],context:context);
  }
  Future<void> remove(Map<String,String> entry,List<String> t)async{
   final confirmed=await showDialog<bool>(context:context,builder:(c){final child=AlertDialog(title:Text(t[6]),content:Text(t[19]),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:Text(t[13])),FilledButton(onPressed:()=>Navigator.pop(c,true),child:Text(t[6]))]);return widget.routeWrapper?.call(c,child)??child;});

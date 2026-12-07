@@ -14,14 +14,21 @@ class IosOutputFolder {
           .any((s) => s.isEmpty || s == '.' || s == '..') &&
       !RegExp(r'[\x00-\x1f]').hasMatch(value);
 
-  static bool isWithin(String root, String file) =>
-      isFolderPath(root) &&
-      file.startsWith('$root/') &&
-      !RegExp(r'[\x00-\x1f]').hasMatch(file) &&
-      !file
-          .substring(root.length + 1)
-          .split('/')
-          .any((s) => s.isEmpty || s == '.' || s == '..');
+  static String _stripIosPrivateAlias(String value) =>
+      value.startsWith('/private/var/') || value.startsWith('/private/tmp/')
+          ? value.substring('/private'.length)
+          : value;
+
+  static bool isWithin(String root, String file) {
+    if (!isFolderPath(root) || !isFolderPath(file)) return false;
+    final normRoot = _stripIosPrivateAlias(root);
+    final normFile = _stripIosPrivateAlias(file);
+    return normFile.startsWith('$normRoot/') &&
+        !normFile
+            .substring(normRoot.length + 1)
+            .split('/')
+            .any((s) => s.isEmpty || s == '.' || s == '..');
+  }
 
   static String selectedPath(Object? value) {
     if (value is! Map ||

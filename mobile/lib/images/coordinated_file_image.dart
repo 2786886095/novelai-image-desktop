@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 
 import 'image_file_access.dart';
 
@@ -108,6 +108,14 @@ Widget imageAccessErrorWidget(BuildContext context, Object error, StackTrace? st
 /// cached image share. This does not assert the recipient saved the image.
 Future<void> shareImageFile(BuildContext context, String path, {String? text}) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
-  try { await Share.shareXFiles([await ImageFiles.forSharing(path)], text: text); }
-  catch (error) { messenger?.showSnackBar(SnackBar(content: Text('$error'))); }
+  final origin = resolveSharePositionOrigin(context: context);
+  try {
+    await shareFilesSafely(
+      [await ImageFiles.forSharing(path)],
+      sharePositionOrigin: origin,
+      text: text,
+    );
+  } catch (error) {
+    messenger?.showSnackBar(SnackBar(content: Text('$error')));
+  }
 }

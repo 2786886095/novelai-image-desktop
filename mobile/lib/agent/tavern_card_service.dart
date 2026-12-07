@@ -9,6 +9,7 @@ import 'package:image/image.dart' as image_lib;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 
 import 'agent_models.dart';
 import '../images/image_processing.dart';
@@ -528,7 +529,7 @@ class TavernCardService {
     String format,
   ) async {
     final file = await exportCharacter(character, format);
-    await Share.shareXFiles(
+    await shareFilesSafely(
       [XFile(file.path)],
       text: '${character.name} · SillyTavern Character Card',
     );

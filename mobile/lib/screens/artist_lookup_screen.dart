@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 import '../i18n/issue81_text.dart';
 import '../services/artist_identity_index.dart';
 import '../services/artist_tag_service.dart';
@@ -185,16 +186,12 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
 
   Future<void> _share(
       BuildContext anchor, String name, String type, String value) async {
-    final box = anchor.findRenderObject();
-    final origin = box is RenderBox && box.hasSize
-        ? box.localToGlobal(Offset.zero) & box.size
-        : null;
     try {
-      await Share.shareXFiles([
+      await shareFilesSafely([
         XFile.fromData(Uint8List.fromList(utf8.encode(value)), mimeType: type)
-      ], fileNameOverrides: [
+      ], context: anchor, fileNameOverrides: [
         name
-      ], sharePositionOrigin: origin);
+      ]);
     } catch (_) {
       if (mounted) {
         setState(() => _notice = _l('无法导出文件。', 'Could not export the file.'));

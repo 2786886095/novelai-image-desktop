@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 
 import '../i18n/app_locales.dart';
 import '../prompts/template_library.dart';
@@ -468,10 +469,8 @@ class _TemplateLibraryScreenState extends State<TemplateLibraryScreen> {
         'langbai-custom-prompt-templates-${DateTime.now().microsecondsSinceEpoch}.json'));
     await f.writeAsString(text, flush: true);
     if (!mounted) return;
-    final box = context.findRenderObject() as RenderBox?;
-    await Share.shareXFiles([XFile(f.path, mimeType: 'application/json')],
-        sharePositionOrigin:
-            box == null ? null : box.localToGlobal(Offset.zero) & box.size);
+    await shareFilesSafely([XFile(f.path, mimeType: 'application/json')],
+        context: context);
   }
 
   Future<void> _remove() async {

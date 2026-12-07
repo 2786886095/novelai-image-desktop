@@ -2,7 +2,7 @@ import '../images/image_file_access.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as path;
-import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 import 'agent_models.dart';
 
 /// UI-only: a user taps an image path in the Agent webpage. Never registered as
@@ -15,7 +15,7 @@ class AgentFileActions {
 
   AgentFileActions({required this.historyPaths, Future<void> Function(File)? open})
       : open = open ?? ((file) async {
-          await Share.shareXFiles([await ImageFiles.forSharing(file.path)]);
+          await shareFilesSafely([await ImageFiles.forSharing(file.path)]);
         });
 
   Future<AgentToolResult> execute(Map<String, dynamic> args) async {

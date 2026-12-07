@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 
 import '../models/nai_models.dart';
 import '../i18n/app_locales.dart';
@@ -597,8 +598,9 @@ class _GalleryScreenState extends State<GalleryScreen> with WidgetsBindingObserv
             ? mobileUiTextFor(language, 'gallery.ungrouped')
             : selected?.name ?? 'Langbai-NovelAI-Studio',
       );
-      await Share.shareXFiles(
+      await shareFilesSafely(
         [XFile(path)],
+        context: context.mounted ? context : null,
         text: mobileUiTextFor(language, 'gallery.historyExport'),
       );
     } catch (error) {

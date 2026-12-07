@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/platform_share.dart';
 import '../history/history_archive.dart';
 import '../models/nai_models.dart';
 import 'studio_data_service.dart';
@@ -24,7 +25,7 @@ class HistoryExports {
                 Directory(path.join(dir.path, 'agent-history-exports')))),
         open = open ??
             ((file) async {
-              await Share.shareXFiles(
+              await shareFilesSafely(
                   [XFile(file.path, mimeType: 'application/zip')]);
             });
   Future<T> _serial<T>(Future<T> Function() work) {

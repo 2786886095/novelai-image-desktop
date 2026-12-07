@@ -23,6 +23,14 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
     channel = FlutterMethodChannel(name: "langbai.novelai/output_folder", binaryMessenger: controller.binaryMessenger)
     super.init()
     records = Array((UserDefaults.standard.array(forKey: key) as? [[String: Any]] ?? []).prefix(32))
+    let beforeCount = records.count
+    records.removeAll { row in
+      guard let root = row["path"] as? String else { return false }
+      return self.canonicalAppURL(root) != nil
+    }
+    if records.count != beforeCount {
+      UserDefaults.standard.set(records, forKey: key)
+    }
     for record in records { restore(record) }
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(FlutterError(code: "output_folder", message: "Folder bridge unavailable", details: nil)); return }
@@ -43,13 +51,17 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
 
   private func restore(_ record: [String: Any]) {
     guard let root = record["path"] as? String, let data = record["bookmark"] as? Data else { return }
+    // App-owned sandbox directories do not require an external security-scoped
+    // bookmark; skip restoring legacy self-sandbox entries so container restarts
+    // cannot poison local Documents/images access with an expired bookmark.
+    if canonicalAppURL(root) != nil { return }
     do {
       var stale = false
       let url = try URL(resolvingBookmarkData: data, options: .withoutUI, relativeTo: nil, bookmarkDataIsStale: &stale)
       guard url.isFileURL, url.startAccessingSecurityScopedResource() else { throw problem("Directory permission is unavailable; choose the folder again") }
       // A moved provider root needs an explicit re-selection/reconciliation.
       // Never silently relabel historical paths as a different directory.
-      guard url.standardizedFileURL.path == root else {
+      guard sameLogicalSpelling(url.standardizedFileURL.path, root) || sameLogicalSpelling(root, url.standardizedFileURL.path) else {
         url.stopAccessingSecurityScopedResource()
         throw problem("Directory moved; choose it again before using its previous history paths")
       }
@@ -106,12 +118,40 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
   private func finish(_ value: Any?) { let result = pending; pending = nil; result?(value) }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-    guard let url = urls.first, url.isFileURL, url.startAccessingSecurityScopedResource() else {
+    guard let url = urls.first, url.isFileURL else {
       finish(FlutterError(code: "output_folder_permission", message: "The folder did not grant access", details: nil)); return
     }
+    let scoped = url.startAccessingSecurityScopedResource()
     let root = url.standardizedFileURL.path
+    let isAppOwned = canonicalAppURL(root) != nil
+    guard scoped || isAppOwned else {
+      finish(FlutterError(code: "output_folder_permission", message: "The folder did not grant access", details: nil)); return
+    }
     do {
       guard try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw problem("Selection is not a directory") }
+      // If the user picked a folder inside this app's own sandbox container,
+      // avoid persisting an external security-scoped bookmark that can expire
+      // across restarts or sideload container updates.
+      if isAppOwned {
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        let beforeCount = records.count
+        records.removeAll { row in
+          guard let savedRoot = row["path"] as? String else { return false }
+          return self.pathsEqualOnAPFS(savedRoot, root)
+        }
+        if records.count != beforeCount {
+          UserDefaults.standard.set(records, forKey: key)
+        }
+        for (existingRoot, existingURL) in grants where pathsEqualOnAPFS(existingRoot, root) {
+          existingURL.stopAccessingSecurityScopedResource()
+          grants.removeValue(forKey: existingRoot)
+        }
+        for existingRoot in Array(failures.keys) where pathsEqualOnAPFS(existingRoot, root) {
+          failures.removeValue(forKey: existingRoot)
+        }
+        finish(["path": root, "bookmarkSaved": true, "available": true])
+        return
+      }
       let data = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
       if let index = records.firstIndex(where: { $0["path"] as? String == root }) { records[index] = ["path": root, "bookmark": data] }
       else {
@@ -124,7 +164,7 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
       UserDefaults.standard.set(records, forKey: key)
       finish(["path": root, "bookmarkSaved": true, "available": true])
     } catch {
-      url.stopAccessingSecurityScopedResource()
+      if scoped { url.stopAccessingSecurityScopedResource() }
       finish(FlutterError(code: "output_folder_permission", message: "Unable to remember this output folder", details: nil))
     }
   }
@@ -134,17 +174,52 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
     !value.isEmpty && value != "." && value != ".." && value.utf8.count <= 240 &&
       value.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\\0").union(.controlCharacters)) == nil
   }
+  private func stripPrivateSystemPrefix(_ path: String) -> String {
+    if path.hasPrefix("/private/var/") || path.hasPrefix("/private/tmp/") {
+      return String(path.dropFirst("/private".count))
+    }
+    return path
+  }
+
+  private func sameLogicalSpelling(_ standardizedPath: String, _ raw: String) -> Bool {
+    if standardizedPath == raw { return true }
+    // On physical iOS, Foundation's URL.standardizedFileURL strips leading
+    // "/private" from existing paths under system aliases (/var, /tmp).
+    if (raw.hasPrefix("/private/var/") || raw.hasPrefix("/private/tmp/")),
+       standardizedPath == String(raw.dropFirst("/private".count)) {
+      return true
+    }
+    return false
+  }
+
+  private func isWellFormedAbsolutePath(_ raw: String) -> Bool {
+    raw.hasPrefix("/") && !raw.contains("\\") &&
+      raw.rangeOfCharacter(from: .controlCharacters) == nil &&
+      !raw.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        .contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
+  }
+
   private func beneath(_ url: URL, _ root: URL) -> Bool {
-    let base = root.standardizedFileURL.path
-    let target = url.standardizedFileURL.path
+    let base = stripPrivateSystemPrefix(root.standardizedFileURL.path)
+    let target = stripPrivateSystemPrefix(url.standardizedFileURL.path)
     return target.hasPrefix(base + "/") ||
       target.precomposedStringWithCanonicalMapping.lowercased()
         .hasPrefix(base.precomposedStringWithCanonicalMapping.lowercased() + "/")
   }
 
   private func pathsEqualOnAPFS(_ a: String, _ b: String) -> Bool {
-    a.precomposedStringWithCanonicalMapping.lowercased() ==
-      b.precomposedStringWithCanonicalMapping.lowercased()
+    stripPrivateSystemPrefix(a).precomposedStringWithCanonicalMapping.lowercased() ==
+      stripPrivateSystemPrefix(b).precomposedStringWithCanonicalMapping.lowercased()
+  }
+
+  private func matchingRootSpelling(for path: String, base: URL) -> String {
+    let stdBase = base.standardizedFileURL.path
+    if path.hasPrefix(stdBase + "/") { return stdBase }
+    let realBase = base.resolvingSymlinksInPath().path
+    if path.hasPrefix(realBase + "/") { return realBase }
+    let strippedBase = stripPrivateSystemPrefix(stdBase)
+    if path.hasPrefix(strippedBase + "/") { return strippedBase }
+    return stdBase
   }
 
   private func hasNoNestedSymlink(under realRoot: URL, suffix: String) -> Bool {
@@ -163,11 +238,11 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
 
   private func matchingRememberedRoot(for raw: String) -> String? {
     let resolvedRaw = URL(fileURLWithPath: raw).standardizedFileURL.resolvingSymlinksInPath().path
-    let normRaw = resolvedRaw.precomposedStringWithCanonicalMapping.lowercased()
+    let normRaw = stripPrivateSystemPrefix(resolvedRaw).precomposedStringWithCanonicalMapping.lowercased()
     let candidates = records.compactMap { $0["path"] as? String }.sorted(by: { $0.count > $1.count })
     for root in candidates {
       let resolvedRoot = URL(fileURLWithPath: root).standardizedFileURL.resolvingSymlinksInPath().path
-      let normRoot = resolvedRoot.precomposedStringWithCanonicalMapping.lowercased()
+      let normRoot = stripPrivateSystemPrefix(resolvedRoot).precomposedStringWithCanonicalMapping.lowercased()
       if raw.hasPrefix(root + "/") ||
           resolvedRaw.hasPrefix(resolvedRoot + "/") ||
           normRaw.hasPrefix(normRoot + "/") {
@@ -177,11 +252,31 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
     return nil
   }
 
-  private func canonicalAppURL(_ raw: String) -> URL? {
-    guard raw.hasPrefix("/"), !raw.contains("\\"),
-          raw.rangeOfCharacter(from: .controlCharacters) == nil,
-          !raw.dropFirst().split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return nil }
+  private func canonicalURL(_ raw: String, under spellings: [URL], realRoot: URL) -> URL? {
+    guard isWellFormedAbsolutePath(raw) else { return nil }
     let url = URL(fileURLWithPath: raw).standardizedFileURL
+    let normTarget = stripPrivateSystemPrefix(url.path).precomposedStringWithCanonicalMapping
+    let normTargetLower = normTarget.lowercased()
+    for spelling in spellings {
+      let stdSpelling = spelling.standardizedFileURL
+      let normBase = stripPrivateSystemPrefix(stdSpelling.path).precomposedStringWithCanonicalMapping
+      let normBaseLower = normBase.lowercased()
+      let exact = normTarget == normBase || normTargetLower == normBaseLower
+      let inside = normTarget.hasPrefix(normBase + "/") || normTargetLower.hasPrefix(normBaseLower + "/")
+      guard exact || inside else { continue }
+      let suffix = exact ? "" : String(normTarget.dropFirst(normBase.count))
+      let expected = URL(fileURLWithPath: realRoot.path + suffix).standardizedFileURL
+      let resolved = url.resolvingSymlinksInPath()
+      if (pathsEqualOnAPFS(resolved.path, realRoot.path) || beneath(resolved, realRoot)) &&
+          pathsEqualOnAPFS(resolved.path, expected.path) &&
+          hasNoNestedSymlink(under: realRoot, suffix: suffix) {
+        return url
+      }
+    }
+    return nil
+  }
+
+  private func canonicalAppURL(_ raw: String) -> URL? {
     let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).standardizedFileURL
     let realHome = home.resolvingSymlinksInPath()
     // /var -> /private/var is a system alias ABOVE the container. A symlink
@@ -189,24 +284,54 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
     // On iOS APFS (case-insensitive, case-preserving, NFC/NFD), realpath returns
     // the on-disk casing (e.g. Images/Favorites vs images/favorites), so compare
     // canonically while still rejecting any nested symlink via lstat.
-    for spelling in [home, realHome] where url == spelling || beneath(url, spelling) {
-      let suffix = String(url.path.dropFirst(spelling.path.count))
-      let expected = URL(fileURLWithPath: realHome.path + suffix).standardizedFileURL
-      let resolved = url.resolvingSymlinksInPath()
-      if (resolved == realHome || beneath(resolved, realHome)) &&
-          pathsEqualOnAPFS(resolved.path, expected.path) &&
-          hasNoNestedSymlink(under: realHome, suffix: suffix) {
-        return url
+    return canonicalURL(raw, under: [home, realHome], realRoot: realHome)
+  }
+
+  // App-owned read-only authorization: allows the app sandbox home as well as
+  // NSTemporaryDirectory(), FileManager.default.temporaryDirectory, and app
+  // Caches (which in container hosts such as LiveContainer can resolve to the
+  // host container's tmp/ or caches for image_picker, file_picker and pasted
+  // inputs) while still rejecting any nested symlinks beneath the resolved root.
+  private func appReadAuthorization(for raw: String) -> (url: URL, base: URL)? {
+    let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).standardizedFileURL
+    let realHome = home.resolvingSymlinksInPath()
+    if let url = canonicalURL(raw, under: [home, realHome], realRoot: realHome) {
+      return (url, home)
+    }
+    var auxRoots: [URL] = [
+      URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).standardizedFileURL,
+      FileManager.default.temporaryDirectory.standardizedFileURL,
+    ]
+    if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.standardizedFileURL {
+      auxRoots.append(caches)
+    }
+    let homeTmp = home.appendingPathComponent("tmp", isDirectory: true)
+    let realHomeTmp = realHome.appendingPathComponent("tmp", isDirectory: true)
+    let resolvedHomeTmp = homeTmp.resolvingSymlinksInPath().path
+    for root in auxRoots {
+      let realRoot = root.resolvingSymlinksInPath()
+      var spellings: [URL] = [root, realRoot]
+      if pathsEqualOnAPFS(resolvedHomeTmp, realRoot.path) {
+        spellings.append(homeTmp)
+        spellings.append(realHomeTmp)
+      }
+      if let url = canonicalURL(raw, under: spellings, realRoot: realRoot) {
+        return (url, realRoot)
       }
     }
     return nil
   }
 
   private func authorizedRoot(_ root: String) -> URL? {
-    if let granted = grants[root] { return granted }
     // App-owned Documents/Library/tmp are actual sandbox resources, not an
-    // external grant. Keeping their original path also supports session imports.
-    return canonicalAppURL(root)
+    // external grant. Check them before external grants so expired parent
+    // bookmarks (e.g. in container hosts) can never override app-owned paths.
+    if let app = canonicalAppURL(root) { return app }
+    if let granted = grants[root] { return granted }
+    if let matchedKey = grants.keys.first(where: { pathsEqualOnAPFS($0, root) }) {
+      return grants[matchedKey]
+    }
+    return nil
   }
 
   private func write(_ arguments: Any?, _ result: @escaping FlutterResult) {
@@ -231,7 +356,7 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
     let bytes = typed.data
     worker.async {
       do {
-        var coordinationError: NSError?, saved: URL?, writeError: Error?
+        var coordinationError: NSError?, savedName: String?, writeError: Error?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forMerging, error: &coordinationError) { coordinated in
           do {
             var directory = coordinated
@@ -245,16 +370,17 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
               let name = stem + (index == 0 ? "" : "-\(index)") + "." + fileExtension
               let file = directory.appendingPathComponent(name)
               guard self.beneath(file, coordinated) else { throw self.problem("Output left selected folder") }
-              do { try bytes.write(to: file, options: .withoutOverwriting); saved = file; break }
+              do { try bytes.write(to: file, options: .withoutOverwriting); savedName = name; break }
               catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError { continue }
             }
-            guard saved != nil else { throw self.problem("Unique image name limit reached") }
+            guard savedName != nil else { throw self.problem("Unique image name limit reached") }
           } catch { writeError = error }
         }
         if let error = coordinationError { throw error }
         if let error = writeError { throw error }
-        guard let file = saved else { throw self.problem("No output file was written") }
-        DispatchQueue.main.async { result(["path": file.path, "root": root, "coordinated": true]) }
+        guard let name = savedName else { throw self.problem("No output file was written") }
+        let logicalPath = ([root] + folders + [name]).joined(separator: "/")
+        DispatchQueue.main.async { result(["path": logicalPath, "root": root, "coordinated": true]) }
       } catch {
         DispatchQueue.main.async { result(FlutterError(code: "output_folder_write", message: "Selected output folder is unavailable; previous images were not replaced", details: nil)) }
       }
@@ -276,21 +402,19 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
       result(FlutterError(code: "output_folder_invalid", message: "Invalid image size limit", details: nil)); return
     }
     let file = URL(fileURLWithPath: raw).standardizedFileURL
-    let remembered = matchingRememberedRoot(for: raw)
     let base: URL
     let external: Bool
-    if let root = remembered {
+    if let appRead = appReadAuthorization(for: raw) {
+      base = appRead.base; external = false
+    } else if let root = matchingRememberedRoot(for: raw) {
       guard let granted = grants[root] else {
         result(FlutterError(code: "output_folder_permission", message: "Output folder access expired; reselect the folder. History was retained", details: nil)); return
       }
       base = granted; external = true
     } else {
-      guard canonicalAppURL(raw) != nil else {
-        result(FlutterError(code: "output_folder_permission", message: "Image has no active saved folder grant", details: nil)); return
-      }
-      base = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true); external = false
+      result(FlutterError(code: "output_folder_permission", message: "Image has no active saved folder grant", details: nil)); return
     }
-    guard file.path == raw, beneath(file.resolvingSymlinksInPath(), base.resolvingSymlinksInPath()) else {
+    guard sameLogicalSpelling(file.path, raw), beneath(file.resolvingSymlinksInPath(), base.resolvingSymlinksInPath()) else {
       result(FlutterError(code: "output_folder_invalid", message: "Image path left its authorized folder", details: nil)); return
     }
     worker.async {
@@ -361,6 +485,7 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
     catch { result(FlutterError(code:"output_folder_permission", message:"Image provider unavailable; history retained", details:nil)); return }
     let source = URL(fileURLWithPath:raw).standardizedFileURL
     let parent = source.deletingLastPathComponent(), stem = source.deletingPathExtension().lastPathComponent
+    let logicalParent = (raw as NSString).deletingLastPathComponent
     guard !stem.isEmpty, component(source.lastPathComponent),
           ["png", "jpg", "jpeg"].contains(source.pathExtension.lowercased()) else {
       result(FlutterError(code:"output_folder_invalid", message:"Invalid source image name", details:nil)); return
@@ -396,8 +521,8 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
         var coordinationError: NSError?, operationError: Error?, output: [String: Any]?, candidate: URL?
         NSFileCoordinator().coordinate(readingItemAt:parent, options:[], error:&coordinationError) { actualParent in
           do {
-            if parent.standardizedFileURL.path == context.base.standardizedFileURL.path {
-              guard actualParent.resolvingSymlinksInPath().path == context.base.resolvingSymlinksInPath().path else { throw self.problem("Parent left authorized root") }
+            if self.pathsEqualOnAPFS(parent.resolvingSymlinksInPath().path, context.base.resolvingSymlinksInPath().path) {
+              guard self.pathsEqualOnAPFS(actualParent.resolvingSymlinksInPath().path, context.base.resolvingSymlinksInPath().path) else { throw self.problem("Parent left authorized root") }
             } else { try self.checkedMutationURL(parent, actualParent, context) }
             let rows = try entries(actualParent)
             if try originalExists(actualParent, rows) {
@@ -435,7 +560,8 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
               let bytes = try self.readMutationBytes(actual, identity, maxBytes:maxBytes)
               // Dart verifies RIFF structure, complete WebP decoding and exact
               // history dimensions before changing only the stored filePath.
-              output = ["sourcePath":raw,"path":logical.path,"state":"candidate",
+              let reportedPath = logicalParent == "/" ? "/" + logical.lastPathComponent : logicalParent + "/" + logical.lastPathComponent
+              output = ["sourcePath":raw,"path":reportedPath,"state":"candidate",
                         "sourceMissing":true,"available":true,"coordinated":true,
                         "bytes":FlutterStandardTypedData(bytes:bytes)]
             } catch { operationError = error }
@@ -473,20 +599,20 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
           !raw.dropFirst().split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
           roots.count <= 2 else { throw problem("Invalid mutation path") }
     let file = URL(fileURLWithPath: raw).standardizedFileURL
-    let remembered = matchingRememberedRoot(for: raw)
     let base: URL
     let external: Bool
-    if let root = remembered {
+    if canonicalAppURL(raw) != nil {
+      base = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).standardizedFileURL; external = false
+    } else if let root = matchingRememberedRoot(for: raw) {
       guard let grant = grants[root] else { throw problem("Directory permission unavailable; history retained") }
       base = grant; external = true
     } else {
-      guard canonicalAppURL(raw) != nil else { throw problem("No current native access to image") }
-      base = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true); external = false
+      throw problem("No current native access to image")
     }
     // Ownership is the caller's CURRENT managed-root policy, not grants.keys.
     let owned = roots.first(where: { root in
       guard let authorized = authorizedRoot(root), beneath(file, authorized) else { return false }
-      return authorized.standardizedFileURL.path == root
+      return sameLogicalSpelling(authorized.standardizedFileURL.path, root)
     })
     return MutationContext(base: base, external: external, managedRoot: owned)
   }
@@ -494,7 +620,9 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
     let base = context.base.standardizedFileURL
     guard beneath(original, base) else { throw problem("Mutation left its authorized root") }
     let realBase = base.resolvingSymlinksInPath()
-    let suffix = String(original.path.dropFirst(base.path.count))
+    let normBase = stripPrivateSystemPrefix(base.path).precomposedStringWithCanonicalMapping
+    let normOriginal = stripPrivateSystemPrefix(original.standardizedFileURL.path).precomposedStringWithCanonicalMapping
+    let suffix = String(normOriginal.dropFirst(normBase.count))
     let expected = URL(fileURLWithPath: realBase.path + suffix).standardizedFileURL
     guard pathsEqualOnAPFS(coordinated.resolvingSymlinksInPath().path, expected.path),
           beneath(expected, realBase) else { throw problem("Coordinator changed file identity or root") }
@@ -520,8 +648,11 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
     (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) && info.st_size > 0 && info.st_size <= 64 * 1024 * 1024
   }
   private func mutationDescription(_ file: URL, _ context: MutationContext, _ state: String,
+                                   logicalPath: String? = nil,
                                    identity: String? = nil, created: Bool = false) -> [String: Any] {
-    var value: [String: Any] = ["path":file.path, "root":context.base.path, "state":state,
+    let reportedPath = logicalPath ?? file.path
+    let reportedRoot = matchingRootSpelling(for: reportedPath, base: context.base)
+    var value: [String: Any] = ["path":reportedPath, "root":reportedRoot, "state":state,
       "coordinated":true, "available":true, "created":created]
     if let managed = context.managedRoot { value["managedRoot"] = managed }
     if let identity = identity {
@@ -571,20 +702,22 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
               try self.checkedMutationURL(file, actual, context)
               do {
                 let (identity, info) = try self.mutationIdentity(actual)
-                output = self.mutationDescription(file, context, self.regularMutationFile(info) ? "file" : "other", identity:self.regularMutationFile(info) ? identity : nil)
+                output = self.mutationDescription(file, context, self.regularMutationFile(info) ? "file" : "other", logicalPath:path, identity:self.regularMutationFile(info) ? identity : nil)
               } catch let error as NSError where !context.external && error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
                 // Only an accessible app-container parent may establish missing.
                 _ = try FileManager.default.contentsOfDirectory(atPath:actual.deletingLastPathComponent().path)
-                output = self.mutationDescription(file, context, "missing")
+                output = self.mutationDescription(file, context, "missing", logicalPath:path)
               }
             } catch { operationError = error }
           }
         } else {
           guard let token = args["receipt"] as? String, let record = self.mutationReceipts[token],
-                record.file.path == path, record.context.base.path == context.base.path else { throw self.problem("Mutation identity receipt expired") }
+                self.sameLogicalSpelling(record.file.path, path),
+                self.pathsEqualOnAPFS(record.context.base.resolvingSymlinksInPath().path, context.base.resolvingSymlinksInPath().path) else { throw self.problem("Mutation identity receipt expired") }
           if method == "copyForRename" {
             guard let stem = args["stem"] as? String, self.component(stem) else { throw self.problem("Invalid image name") }
             let parent = file.deletingLastPathComponent()
+            let logicalParent = (path as NSString).deletingLastPathComponent
             let ext = file.pathExtension.isEmpty ? "png" : file.pathExtension
             var copied = false
             var cachedBytes: Data?
@@ -593,6 +726,7 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
             for index in 1...10000 {
               let name = stem + (index == 1 ? "" : "-\(index)") + "." + ext
               let logical = parent.appendingPathComponent(name)
+              let logicalDestPath = logicalParent == "/" ? "/" + name : logicalParent + "/" + name
               var collision = false
               NSFileCoordinator().coordinate(readingItemAt:file, options:[], writingItemAt:logical, options:[], error:&coordinationError) { actual, destination in
                 do {
@@ -607,7 +741,7 @@ final class OutputFolderBridge: NSObject, UIDocumentPickerDelegate, UIAdaptivePr
                   let (identity, info) = try self.mutationIdentity(destination)
                   guard self.regularMutationFile(info) else { throw self.problem("Created file identity unavailable") }
                   output = ["sourcePath":path,"sourceReceipt":token,"coordinated":true,"createdExclusive":true,
-                    "destination":self.mutationDescription(logical,record.context,"file",identity:identity,created:true)]
+                    "destination":self.mutationDescription(logical,record.context,"file",logicalPath:logicalDestPath,identity:identity,created:true)]
                   copied = true
                 } catch { operationError = error }
               }
