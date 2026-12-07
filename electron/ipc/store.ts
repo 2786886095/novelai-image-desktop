@@ -72,7 +72,6 @@ const DEFERRED_STORE_FLUSH_MS = 1500;
 const ASYNC_DEFERRED_SETTING_KEYS = new Set<string>([
   "lastGenerationState",
   "theme",
-  "streamPreviewEnabled",
   "activeHistoryGroupId",
   "generationGroupId",
   "modelMode",

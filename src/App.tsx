@@ -3962,13 +3962,14 @@ function GeneratePanel({openSettings}:{openSettings:()=>void}) {
           </button>
         </div>
 
-        {costPreview}
+        {!redesign && costPreview}
       </div>
       <AccountAndRunButton
         label={batchCount > 1 ? f("generate.batchRun", { count: batchCount }) : t("generate.run")}
         usesPreciseReferences onRun={() => void generate()}
         openSettings={openSettings}
         model={model}
+        costPreview={redesign ? costPreview : undefined}
         allowQueue
       />
     </>
@@ -4025,13 +4026,14 @@ function I2IPanel({ openSettings }: { openSettings: () => void }) {
           <div className="batch-inline-grid">{batchFields}</div>
         </> : batchFields}
         
-        {costPreview}
+        {!redesign && costPreview}
       </div>
       <AccountAndRunButton
         label={batchCount > 1 ? f("generate.batchRun", { count: batchCount }) : t("i2i.run")}
         usesPreciseReferences onRun={() => void generateI2I()}
         openSettings={openSettings}
         model={model}
+        costPreview={redesign ? costPreview : undefined}
       />
     </>
   );
@@ -6259,9 +6261,10 @@ function HistoryPanel({ redesign }: { redesign: boolean }) {
     });
   }
   const historyScrollRef = useRef<HTMLDivElement>(null);
-  // Keep large history lists virtualized even while generating so toggling
-  // isGenerating never mounts thousands of history cards at once.
-  const virtualizeHistory = history.length >= 80;
+  // Keep very large history lists virtualized even while generating so toggling
+  // isGenerating never mounts thousands of history cards at once, while small
+  // lists keep direct snapshot browsing.
+  const virtualizeHistory = history.length >= 80 && (!isGenerating || history.length >= 200);
   const historyRowVirtualizer = useVirtualizer({
     count: virtualizeHistory ? Math.ceil(history.length / 2) : 0,
     getScrollElement: () => historyScrollRef.current,
@@ -6269,13 +6272,10 @@ function HistoryPanel({ redesign }: { redesign: boolean }) {
     overscan: 4,
     getItemKey: (index) => history[index * 2]?.id ?? index,
   });
-  const historyItemGroupOptions = useMemo(
-    () => [
-      { value: "", label: t("history.ungrouped") },
-      ...groups.map((group) => ({ value: group.id, label: group.name })),
-    ],
-    [groups, t],
-  );
+  const historyItemGroupOptions = [
+    { value: "", label: t("history.ungrouped") },
+    ...groups.map((group) => ({ value: group.id, label: group.name })),
+  ];
 
   function renameItem(item: HistoryItem) {
     const current = item.filePath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
