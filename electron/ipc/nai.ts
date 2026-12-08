@@ -2267,6 +2267,7 @@ async function saveBuffers(
     groupOverride?: { groupId: string; folderName: string };
     temporary?: boolean;
     actualImageSize?: boolean;
+    charCaptions?: GenerateExtras["charCaptions"];
   },
 ): Promise<HistoryItem[]> {
   const settings = getSettings();
@@ -2318,6 +2319,19 @@ async function saveBuffers(
         createdAt: now.toISOString(),
         ...localGenerationTime(outBuffer, now),
         params: { ...params, seed: actualSeed },
+        ...(saveOptions?.charCaptions
+          ? {
+              charCaptions: saveOptions.charCaptions.map((caption) => ({
+                enabled: caption.enabled !== false,
+                ...(caption.name?.trim() ? { name: caption.name.trim() } : {}),
+                prompt: caption.prompt,
+                negativePrompt: caption.negativePrompt,
+                useCoords: caption.useCoords === true,
+                x: caption.x,
+                y: caption.y,
+              })),
+            }
+          : {}),
         actualSeed,
         model: modelOverride ?? params.model,
         width: actualSize.width,
@@ -4966,7 +4980,7 @@ export async function generateImage(
       actualSeed,
       "t2i",
       undefined,
-      ordinarySaveOptions,
+      { ...ordinarySaveOptions, ...(extras?.charCaptions ? { charCaptions: extras.charCaptions } : {}) },
     );
     void refreshStoredAccount();
     return {
@@ -5059,7 +5073,10 @@ export async function generateI2I(
     }
     if (buffers.length === 0)
       return { ok: false, message: "图生图成功但无图片返回。", items: [] };
-    const items = await saveBuffers(buffers, params, actualSeed, "i2i", undefined, { actualImageSize: i2i.upscaledEnhance });
+    const items = await saveBuffers(buffers, params, actualSeed, "i2i", undefined, {
+      actualImageSize: i2i.upscaledEnhance,
+      ...(extras?.charCaptions ? { charCaptions: extras.charCaptions } : {}),
+    });
     void refreshStoredAccount();
     return {
       ok: true,
@@ -5171,7 +5188,7 @@ async function redrawImageRequest(
       actualSeed,
       "redraw",
       undefined,
-      { groupOverride },
+      { groupOverride, ...(request.extras?.charCaptions ? { charCaptions: request.extras.charCaptions } : {}) },
     );
     void refreshStoredAccount();
     logInfo(
@@ -5324,6 +5341,7 @@ export async function inpaintImage(
       actualSeed,
       "inpaint",
       chosen.model,
+      extras?.charCaptions ? { charCaptions: extras.charCaptions } : undefined,
     );
     void refreshStoredAccount();
     const resizedNote = !focused && preparedAssets.resized

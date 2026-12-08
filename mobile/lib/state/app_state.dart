@@ -501,6 +501,7 @@ class AppState extends ChangeNotifier {
   bool booted = false;
   bool needsNetworkOnboarding = false;
   int _workbenchLoadRevision = 0;
+  int _reuseHistoryRevision = 0;
   bool _busy = false;
   bool get busy => _busy;
   set busy(bool value) {
@@ -1717,6 +1718,7 @@ class AppState extends ChangeNotifier {
     bool exact = false,
     bool preserveMissing = false,
   }) {
+    _reuseHistoryRevision++;
     if (imported.isEmpty && !(exact && characterCaptions?.isNotEmpty == true)) {
       status = _rt('status.noMetadata');
       notifyListeners();
@@ -1732,8 +1734,10 @@ class AppState extends ChangeNotifier {
     }
     if (exact) {
       final restoredCaptions = (characterCaptions ?? const [])
+          .take(params.maxCharacterPrompts)
           .map((item) => CharCaptionItem(
                 enabled: item.enabled,
+                name: item.name,
                 prompt: item.prompt,
                 negativePrompt: item.negativePrompt,
                 useCoords: item.useCoords,
@@ -1756,6 +1760,85 @@ class AppState extends ChangeNotifier {
     status = _rt('status.metadataRestored');
     notifyListeners();
     _scheduleGenerationQuote();
+  }
+
+  static List<CharCaptionItem>? _savedCharCaptions(Map<String, dynamic> raw) {
+    final list = raw['charCaptions'];
+    if (list is! List) return null;
+    final output = <CharCaptionItem>[];
+    for (final entry in list) {
+      if (entry is Map) {
+        output.add(CharCaptionItem.fromJson(Map<String, dynamic>.from(entry)));
+      }
+    }
+    return output;
+  }
+
+  static bool _hasNovelAiV4Prompt(Map<String, String> metadata) {
+    try {
+      final decoded =
+          jsonDecode(metadata['Comment'] ?? metadata['comment'] ?? '{}');
+      return decoded is Map && decoded['v4_prompt'] is Map;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Reuses a history item's generation parameters including character prompts
+  /// and coordinates. Newer records restore directly from persisted history
+  /// params; older records fall back to reading embedded local image metadata.
+  Future<void> reuseHistoryParams(HistoryItem item) async {
+    final revision = ++_reuseHistoryRevision;
+    final reused = GenerateParams.fromJson(item.params);
+    setParam((current) {
+      current
+        ..model = reused.model
+        ..positivePrompt = reused.positivePrompt
+        ..width = reused.width
+        ..height = reused.height
+        ..steps = reused.steps
+        ..cfgScale = reused.cfgScale
+        ..cfgRescale = reused.cfgRescale
+        ..sampler = reused.sampler
+        ..noiseSchedule = reused.noiseSchedule
+        ..seed = reused.seed
+        ..seedMode = reused.seedMode
+        ..ucPreset = reused.ucPreset
+        ..qualityPreset = reused.qualityPreset
+        ..qualityToggle = reused.qualityToggle
+        ..transparentBackground = reused.transparentBackground
+        ..smea = reused.smea
+        ..smeaDyn = reused.smeaDyn
+        ..variety = reused.variety
+        ..fileNamePrefix = reused.fileNamePrefix;
+      if (!settings.lockStylePrompt) current.stylePrompt = reused.stylePrompt;
+      if (!settings.lockNegativePrompt) {
+        current.negativePrompt = reused.negativePrompt;
+      }
+    });
+    final savedCaptions = _savedCharCaptions(item.params);
+    if (savedCaptions != null) {
+      extras.charCaptions = savedCaptions.take(params.maxCharacterPrompts).toList();
+      unawaited(storage.setCharacterPrompts(extras.charCaptions));
+      notifyListeners();
+      _scheduleGenerationQuote();
+      return;
+    }
+    if (item.filePath.isEmpty) return;
+    try {
+      final bytes = await storage.readImage(item.filePath);
+      final rawMeta = await compute(parseImageTextMetadata, bytes);
+      if (revision != _reuseHistoryRevision || busy) return;
+      final parsed = parseNovelAiCharacterCaptions(rawMeta);
+      if (parsed.isNotEmpty || _hasNovelAiV4Prompt(rawMeta)) {
+        extras.charCaptions = parsed.take(params.maxCharacterPrompts).toList();
+        unawaited(storage.setCharacterPrompts(extras.charCaptions));
+        notifyListeners();
+        _scheduleGenerationQuote();
+      }
+    } catch (_) {
+      // Missing/offline original file must not fail history parameter reuse.
+    }
   }
 
   void setAitagCompatibleParams(Set<String> values) {
@@ -2745,6 +2828,7 @@ class AppState extends ChangeNotifier {
               seed,
               feature: 't2i',
               groupId: taskHistoryGroupId.ifEmptyNull,
+              charCaptions: taskExtras.charCaptions,
             ));
           }
           comparisonAutoOpenPending=false;
@@ -3191,7 +3275,8 @@ class AppState extends ChangeNotifier {
                   feature: 'i2i',
                   width: actualSize.$1,
                   height: actualSize.$2,
-                  groupId: generationGroupId.ifEmptyNull));
+                  groupId: generationGroupId.ifEmptyNull,
+                  charCaptions: initialExtras.charCaptions));
             }
             comparisonAutoOpenPending=automaticComparisonAllowed(comparisonTool);
             comparisonSurface = comparisonTool;
@@ -3444,7 +3529,8 @@ class AppState extends ChangeNotifier {
             model: usedModel,
             width: targetWidth,
             height: targetHeight,
-            groupId: generationGroupId.ifEmptyNull));
+            groupId: generationGroupId.ifEmptyNull,
+            charCaptions: taskExtras.charCaptions));
       }
       _completeInpaintEdit(editSession);
       comparisonAutoOpenPending=true;
@@ -4320,6 +4406,7 @@ class AppState extends ChangeNotifier {
       seed,
       feature: 'comic',
       groupId: groupId,
+      charCaptions: extrasToUse.charCaptions,
     );
     try{await _commitCompletedHistory([item]);}catch(_){throw SavedImageHistoryException(item);}
     // The panel image is already saved at this point — a balance-refresh hiccup
@@ -4357,7 +4444,8 @@ class AppState extends ChangeNotifier {
         await scope.run(()=>api.generate(token, settings, taskParams, panelExtras));
     if (images.isEmpty) throw Exception(_rt('error.noImagesReturned'));
     final item = await storage.saveArtistLabTemporaryImage(
-        images.first, taskParams, seed);
+        images.first, taskParams, seed,
+        charCaptions: panelExtras.charCaptions);
     await _preloadCompletedItems([item]);
     try {
       account = await _fetchAccountPreservingLast(token);
@@ -4383,6 +4471,7 @@ class AppState extends ChangeNotifier {
       width: temporary.width,
       height: temporary.height,
       groupId: groupId,
+      charCaptions: _savedCharCaptions(temporary.params),
     );
     await storage.deleteArtistLabTemporaryImage(temporary.filePath);
     await _commitCompletedHistory([item]);
@@ -4468,7 +4557,9 @@ class AppState extends ChangeNotifier {
     for (final bytes in images) {
       try {
         items.add(await storage.saveImage(bytes, taskParams, seed,
-            feature: 'batch-redraw', groupId: groupId));
+            feature: 'batch-redraw',
+            groupId: groupId,
+            charCaptions: itemExtras.charCaptions));
       } on SavedImageHistoryException catch (error) {
         items.add(error.item);
         saveError = '图片已保存，但历史记录写入失败';
@@ -4811,6 +4902,7 @@ class AppState extends ChangeNotifier {
     templateLibrary.dispose();
     _batchRedraw?.dispose();
     _compatibleDisposed = true;
+    _reuseHistoryRevision++;
     if(_stationChoice?.isCompleted==false)_stationChoice!.complete(false);
     _directorScope?.cancel();
     _queueSubmission?.cancel();

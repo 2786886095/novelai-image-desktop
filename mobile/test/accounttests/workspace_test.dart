@@ -27,7 +27,8 @@ class DiskTestStorage extends NovelAiAccountStorage {
 
   @override
   Future<HistoryItem> saveArtistLabTemporaryImage(
-      Uint8List bytes, GenerateParams params, int seed) async {
+      Uint8List bytes, GenerateParams params, int seed,
+      {List<CharCaptionItem>? charCaptions}) async {
     final file = File('${root.path}/result.png');
     await file.writeAsBytes(bytes);
     return HistoryItem(

@@ -1567,6 +1567,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         options?.restoreMetadata === true &&
         get().activeTab === "generate" &&
         result.metadata;
+      const historyMatch =
+        options?.restoreMetadata === true && get().activeTab === "generate"
+          ? get().history.find((item) => item.filePath === filePath)
+          : undefined;
       set({
         workbenchImage: result.image,
         i2iOriginalImage: result.image,
@@ -1579,12 +1583,36 @@ export const useAppStore = create<AppState>((set, get) => ({
         toast: storeFormat(get().settings, "toast.imageLoaded", { width: result.image.width, height: result.image.height }),
       });
       if (restoreMetadata) {
+        const captions = restoreMetadata.characterCaptions.length > 0
+          ? restoreMetadata.characterCaptions
+          : (historyMatch?.charCaptions ?? []);
         get().restoreImportedMetadata(
           restoreMetadata.imported,
-          restoreMetadata.characterCaptions,
-          { preserveMissing: true },
+          captions,
+          {
+            preserveMissing: true,
+            ...(restoreMetadata.characterCaptions.length > 0 || historyMatch?.charCaptions !== undefined
+              ? { restoreCharacters: true }
+              : {}),
+          },
         );
         const seed = restoreMetadata.imported.seed ?? 0;
+        set({
+          toast: seed > 0
+            ? storeFormat(get().settings, "toast.paramsLoadedSeed", { seed })
+            : storeText(get().settings, "toast.paramsLoaded"),
+        });
+      } else if (historyMatch && historyMatch.params && Object.keys(historyMatch.params).length > 0) {
+        const { seed: _historySeed, ...historyParams } = historyMatch.params;
+        const seed = historyMatch.actualSeed || historyMatch.params.seed || 0;
+        get().restoreImportedMetadata(
+          { ...historyParams, ...(seed > 0 ? { seed } : {}) },
+          historyMatch.charCaptions ?? [],
+          {
+            preserveMissing: true,
+            ...(historyMatch.charCaptions !== undefined ? { restoreCharacters: true } : {}),
+          },
+        );
         set({
           toast: seed > 0
             ? storeFormat(get().settings, "toast.paramsLoadedSeed", { seed })

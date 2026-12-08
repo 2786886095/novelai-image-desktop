@@ -66,7 +66,7 @@ Future<({ImageMetadataReport report, File file, String name})>
   final source = File(item.filePath);
   final bytes = await appState.storage.readImage(source.path);
   final report =
-      await (reader ?? MetadataRecoveryReader()).read(bytes, mode: mode);
+      await (reader ?? MetadataRecoveryReader(settingsProvider: () => appState.settings)).read(bytes, mode: mode);
   final fileName = source.uri.pathSegments.isEmpty
       ? item.filePath
       : source.uri.pathSegments.last;
@@ -608,7 +608,9 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _reader = widget.recoveryReader ?? MetadataRecoveryReader();
+    final appState = context.read<AppState>();
+    _reader = widget.recoveryReader ??
+        MetadataRecoveryReader(settingsProvider: () => appState.settings);
     WidgetsBinding.instance.addPostFrameCallback((_) => _restoreSnapshot());
   }
 

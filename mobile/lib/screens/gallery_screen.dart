@@ -811,32 +811,7 @@ class _GalleryScreenState extends State<GalleryScreen> with WidgetsBindingObserv
   }
 
   void _reuseParams(BuildContext context, HistoryItem item) {
-    final params = GenerateParams.fromJson(item.params);
-    final state = context.read<AppState>();
-    state.setParam((current) {
-      current
-        ..model = params.model
-        ..positivePrompt = params.positivePrompt
-        ..width = params.width
-        ..height = params.height
-        ..steps = params.steps
-        ..cfgScale = params.cfgScale
-        ..cfgRescale = params.cfgRescale
-        ..sampler = params.sampler
-        ..noiseSchedule = params.noiseSchedule
-        ..seed = params.seed
-        ..seedMode = params.seedMode
-        ..ucPreset = params.ucPreset
-        ..qualityPreset = params.qualityPreset
-        ..qualityToggle = params.qualityToggle
-        ..transparentBackground = params.transparentBackground
-        ..smea = params.smea
-        ..smeaDyn = params.smeaDyn
-        ..variety = params.variety
-        ..fileNamePrefix = params.fileNamePrefix;
-      current.stylePrompt = params.stylePrompt;
-      current.negativePrompt = params.negativePrompt;
-    });
+    unawaited(context.read<AppState>().reuseHistoryParams(item));
   }
 
   Future<void> _renameImage(BuildContext context, HistoryItem item) async {

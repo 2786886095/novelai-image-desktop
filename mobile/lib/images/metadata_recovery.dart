@@ -4,6 +4,10 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:socks5_proxy/socks_client.dart';
+import '../models/nai_models.dart';
+import '../services/proxy_http_client.dart';
 import 'official_metadata_assets.dart';
 import 'png_metadata.dart';
 
@@ -29,14 +33,85 @@ const maxRecoveryMetadataBytes = 8 * 1024 * 1024;
 /// official importer in a new isolated native WebView Worker, never in Dart.
 class MetadataRecoveryReader {
   static const channel = MethodChannel('langbai.novelai/official_metadata');
+  static final Map<String, Uint8List> _sharedCache = {};
   final OfficialMetadataAssetFetcher? fetchAsset;
   final OfficialMetadataSandbox? sandbox;
+  final AppSettings Function()? settingsProvider;
+  final Future<Directory?> Function()? cacheDirProvider;
   final Map<String, Uint8List> _cache = {};
   final Set<HttpClient> _clients = {};
   int _revision = 0;
   String? _activeRequest;
 
-  MetadataRecoveryReader({this.fetchAsset, this.sandbox});
+  MetadataRecoveryReader({
+    this.fetchAsset,
+    this.sandbox,
+    this.settingsProvider,
+    this.cacheDirProvider,
+  });
+
+  @visibleForTesting
+  static void clearSharedCacheForTesting() => _sharedCache.clear();
+
+  bool get _usePersistentCache => fetchAsset == null || cacheDirProvider != null;
+
+  Future<Directory?> _resolveCacheDir() async {
+    if (cacheDirProvider != null) {
+      try { return await cacheDirProvider!(); } catch (_) { return null; }
+    }
+    if (fetchAsset != null) return null;
+    try {
+      final support = await getApplicationSupportDirectory();
+      return Directory('${support.path}${Platform.pathSeparator}official-metadata-cache');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  File _cacheFile(Directory dir, OfficialMetadataAsset asset) => File(
+      '${dir.path}${Platform.pathSeparator}${asset.id}-${asset.sha256.substring(0, 16)}.bin');
+
+  Future<Uint8List?> _readDiskCache(Directory? dir, OfficialMetadataAsset asset) async {
+    if (dir == null) return null;
+    final file = _cacheFile(dir, asset);
+    try {
+      if (await FileSystemEntity.type(file.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return null;
+      }
+      final size = await file.length();
+      if (size != asset.bytes) {
+        await file.delete().catchError((Object _) => file);
+        return null;
+      }
+      final bytes = await file.readAsBytes();
+      if (bytes.length != asset.bytes || sha256.convert(bytes).toString() != asset.sha256) {
+        await file.delete().catchError((Object _) => file);
+        return null;
+      }
+      return Uint8List.fromList(bytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeDiskCache(Directory? dir, OfficialMetadataAsset asset, Uint8List bytes) async {
+    if (dir == null) return;
+    try {
+      await dir.create(recursive: true);
+      final target = _cacheFile(dir, asset);
+      final temp = File('${target.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
+      await temp.writeAsBytes(bytes, flush: true);
+      try {
+        await temp.rename(target.path);
+      } catch (_) {
+        await temp.delete().catchError((Object _) => temp);
+        if (!await target.exists()) await target.writeAsBytes(bytes, flush: true);
+      }
+    } catch (_) {
+      // Disk cache is best-effort; storage failures never break a verified read.
+    }
+  }
 
   Future<void> cancel() async {
     _revision++;
@@ -59,8 +134,47 @@ class MetadataRecoveryReader {
     throw const MetadataRecoveryFailure('unknown_asset');
   }
 
+  Future<HttpClient> _createClient(Uri uri) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    final settings = settingsProvider?.call();
+    if (settings != null && proxyEnabledForScope(settings, ProxyScope.nai)) {
+      String? automaticProxy;
+      if (settings.proxyMode == 'auto') {
+        try {
+          automaticProxy = await resolveSystemProxyRoute(uri.toString())
+              .timeout(const Duration(seconds: 3), onTimeout: () => '');
+        } catch (_) {
+          automaticProxy = '';
+        }
+      }
+      try {
+        final proxy = parseProxySettings(settings, automaticProxy: automaticProxy);
+        if (proxy.kind == ProxyKind.http) {
+          client.findProxy = (_) => 'PROXY ${proxy.host}:${proxy.port}';
+        } else if (proxy.kind == ProxyKind.socks5) {
+          final address = InternetAddress.tryParse(proxy.host);
+          if (address == null) {
+            client.close(force: true);
+            throw const MetadataRecoveryFailure('asset_download_failed');
+          }
+          SocksTCPClient.assignToHttpClient(
+            client,
+            [ProxySettings(address, proxy.port)],
+          );
+        }
+      } on MetadataRecoveryFailure {
+        rethrow;
+      } catch (_) {
+        client.close(force: true);
+        throw const MetadataRecoveryFailure('asset_download_failed');
+      }
+    }
+    return client;
+  }
+
   /// No redirects, cookies, authentication, arbitrary URI, request body or AI.
-  Future<Uint8List> _download(String id) async {
+  /// Honors the app's configured NovelAI proxy (HTTP/SOCKS5/auto/direct).
+  Future<Uint8List> _download(String id, int revision) async {
     final asset = assetFor(id);
     final uri = Uri.parse(asset.url);
     final query = uri.queryParameters;
@@ -71,7 +185,11 @@ class MetadataRecoveryReader {
         asset.bytes <= 0 || asset.bytes > 2 * 1024 * 1024) {
       throw const MetadataRecoveryFailure('invalid_asset_source');
     }
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    final client = await _createClient(uri);
+    if (_revision != revision) {
+      client.close(force: true);
+      throw const MetadataRecoveryFailure('cancelled');
+    }
     _clients.add(client);
     try {
       final request = await client.getUrl(uri).timeout(const Duration(seconds: 20));
@@ -91,24 +209,75 @@ class MetadataRecoveryReader {
     finally { _clients.remove(client); client.close(force: true); }
   }
 
-  Future<List<Map<String, String>>> _assets(int revision) async {
-    final output = <Map<String, String>>[];
-    for (final asset in officialMetadataAssets) {
+  Future<Map<String, String>> _loadOneAsset(
+      OfficialMetadataAsset asset, int revision, Directory? cacheDir) async {
+    _current(revision);
+    var bytes = _cache[asset.id] ?? (fetchAsset == null ? _sharedCache[asset.id] : null);
+    if (bytes == null && _usePersistentCache) {
+      bytes = await _readDiskCache(cacheDir, asset);
       _current(revision);
-      var bytes = _cache[asset.id];
-      if (bytes == null) {
-        bytes = await (fetchAsset == null ? _download(asset.id) : fetchAsset!(asset.id))
-            .timeout(const Duration(seconds: 20), onTimeout: () => throw const MetadataRecoveryFailure('asset_timeout'));
-        _current(revision);
-        if (bytes.length != asset.bytes || sha256.convert(bytes).toString() != asset.sha256) {
-          throw const MetadataRecoveryFailure('asset_integrity_changed');
-        }
-        bytes = Uint8List.fromList(bytes);
+      if (bytes != null) {
         _cache[asset.id] = bytes;
+        if (fetchAsset == null) _sharedCache[asset.id] = bytes;
       }
-      output.add({'id': asset.id, 'base64': base64Encode(bytes)});
     }
-    return output;
+    if (bytes == null) {
+      bytes = await (fetchAsset == null ? _download(asset.id, revision) : fetchAsset!(asset.id))
+          .timeout(const Duration(seconds: 20), onTimeout: () => throw const MetadataRecoveryFailure('asset_timeout'));
+      _current(revision);
+      if (bytes.length != asset.bytes || sha256.convert(bytes).toString() != asset.sha256) {
+        throw const MetadataRecoveryFailure('asset_integrity_changed');
+      }
+      bytes = Uint8List.fromList(bytes);
+      _cache[asset.id] = bytes;
+      if (fetchAsset == null) _sharedCache[asset.id] = bytes;
+      if (_usePersistentCache) await _writeDiskCache(cacheDir, asset, bytes);
+    }
+    return {'id': asset.id, 'base64': base64Encode(bytes)};
+  }
+
+  Future<List<Map<String, String>>> _assets(int revision) async {
+    final cacheDir = _usePersistentCache ? await _resolveCacheDir() : null;
+    _current(revision);
+    // Verify the first pinned asset as a fail-fast canary before fanning out
+    // the remaining 9 assets with bounded concurrency.
+    final first = await _loadOneAsset(officialMetadataAssets.first, revision, cacheDir);
+    if (officialMetadataAssets.length == 1) return [first];
+
+    final remaining = officialMetadataAssets.sublist(1);
+    final results = List<Map<String, String>?>.filled(remaining.length, null);
+    var nextIndex = 0;
+    Object? firstError;
+    StackTrace? firstStack;
+    final workerCount = remaining.length < 4 ? remaining.length : 4;
+
+    Future<void> worker() async {
+      while (true) {
+        if (firstError != null || _revision != revision) return;
+        final idx = nextIndex++;
+        if (idx >= remaining.length) return;
+        try {
+          results[idx] = await _loadOneAsset(remaining[idx], revision, cacheDir);
+        } catch (error, stack) {
+          if (firstError == null) {
+            firstError = error;
+            firstStack = stack;
+            for (final client in _clients.toList()) {
+              client.close(force: true);
+            }
+            _clients.clear();
+          }
+          return;
+        }
+      }
+    }
+
+    await Future.wait(List.generate(workerCount, (_) => worker()));
+    _current(revision);
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError!, firstStack!);
+    }
+    return [first, for (final entry in results) entry!];
   }
 
   Future<Map<String, dynamic>> _native(

@@ -80,27 +80,74 @@ async function downloadAsset(id: OfficialMetadataAssetId, signal?: AbortSignal):
 /**
  * Verification happens before executing any remote code. The bridge receives an
  * allowlisted asset ID only: no image buffer, metadata, token or arbitrary URL.
+ * The first asset acts as a fail-fast canary; once verified, the remaining
+ * pinned assets download with bounded concurrency while preserving exact order.
  */
 export async function fetchVerifiedOfficialMetadataAssets(
   fetchAsset?: OfficialMetadataAssetFetcher,
   signal?: AbortSignal,
 ): Promise<OfficialMetadataAssetPayload[]> {
-  const result: OfficialMetadataAssetPayload[] = [];
-  for (const asset of OFFICIAL_METADATA_ASSETS) {
-    checkAbort(signal);
-    const bytes = await timeout(fetchAsset ? fetchAsset(asset.id) : downloadAsset(asset.id, signal), OFFICIAL_METADATA_ASSET_TIMEOUT_MS,
-      "官方解析器资源下载超时：" + asset.id, signal);
-    checkAbort(signal);
+  async function loadOne(
+    asset: (typeof OFFICIAL_METADATA_ASSETS)[number],
+    assetSignal?: AbortSignal,
+  ): Promise<OfficialMetadataAssetPayload> {
+    checkAbort(assetSignal);
+    const bytes = await timeout(
+      fetchAsset ? fetchAsset(asset.id) : downloadAsset(asset.id, assetSignal),
+      OFFICIAL_METADATA_ASSET_TIMEOUT_MS,
+      "官方解析器资源下载超时：" + asset.id,
+      assetSignal,
+    );
+    checkAbort(assetSignal);
     if (!(bytes instanceof Uint8Array) || bytes.byteLength !== asset.bytes ||
-      bytes.byteLength > OFFICIAL_METADATA_MAX_ASSET_BYTES) throw new Error("官方解析器资源大小不匹配：" + asset.id);
+      bytes.byteLength > OFFICIAL_METADATA_MAX_ASSET_BYTES) {
+      throw new Error("官方解析器资源大小不匹配：" + asset.id);
+    }
     const buffer = Uint8Array.from(bytes).buffer;
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buffer));
     const hex = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
     if (hex !== asset.sha256) throw new Error("官方解析器资源校验失败：" + asset.id + "；未执行远程代码。");
-    checkAbort(signal);
-    result.push({ id: asset.id, bytes: buffer });
+    checkAbort(assetSignal);
+    return { id: asset.id, bytes: buffer };
   }
-  return result;
+
+  const first = await loadOne(OFFICIAL_METADATA_ASSETS[0], signal);
+  const remaining = OFFICIAL_METADATA_ASSETS.slice(1);
+  if (remaining.length === 0) return [first];
+  const results = new Array<OfficialMetadataAssetPayload>(remaining.length);
+  const batchAbort = new AbortController();
+  const onParentAbort = () => batchAbort.abort(signal?.reason);
+  if (signal?.aborted) throw abortError();
+  signal?.addEventListener("abort", onParentAbort, { once: true });
+  let nextIndex = 0;
+  let firstError: unknown;
+  const workerCount = Math.min(4, remaining.length);
+
+  try {
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (true) {
+          if (firstError !== undefined || batchAbort.signal.aborted) return;
+          const idx = nextIndex++;
+          if (idx >= remaining.length) return;
+          try {
+            results[idx] = await loadOne(remaining[idx], batchAbort.signal);
+          } catch (error) {
+            if (firstError === undefined) {
+              firstError = error;
+              batchAbort.abort(error);
+            }
+            return;
+          }
+        }
+      }),
+    );
+  } finally {
+    signal?.removeEventListener("abort", onParentAbort);
+  }
+  if (signal?.aborted) throw abortError();
+  if (firstError !== undefined) throw firstError;
+  return [first, ...results];
 }
 
 export function assertOfficialMetadataInput(buffer: ArrayBuffer): void {

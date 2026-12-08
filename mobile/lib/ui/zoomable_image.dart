@@ -231,6 +231,22 @@ class _ZoomableImageState extends State<ZoomableImage> {
         ),
       );
 
+  String _clearInputLabel(String language) => switch (language) {
+        'zh-TW' => '移除參考圖 · 切回文生圖',
+        'en-US' => 'Remove · Text to Image',
+        'ja-JP' => '画像を削除・テキスト生成へ',
+        'ko-KR' => '이미지 제거 · 텍스트 생성',
+        _ => '移除参考图 · 切回文生图',
+      };
+
+  String _i2iModeBadge(String language) => switch (language) {
+        'zh-TW' => '圖生圖參考圖已載入',
+        'en-US' => 'Image-to-Image input loaded',
+        'ja-JP' => '画像から生成の入力画像',
+        'ko-KR' => '이미지 생성 입력 불러옴',
+        _ => '图生图参考图已载入',
+      };
+
   Widget _imageFirst(BuildContext context, String language) {
     final text = generateScreenTextFor(language);
     final ratio =
@@ -342,11 +358,53 @@ class _ZoomableImageState extends State<ZoomableImage> {
                                     '${(scale * 100).round()}% · ${runtimeTextFor(language, 'ui.resetZoom')}',
                                     scale != 1),
                                 if (widget.onClearInput != null)
-                                  item('clear', Icons.close,
-                                      text.switchToTextToImage, true),
+                                  item('clear', Icons.delete_outline,
+                                      _clearInputLabel(language), true),
                               ];
                             }),
                       ]))),
+          if (widget.onClearInput != null)
+            Container(
+              key: const ValueKey('android-workbench-clear-bar'),
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+              color: Theme.of(context)
+                  .colorScheme
+                  .surfaceContainerHighest
+                  .withOpacity(.55),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.photo_library_outlined,
+                          size: 16,
+                          color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _i2iModeBadge(language),
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('android-clear-workbench'),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: widget.onClearInput,
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                    label: Text(_clearInputLabel(language)),
+                  ),
+                ],
+              ),
+            ),
           LayoutBuilder(builder: (context, constraints) {
             final naturalHeight = constraints.maxWidth / ratio;
             final height = widget.maxImageHeight == null

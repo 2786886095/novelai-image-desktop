@@ -418,7 +418,7 @@ class GenerateScreen extends StatelessWidget {
       _ReferenceControls(),
       if (state.workbenchImage != null) ...[
         const SizedBox(height: 16),
-        _I2IControls(),
+        _I2IControls(onReplaceImage: () => _pickImage(context)),
       ],
       const SizedBox(height: 16),
       const AutomaticComparisonControl(surface:'generate:t2i'),
@@ -662,14 +662,28 @@ class _AndroidGenerateLayout extends StatelessWidget {
             onPressed: onPick, icon: Icon(Icons.add_photo_alternate_outlined, semanticLabel: t('import')))))));
     final controls = <Widget>[
       promptCard,
-      _AndroidCreateDisclosure(title: t('charactersTitle'), icon: Icons.people_outline,
-        initiallyExpanded: state.extras.charCaptions.isNotEmpty, child: const _CharacterPrompts()),
+      _AndroidCreateDisclosure(
+        title: state.extras.charCaptions.isEmpty
+            ? t('charactersTitle')
+            : '${t('charactersTitle')} · ${state.extras.charCaptions.length}',
+        icon: Icons.people_outline,
+        initiallyExpanded: state.extras.charCaptions.isNotEmpty,
+        child: const _CharacterPrompts(),
+      ),
       _AndroidCreateDisclosure(title: t('references'), icon: Icons.auto_awesome_mosaic_outlined,
         child: _ReferenceControls()),
-      _AndroidCreateDisclosure(title: t('imageInput'), icon: Icons.add_photo_alternate_outlined,
+      _AndroidCreateDisclosure(
+        key: ValueKey('android-image-input-${state.workbenchImage != null}'),
+        title: t('imageInput'),
+        icon: Icons.add_photo_alternate_outlined,
         initiallyExpanded: state.workbenchImage != null,
-        child: state.workbenchImage == null ? OutlinedButton.icon(onPressed: onPick,
-          icon: const Icon(Icons.add_photo_alternate_outlined), label: Text(t('import'))) : _I2IControls()),
+        child: state.workbenchImage == null
+            ? OutlinedButton.icon(
+                onPressed: onPick,
+                icon: const Icon(Icons.add_photo_alternate_outlined),
+                label: Text(t('import')))
+            : _I2IControls(onReplaceImage: onPick),
+      ),
       _AndroidCreateDisclosure(title: t('output'), icon: Icons.output_outlined,
         child: Column(children: [const AutomaticComparisonControl(surface: 'generate:t2i'), _OutputControls()])),
     ];
@@ -705,7 +719,7 @@ class _AndroidCreateDisclosure extends StatelessWidget {
   final IconData? icon;
   final Widget child;
   final bool initiallyExpanded;
-  const _AndroidCreateDisclosure({required this.title, required this.child,
+  const _AndroidCreateDisclosure({super.key, required this.title, required this.child,
     this.icon, this.initiallyExpanded = false});
   @override
   Widget build(BuildContext context) => Card(clipBehavior: Clip.antiAlias,
@@ -3242,6 +3256,17 @@ class _ParamControls extends StatelessWidget {
 }
 
 class _I2IControls extends StatelessWidget {
+  final VoidCallback? onReplaceImage;
+  const _I2IControls({this.onReplaceImage});
+
+  static String _clearLabel(String language) => switch (language) {
+        'zh-TW' => '移除參考圖 · 切回文生圖',
+        'en-US' => 'Remove · Text to Image',
+        'ja-JP' => '画像を削除・テキスト生成へ',
+        'ko-KR' => '이미지 제거 · 텍스트 생성',
+        _ => '移除参考图 · 切回文生图',
+      };
+
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
@@ -3301,6 +3326,29 @@ class _I2IControls extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall,
                 )),
               ]),
+              const SizedBox(height: 8),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (onReplaceImage != null)
+                      OutlinedButton.icon(
+                        key: const ValueKey('i2i-replace-workbench'),
+                        onPressed: s.busy ? null : onReplaceImage,
+                        icon: const Icon(Icons.image_outlined, size: 18),
+                        label: Text(text.loadImage),
+                      ),
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('i2i-clear-workbench'),
+                      onPressed: s.busy ? null : s.clearWorkbench,
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: Text(_clearLabel(s.settings.language)),
+                    ),
+                  ],
+                ),
+              ),
             ],
             const SizedBox(height: 10),
             Align(

@@ -987,7 +987,8 @@ List<CharCaptionItem> parseNovelAiCharacterCaptions(
   final negatives = negativeCaption?['char_captions'] is List
       ? negativeCaption!['char_captions'] as List
       : const [];
-  final useCoords = prompt?['use_coords'] == true;
+  final useCoords = prompt?['use_coords'] == true ||
+      (prompt?['use_coords'] == null && comment['use_coords'] == true);
   final output = <CharCaptionItem>[];
   for (var index = 0; index < positives.length && output.length < 32; index++) {
     final item = _mapValue(positives[index]);

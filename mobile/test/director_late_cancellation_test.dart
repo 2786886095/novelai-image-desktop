@@ -36,13 +36,15 @@ class DelayedStorage extends Storage {
       String? model,
       int? width,
       int? height,
-      String? groupId}) async {
+      String? groupId,
+      List<CharCaptionItem>? charCaptions}) async {
     final saved = await super.saveImage(bytes, p, seed,
         feature: feature,
         model: model,
         width: width,
         height: height,
-        groupId: groupId);
+        groupId: groupId,
+        charCaptions: charCaptions);
     if (delay) {
       entered.complete();
       await gate.future;

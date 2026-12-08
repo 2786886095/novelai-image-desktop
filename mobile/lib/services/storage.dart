@@ -1407,6 +1407,7 @@ class Storage {
     int? width,
     int? height,
     String? groupId,
+    List<CharCaptionItem>? charCaptions,
   }) async {
     final now = _imageClock();
     final date = '${now.year}-${_pad(now.month)}-${_pad(now.day)}';
@@ -1452,7 +1453,10 @@ class Storage {
       prompt: p.positivePrompt,
       feature: feature,
       groupId: groupId,
-      params: {...p.toJson(),
+      params: {
+        ...p.toJson(),
+        if (charCaptions != null)
+          'charCaptions': charCaptions.map((e) => e.toJson()).toList(),
         '_langbaiLocalGenerationCompletedAt':DateTime.fromMillisecondsSinceEpoch(DateTime.now().millisecondsSinceEpoch,isUtc:true).toIso8601String(),
         '_langbaiLocalGenerationCompletedSource':'local-completion'},
     );
@@ -1524,8 +1528,9 @@ class Storage {
   Future<HistoryItem> saveArtistLabTemporaryImage(
     Uint8List bytes,
     GenerateParams params,
-    int seed,
-  ) async {
+    int seed, {
+    List<CharCaptionItem>? charCaptions,
+  }) async {
     final now = _imageClock();
     final date = '${now.year}-${_pad(now.month)}-${_pad(now.day)}';
     final settings = await getSettings();
@@ -1547,7 +1552,10 @@ class Storage {
       height: params.height,
       prompt: params.positivePrompt,
       feature: 'artist-lab-temp',
-      params: {...params.toJson(),
+      params: {
+        ...params.toJson(),
+        if (charCaptions != null)
+          'charCaptions': charCaptions.map((e) => e.toJson()).toList(),
         '_langbaiLocalGenerationCompletedAt':DateTime.fromMillisecondsSinceEpoch(DateTime.now().millisecondsSinceEpoch,isUtc:true).toIso8601String(),
         '_langbaiLocalGenerationCompletedSource':'local-completion'},
     );

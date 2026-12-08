@@ -120,7 +120,7 @@ class MetadataEditScreen extends StatefulWidget {
 }
 
 class _MetadataEditScreenState extends State<MetadataEditScreen> {
-  final _reader = MetadataRecoveryReader();
+  late final MetadataRecoveryReader _reader;
   final _draft = TextEditingController();
   final _files = <PlatformFile>[];
   MetadataEditKind _kind = MetadataEditKind.remove;
@@ -138,6 +138,8 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
   @override
   void initState() {
     super.initState();
+    final appState = context.read<AppState>();
+    _reader = MetadataRecoveryReader(settingsProvider: () => appState.settings);
     unawaited(_restore());
   }
 

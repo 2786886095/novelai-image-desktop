@@ -28,6 +28,19 @@ it('missing metadata keeps parameters and explicitly explains the fallback',asyn
  const params=useAppStore.getState().params;await applyImageParameters(image.filePath);
  expect(useAppStore.getState().params).toBe(params);expect(useAppStore.getState().toast).toContain('no generation metadata found');
 });
+it('missing metadata falls back to matching history params and charCaptions with coordinates',async()=>{
+ const savedCaptions=[{enabled:true,name:'Hero',prompt:'1girl, silver hair',negativePrompt:'hat',useCoords:true,x:0.25,y:0.75}];
+ const historyParams={...useAppStore.getState().params,model:'nai-diffusion-5-full' as const,stylePrompt:'artist:demo',positivePrompt:'moonlit garden',seed:987654};
+ useAppStore.setState({
+  activeTab:'galleryFavorites' as any,
+  history:[{id:'h1',filePath:image.filePath,fileUrl:image.fileUrl,date:'2026-12-08',createdAt:'2026-12-08T00:00:00Z',params:historyParams,charCaptions:savedCaptions,actualSeed:987654,model:'nai-diffusion-5-full',width:832,height:1216}],
+ });
+ vi.stubGlobal('window',{naiDesktop:{loadImageFromPath:vi.fn().mockResolvedValue({ok:true,image})}});
+ expect(await applyImageParameters(image.filePath)).toBe(true);
+ expect(useAppStore.getState().params).toMatchObject({stylePrompt:'artist:demo',positivePrompt:'moonlit garden',seed:987654});
+ expect(useAppStore.getState().charCaptions).toHaveLength(1);
+ expect(useAppStore.getState().charCaptions[0]).toMatchObject({name:'Hero',prompt:'1girl, silver hair',negativePrompt:'hat',useCoords:true,x:0.25,y:0.75});
+});
 it('main drop/paste opts into metadata only on generation, history thumbnail remains image-only',()=>{
  const app=fs.readFileSync(new URL('./App.tsx',import.meta.url),'utf8');
  expect(app).toContain('loadWorkbenchFromPath(filePath, {restoreMetadata: activeTab === "generate"})');

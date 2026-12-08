@@ -1061,6 +1061,7 @@ export interface HistoryItem {
   createdAt: string;
   groupId?: string;
   params: GenerateParams;
+  charCaptions?: CharCaptionItem[];
   actualSeed: number;
   model: string;
   width: number;

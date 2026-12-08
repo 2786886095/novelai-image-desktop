@@ -58,7 +58,8 @@ class MemoryStorage extends Storage {
       String? model,
       int? width,
       int? height,
-      String? groupId}) async {
+      String? groupId,
+      List<CharCaptionItem>? charCaptions}) async {
     if (failImageAt == saved.length) throw StateError('disk full');
     final historyFails = failHistoryAt == saved.length;
     final item = HistoryItem(

@@ -80,7 +80,7 @@ export function parseNovelAICharCaptions(meta: Record<string, string>): CharCapt
   const negativeItems = Array.isArray(negativeCaption?.char_captions)
     ? negativeCaption.char_captions
     : [];
-  const useCoords = prompt?.use_coords === true;
+  const useCoords = prompt?.use_coords === true || (prompt?.use_coords === undefined && comment.use_coords === true);
   return positiveItems.flatMap((raw, index) => {
     const item = objectValue(raw);
     const value = typeof item?.char_caption === 'string' ? item.char_caption : undefined;

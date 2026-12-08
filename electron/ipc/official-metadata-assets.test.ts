@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { OFFICIAL_METADATA_ASSETS } from "../../shared/official-metadata-assets";
 import { createOfficialMetadataAssetDownloader } from "./official-metadata-assets";
@@ -83,5 +86,21 @@ describe("official metadata public-asset bridge", () => {
     await oldCheck;
     await expect(next).rejects.toThrow("download failed");
     expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects and deletes a tampered disk cache file instead of trusting it", async () => {
+    const asset = OFFICIAL_METADATA_ASSETS[0];
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "official-meta-cache-"));
+    try {
+      const cacheFile = path.join(cacheDir, `${asset.id}-${asset.sha256.slice(0, 16)}.bin`);
+      fs.writeFileSync(cacheFile, new Uint8Array(asset.bytes));
+      const request = vi.fn().mockResolvedValue(new Response("unavailable", { status: 503 }));
+      const download = createOfficialMetadataAssetDownloader(request as typeof fetch, { cacheDir });
+      await expect(download(asset.id)).rejects.toThrow("download failed");
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(fs.existsSync(cacheFile)).toBe(false);
+    } finally {
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
   });
 });

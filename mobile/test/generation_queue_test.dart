@@ -268,6 +268,7 @@ class _MemoryStorage extends Storage {
     int? width,
     int? height,
     String? groupId,
+    List<CharCaptionItem>? charCaptions,
   }) async {
     savedPrompts.add(params.positivePrompt);
     savedGroupIds.add(groupId);

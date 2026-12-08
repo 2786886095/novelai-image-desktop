@@ -586,6 +586,7 @@ class _MemoryStorage extends Storage {
     int? width,
     int? height,
     String? groupId,
+    List<CharCaptionItem>? charCaptions,
   }) async {
     return HistoryItem(
       id: 'saved-1',
