@@ -63,6 +63,7 @@ import {
 } from "./style-preset-images";
 import { toLocalMediaUrl } from "./local-media-protocol";
 import { normalizeCharacterCaptions } from "../../src/character-presets";
+import { normalizeNegativePromptPresets, type NegativePromptPreset } from "../../src/negative-prompt-library";
 import { positivePromptPresetStorageId } from "../../src/positive-prompt-presets";
 import {
   agentAttachmentsDirectory,
@@ -125,6 +126,7 @@ const PRESET_SETTING_KEYS: Array<keyof AppSettings> = [
   "stylePromptPresets",
   "stylePromptPresetGroups",
   "positivePromptPresets",
+  "negativePromptPresets",
   "promptChunks",
 ];
 const DEVICE_PATH_KEYS: Array<keyof AppSettings> = ["outputDir", "onlineGalleryDownloadDir", "logDir", "backupDir"];
@@ -679,11 +681,15 @@ async function buildArchive(
       const { previewImages: _previews, ...storedPreset } = cloneJson(preset);
       positivePrompts.push({ ...storedPreset, previewImages });
     }
+    const negativePrompts: NegativePromptPreset[] = Array.isArray(data.settings.negativePromptPresets)
+      ? normalizeNegativePromptPresets(data.settings.negativePromptPresets)
+      : [];
     const payload = {
       promptTemplates: data.settings.promptTemplates ?? [],
       stylePromptPresetGroups: data.settings.stylePromptPresetGroups ?? [],
       stylePromptPresets: styles,
       positivePromptPresets: positivePrompts,
+      negativePromptPresets: negativePrompts,
       promptChunks: data.settings.promptChunks ?? [],
     };
     zip.file("data/prompt-presets.json", JSON.stringify(payload));
@@ -691,7 +697,7 @@ async function buildArchive(
     if(templateLibrary)zip.file("data/prompt-template-library.json",templateLibrary);
     summaries.push(summary(
       "promptPresets",
-      cardCount + payload.promptTemplates.length + styles.length + positivePrompts.length + payload.promptChunks.length,
+      cardCount + payload.promptTemplates.length + styles.length + positivePrompts.length + negativePrompts.length + payload.promptChunks.length,
     ));
   }
 
@@ -1167,6 +1173,18 @@ function uniqueLabel(existing: Set<string>, requested: string) {
   return { value: candidate, renamed: candidate !== base };
 }
 
+function uniqueBoundedLabel(existing: Set<string>, requested: string, maxLength: number) {
+  const base = String(requested ?? "").trim().slice(0, maxLength) || "Imported";
+  let candidate = base;
+  let index = 1;
+  while (existing.has(candidate.toLocaleLowerCase())) {
+    const suffix = ` (${index++})`;
+    candidate = `${base.slice(0, Math.max(1, maxLength - suffix.length)).trimEnd() || "Imported"}${suffix}`;
+  }
+  existing.add(candidate.toLocaleLowerCase());
+  return { value: candidate, renamed: candidate !== base };
+}
+
 function textHistoryIdentity(item: TextToolHistoryItem) {
   return [item.createdAt, item.mode, item.input, item.result].join("\u241f");
 }
@@ -1355,10 +1373,12 @@ async function restorePromptPresets(
     stylePromptPresetGroups?: string[];
     stylePromptPresets?: PortableStylePreset[];
     positivePromptPresets?: PortablePositivePromptPreset[];
+    negativePromptPresets?: NegativePromptPreset[];
     promptChunks?: PromptChunk[];
   },
   store: PersistedData,
   counters: { count: number; skipped: number; renamed: number },
+  legacyNegativePromptPresets?: unknown,
 ) {
   const promptTemplates = [...(store.settings.promptTemplates ?? [])];
   const promptIdentity = new Set(promptTemplates.map((item) =>
@@ -1472,6 +1492,58 @@ async function restorePromptPresets(
     );
   }
   store.settings.positivePromptPresets = positivePrompts;
+
+  const incomingNegatives = Array.isArray(payload.negativePromptPresets)
+    ? payload.negativePromptPresets
+    : Array.isArray(legacyNegativePromptPresets)
+      ? legacyNegativePromptPresets
+      : null;
+  if (incomingNegatives !== null) {
+    const negatives = Array.isArray(store.settings.negativePromptPresets)
+      ? store.settings.negativePromptPresets.map((item) => ({ ...item }))
+      : [];
+    const negativeNames = new Set(negatives.map((item) => item.name.toLocaleLowerCase()));
+    const negativeIds = new Set(negatives.map((item) => item.id));
+    for (const entry of incomingNegatives) {
+      if (!entry || typeof entry !== "object") continue;
+      const raw = entry as Record<string, unknown>;
+      if (
+        typeof raw.name !== "string"
+        || !raw.name.trim()
+        || typeof raw.prompt !== "string"
+        || !raw.prompt.trim()
+        || raw.prompt.length > 100000
+      ) {
+        continue;
+      }
+      const rawName = raw.name.trim().slice(0, 100);
+      const rawPrompt = raw.prompt;
+      const sourceId = typeof raw.id === "string" && raw.id.length <= 100 ? raw.id : "";
+      if (negatives.some((item) =>
+        item.prompt === rawPrompt
+        && (item.name === rawName || (Boolean(sourceId) && item.id === sourceId))
+      )) {
+        counters.skipped += 1;
+        continue;
+      }
+      if (negatives.length >= 2000) {
+        counters.skipped += 1;
+        continue;
+      }
+      const name = uniqueBoundedLabel(negativeNames, rawName, 100);
+      if (name.renamed) counters.renamed += 1;
+      const id = sourceId && !negativeIds.has(sourceId) ? sourceId : randomUUID();
+      negativeIds.add(id);
+      negatives.push({
+        id,
+        name: name.value,
+        prompt: rawPrompt,
+        createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
+      });
+      counters.count += 1;
+    }
+    store.settings.negativePromptPresets = negatives;
+  }
 
   const promptChunks = [...(store.settings.promptChunks ?? [])];
   const promptChunkNames = new Set(promptChunks.map((item) => item.name.toLocaleLowerCase()));
@@ -1659,9 +1731,21 @@ async function performDataBackupImport(
         stylePromptPresetGroups?: string[];
         stylePromptPresets?: PortableStylePreset[];
         positivePromptPresets?: PortablePositivePromptPreset[];
+        negativePromptPresets?: NegativePromptPreset[];
         promptChunks?: PromptChunk[];
       }>(archive.zip, "data/prompt-presets.json", {});
-      await restorePromptPresets(archive.zip, payload, next, counters);
+      let legacyNegativePromptPresets: unknown;
+      if (payload.negativePromptPresets === undefined) {
+        const legacyConfig = await readJsonEntry<Record<string, unknown> | null>(
+          archive.zip,
+          "data/configuration.json",
+          null,
+        );
+        if (legacyConfig && typeof legacyConfig === "object" && !Array.isArray(legacyConfig)) {
+          legacyNegativePromptPresets = legacyConfig.negativePromptPresets;
+        }
+      }
+      await restorePromptPresets(archive.zip, payload, next, counters, legacyNegativePromptPresets);
     }
 
     if (selected.has("configuration")) {

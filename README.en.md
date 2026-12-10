@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Included the Negative Prompt Library (`negativePromptPresets`) in cross-device `.naisbackup` prompt-preset export/import across desktop and mobile with idempotent non-destructive merging, legacy archive fallback recovery, protection against configuration-only overwrites, and upgrade-safe Android unified-storage persistence.
+
 Preserved and restored character prompts and coordinates when reusing parameters across desktop and mobile (with embedded metadata fallback for older history items), added prominent one-tap controls on mobile to remove img2img reference images and switch back to text-to-image, and upgraded online official metadata extraction with app proxy routing, 4-way concurrent asset downloads, and SHA-256-verified persistent disk caching.
 
 Fixed physical-device iOS path and temporary-directory validation for favorites, photo-library/reference imports, paste/drop, and file mutations (including LiveContainer support and self-healing sandbox bookmarks), and unified all 15 mobile share entrypoints with valid in-bounds iOS popover origins (#102).

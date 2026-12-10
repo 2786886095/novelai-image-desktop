@@ -40,6 +40,7 @@ class UnifiedStorage {
     'stylePromptPresets',
     'stylePromptPresetGroups',
     'positivePromptPresets',
+    'negativePromptPresets',
     'characterPromptPresets',
     'promptChunks',
     'promptShortcuts',
@@ -403,11 +404,14 @@ class UnifiedPreferences {
     final presets = File(
         p.join(UnifiedStorage.active!.path, 'presets/prompt-presets.json'));
     final base = jsonDecode(raw ?? '{}') as Map<String, dynamic>;
+    final presetMap = Map<String, dynamic>.from(
+        jsonDecode(presets.readAsStringSync()) as Map);
     for (final key in UnifiedStorage.presetKeys) {
-      base.remove(key);
+      if (presetMap.containsKey(key)) {
+        base[key] = presetMap[key];
+      }
     }
-    base.addAll(Map<String, dynamic>.from(
-        jsonDecode(presets.readAsStringSync()) as Map));
+    base.addAll(presetMap);
     return jsonEncode(base);
   }
 

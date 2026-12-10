@@ -190,4 +190,50 @@ void main() {
     expect(
         await File(p.join(docs.path, 'images', 'original.png')).exists(), true);
   });
+  test('legacy migrated prompt-presets without negativePromptPresets retains existing private negative library',
+      () async {
+    values['app_settings'] = jsonEncode({
+      'stylePromptPresets': [
+        {'id': 'style-id', 'name': '画风'}
+      ],
+      'negativePromptPresets': [
+        {
+          'id': 'neg-1',
+          'name': '自定义负面',
+          'prompt': 'lowres, bad hands',
+          'createdAt': '2026-12-01T00:00:00Z',
+        }
+      ],
+    });
+    SharedPreferences.setMockInitialValues(Map<String, Object>.from(values));
+    await UnifiedStorage.migrateFiles(
+        documents: docs, target: target, agentRoot: agent, preferences: values);
+    // Simulate a pre-v3.3.2 migrated file that did not include negativePromptPresets yet.
+    final presetFile = File(p.join(target.path, 'presets', 'prompt-presets.json'));
+    final presetMap = Map<String, dynamic>.from(jsonDecode(await presetFile.readAsString()) as Map)
+      ..remove('negativePromptPresets');
+    await presetFile.writeAsString(jsonEncode(presetMap));
+
+    UnifiedStorage.active = target;
+    final prefs = UnifiedPreferences(await SharedPreferences.getInstance());
+    final loaded = jsonDecode(prefs.getString('app_settings')!) as Map<String, dynamic>;
+    expect(loaded['negativePromptPresets'], hasLength(1));
+    expect(loaded['negativePromptPresets'][0]['id'], 'neg-1');
+
+    // Subsequent writes persist negativePromptPresets into the shared directory while keeping private rollback intact.
+    loaded['negativePromptPresets'] = [
+      ...loaded['negativePromptPresets'] as List,
+      {
+        'id': 'neg-2',
+        'name': '新增负面',
+        'prompt': 'extra fingers',
+        'createdAt': '2026-12-02T00:00:00Z',
+      }
+    ];
+    await prefs.setString('app_settings', jsonEncode(loaded));
+    expect(jsonDecode(await presetFile.readAsString())['negativePromptPresets'], hasLength(2));
+    UnifiedStorage.active = null;
+    final rolledBack = jsonDecode(prefs.getString('app_settings')!) as Map<String, dynamic>;
+    expect(rolledBack['negativePromptPresets'], hasLength(1));
+  });
 }

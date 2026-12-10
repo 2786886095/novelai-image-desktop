@@ -27,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../agent/agent_merge.dart';
 import '../agent/agent_models.dart';
 import '../models/nai_models.dart';
+import '../prompts/negative_prompt_library.dart';
 import '../prompts/positive_prompt_presets.dart';
 import '../prompts/prompt_mode.dart';
 import '../prompts/template_library.dart';
@@ -246,6 +247,7 @@ class DataBackupService {
     'stylePromptPresets',
     'stylePromptPresetGroups',
     'positivePromptPresets',
+    'negativePromptPresets',
   };
 
   final Storage storage;
@@ -903,6 +905,8 @@ class DataBackupService {
         templateMetadata = {'file':'data/prompt-template-library.json',
           'bytes':templateBytes.length,'sha256':sha256.convert(templateBytes).toString()};
       }
+      final negativePrompts =
+          normalizeNegativePromptPresets(settings.negativePromptPresets);
       final payload = {
         if (templateMetadata != null) 'templateLibrary': templateMetadata,
         // Desktop calls the same record PromptTemplate.
@@ -912,13 +916,16 @@ class DataBackupService {
         'stylePromptPresetGroups': settings.stylePromptPresetGroups,
         'stylePromptPresets': styles,
         'positivePromptPresets': positivePrompts,
+        'negativePromptPresets': negativePrompts,
       };
       final bytes = _addJson(archive, 'data/prompt-presets.json', payload);
       summaries.add(DataBackupCategorySummary(
         category: DataBackupCategory.promptPresets,
         items: settings.promptShortcuts.length +
             styles.length +
-            positivePrompts.length + (templateBytes == null ? 0 : 1),
+            positivePrompts.length +
+            negativePrompts.length +
+            (templateBytes == null ? 0 : 1),
         bytes: bytes + assetBytes + (templateBytes?.length ?? 0),
       ));
     }
@@ -1299,6 +1306,24 @@ class DataBackupService {
     return candidate;
   }
 
+  String _uniqueBoundedLabel(
+      Set<String> existing, Object? requested, int maxLength, _Counters counters) {
+    final trimmed = requested?.toString().trim() ?? '';
+    final rawBase = trimmed.isNotEmpty ? trimmed : 'Imported';
+    final base = rawBase.length <= maxLength ? rawBase : rawBase.substring(0, maxLength);
+    var candidate = base;
+    var index = 1;
+    while (existing.contains(candidate.toLowerCase())) {
+      final suffix = ' (${index++})';
+      final keep = max(1, maxLength - suffix.length);
+      final prefix = (base.length <= keep ? base : base.substring(0, keep)).trimRight();
+      candidate = '${prefix.isNotEmpty ? prefix : 'Imported'}$suffix';
+    }
+    if (candidate != base) counters.renamed++;
+    existing.add(candidate.toLowerCase());
+    return candidate;
+  }
+
   Object? _canonicalHistoryValue(Object? value) {
     if (value is List) return value.map(_canonicalHistoryValue).toList();
     if (value is Map) {
@@ -1598,8 +1623,9 @@ class DataBackupService {
     _ArchiveBundle bundle,
     Map<String, dynamic> payload,
     AppSettings settings,
-    _Counters counters,
-  ) async {
+    _Counters counters, {
+    List<dynamic>? legacyNegativePromptPresets,
+  }) async {
     final prompts = List<PromptShortcutTemplate>.from(settings.promptShortcuts);
     final promptIds = prompts.map((item) => item.id).toSet();
     final promptNames = prompts.map((item) => item.name.toLowerCase()).toSet();
@@ -1731,6 +1757,66 @@ class DataBackupService {
       );
     }
     settings.positivePromptPresets = positivePrompts;
+
+    final incomingNegatives = payload['negativePromptPresets'] is List
+        ? payload['negativePromptPresets'] as List
+        : legacyNegativePromptPresets;
+    if (incomingNegatives != null) {
+      final negatives = settings.negativePromptPresets
+          .map((item) => Map<String, String>.from(item))
+          .toList();
+      final negativeNames = negatives
+          .map((item) => (item['name'] ?? '').toLowerCase())
+          .toSet();
+      final negativeIds = negatives.map((item) => item['id'] ?? '').toSet();
+      for (final value in incomingNegatives) {
+        if (value is! Map) continue;
+        final rawName = value['name'];
+        final rawPrompt = value['prompt'];
+        if (rawName is! String ||
+            rawName.trim().isEmpty ||
+            rawPrompt is! String ||
+            rawPrompt.trim().isEmpty ||
+            rawPrompt.length > 100000) {
+          continue;
+        }
+        final trimmedName = rawName.trim();
+        final boundedName =
+            trimmedName.length <= 100 ? trimmedName : trimmedName.substring(0, 100);
+        final rawId = value['id'];
+        final sourceId = rawId is String && rawId.isNotEmpty && rawId.length <= 100
+            ? rawId
+            : '';
+        if (negatives.any((item) =>
+            item['prompt'] == rawPrompt &&
+            (item['name'] == boundedName ||
+                (sourceId.isNotEmpty && item['id'] == sourceId)))) {
+          counters.skipped++;
+          continue;
+        }
+        if (negatives.length >= 2000) {
+          counters.skipped++;
+          continue;
+        }
+        final name = _uniqueBoundedLabel(negativeNames, boundedName, 100, counters);
+        final id = sourceId.isNotEmpty && !negativeIds.contains(sourceId)
+            ? sourceId
+            : _id();
+        negativeIds.add(id);
+        final createdAt = value['createdAt'] is String
+            ? value['createdAt'] as String
+            : DateTime.now().toUtc().toIso8601String();
+        negatives.add(<String, String>{
+          'id': id,
+          'name': name,
+          'prompt': rawPrompt,
+          'createdAt': createdAt,
+        });
+        counters.imported++;
+      }
+      settings.negativePromptPresets = negatives;
+    }
+
     return settings;
   }
 
@@ -2248,8 +2334,29 @@ class DataBackupService {
     if (requested.contains(DataBackupCategory.promptPresets)) {
       final payload = _readJson(bundle, 'data/prompt-presets.json', const {});
       if (payload is Map) {
+        final presetMap = Map<String, dynamic>.from(payload);
+        List<dynamic>? legacyNegatives;
+        if (presetMap['negativePromptPresets'] is! List) {
+          final legacyConfig = _readJson(bundle, 'data/configuration.json');
+          if (legacyConfig is Map && legacyConfig['negativePromptPresets'] is List) {
+            legacyNegatives = legacyConfig['negativePromptPresets'] as List;
+          } else {
+            final mobileConfig = _readJson(bundle, 'data/mobile-configuration.json');
+            if (mobileConfig is Map &&
+                mobileConfig['settings'] is Map &&
+                (mobileConfig['settings'] as Map)['negativePromptPresets'] is List) {
+              legacyNegatives =
+                  (mobileConfig['settings'] as Map)['negativePromptPresets'] as List;
+            }
+          }
+        }
         settings = await _restorePromptPresets(
-            bundle, Map<String, dynamic>.from(payload), settings, counters);
+          bundle,
+          presetMap,
+          settings,
+          counters,
+          legacyNegativePromptPresets: legacyNegatives,
+        );
       }
       if (incomingTemplateLibrary != null && incomingTemplateBytes != null) {
         counters.imported += await incomingTemplateLibrary.restoreRaw(incomingTemplateBytes);
