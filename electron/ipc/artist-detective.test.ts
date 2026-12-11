@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +12,7 @@ vi.mock("./store", () => ({ getToken: () => mock.token, getSetting: () => 'zh-CN
 vi.mock("./local-media-protocol", () => ({ toLocalMediaUrl: (file: string) => "local:" + file }));
 vi.mock('./detective-runtime-check',()=>({detectiveRuntimeChecking:()=>false,detectiveRuntimeValidation:()=>({state:'passed'}),validateDetectiveRuntime:vi.fn()}));
 import { detectiveStart, detectiveStatus, detectiveStop, detectiveClearResults } from "./artist-detective";
+import { DETECTIVE_BUNDLE_RELATIVE_PATH } from "./detective-scripts";
 import { desktopWorkersBusy, resetDesktopWorkers, shutdownDesktopWorkers } from "./desktop-worker-lifetime";
 
 describe("desktop Artist Detective bridge", () => {
@@ -125,5 +127,27 @@ describe("desktop Artist Detective bridge", () => {
     expect(detectiveStatus().candidates).toHaveLength(1);
     expect(detectiveStatus().best).toBe(0.7);
     expect(detectiveStatus().candidates[0].phase).toBe("finalists");
+  });
+  it("self-heals missing unpacked runner from the sealed bundle before launching", async () => {
+    const scriptBody = Buffer.from("def configure_parameters():\n    return 'recovered'\n", "utf8");
+    const sha256 = crypto.createHash("sha256").update(scriptBody).digest("hex");
+    const bundlePath = path.join(mock.root, ...DETECTIVE_BUNDLE_RELATIVE_PATH);
+    fs.mkdirSync(path.dirname(bundlePath), { recursive: true });
+    fs.writeFileSync(bundlePath, JSON.stringify({
+      schema: 1,
+      scripts: { "artist-detective-live.py": { sha256, bytes: scriptBody.length, base64: scriptBody.toString("base64") } },
+    }));
+    fs.unlinkSync(path.join(mock.root, "scripts/artist-detective-live.py"));
+
+    const status = await detectiveStart(request());
+    expect(status.running).toBe(true);
+    const [, args] = mock.launch.mock.calls[0];
+    const launchedRunner = args[args.length - 1] as string;
+    expect(launchedRunner).toContain(path.join("artist-detective-scripts", sha256, "artist-detective-live.py"));
+    expect(fs.readFileSync(launchedRunner)).toEqual(scriptBody);
+  });
+  it("reports clear Chinese recovery instructions if runner is missing and unrecoverable", async () => {
+    fs.unlinkSync(path.join(mock.root, "scripts/artist-detective-live.py"));
+    await expect(detectiveStart(request())).rejects.toThrow(/缺少画风迭代脚本 artist-detective-live\.py.*Setup 安装版/);
   });
 });

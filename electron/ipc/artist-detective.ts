@@ -17,6 +17,7 @@ import {archiveDetectivePause, createDetectiveRunManifest, detectiveOwnedRun, de
 
 import { acquireDesktopWorker, assertDesktopWorkerStartsAllowed, desktopWorkerGeneration } from './desktop-worker-lifetime';
 import {assertPortableIdle, registerPortableBusy} from './portable-projects';
+import { resolveDetectiveScript } from './detective-scripts';
 type Config = DetectiveConfig & {runManifestSha256?:string};
 let child: ChildProcess | null = null;
 // A saved PID is diagnostic history, not proof of ownership after restart.
@@ -94,8 +95,10 @@ function safeRecovery(c:Config) {
   catch {return {supported:false,message:'当前任务目录无法安全恢复；图片仍保留。'};}
 }
 function runnerPath() {
-  const root=app.getAppPath(),runner=path.join(root.endsWith('.asar')?root+'.unpacked':root,'scripts','artist-detective-live.py');
-  if(!fs.existsSync(runner))throw Error('Artist Detective runner missing');return runner;
+  return resolveDetectiveScript('artist-detective-live.py', {
+    language: getSetting('language'),
+    requireExists: true,
+  });
 }
 function runBinding(c:Config):DetectiveBinding {
   const token=getToken();if(!token)throw Error('请先配置 NovelAI API。');

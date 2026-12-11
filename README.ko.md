@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+화풍 반복 내장 스크립트(`artist-detective-live.py` / `artist-detective-check.py`)에 `app.asar` 내부 SHA-256 검증 백업과 자동 자가 복구 기능을 추가해, 포터블 `%TEMP%` 정리나 백신 격리·손상으로 외부 파일이 사라져도 영구 `userData` 디렉터리로 자동 복원해 실행되도록 개선했습니다. 복구가 차단된 경우 포터블/설치 버전별 5개 언어 안내와 패키징 검증 프로브의 바이트 단위 검증도 추가했습니다.
+
 Windows 화풍 반복 모델·런타임 검증 및 이름 변경 시 발생하는 `EBUSY` 파일 잠금 오류를 수정했습니다(검증 파일 핸들 명시적 해제, 백신 실시간 검사 잠금 재시도, 스트림 조기 중단·잠금 시 파일 보존, 격리 실패 시 원본 SHA-256 오류 보존, 채점 모델 저장 안정화).
 
 데스크톱과 모바일의 기기 간 백업(`.naisbackup`)에 부정 프롬프트 라이브러리(`negativePromptPresets`)를 정식 포함해 비파괴 병합, 이전 백업 폴백 복원, 설정 덮어쓰기 방지 및 Android 통합 저장소 호환 저장을 지원하도록 개선했습니다.

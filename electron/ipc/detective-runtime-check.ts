@@ -4,6 +4,7 @@ import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import type {DetectiveRuntimeValidation} from '../../src/artist-detective-contract';
+import {missingDetectiveScriptError,resolveDetectiveScript} from './detective-scripts';
 
 type Paths={python?:string;assets?:string;variant?:'full'|'light'};
 const cache=new Map<string,DetectiveRuntimeValidation>();
@@ -37,7 +38,7 @@ function remember(key:string,value?:DetectiveRuntimeValidation) {
   } catch { /* Disk errors must not turn a failed check into a success. */ }
 }
 function previous(key:string) {loadRecords();return cache.get(key) ?? records.get(key);}
-function checkError(error:unknown,c:Paths) {
+function checkError(error:unknown,c:Paths,script?:string) {
   const e=error as NodeJS.ErrnoException;
   const message=error instanceof Error?error.message:String(error);
   if(/Asset manifest is not (?:the|a) verified desktop distribution/.test(message)) {
@@ -45,6 +46,9 @@ function checkError(error:unknown,c:Paths) {
   }
   if(e?.code==='ENOENT' || e?.code==='ENOTDIR') {
     const missing=e.path ? String(e.path) : '';
+    if(script && missing && path.resolve(missing)===path.resolve(script)) {
+      return missingDetectiveScriptError('artist-detective-check.py',script,{recoveryError:error}).message;
+    }
     return c.python && missing && path.resolve(missing)===path.resolve(c.python)
       ? '运行环境文件不存在或已移动，请点击“使用已有运行环境”重新选择 Python。'
       : '模型文件不存在或目录已移动，请点击“使用已有模型目录”重新选择完整的模型目录。';
@@ -90,10 +94,10 @@ export function validateDetectiveRuntime(c:Paths,force=false):Promise<DetectiveR
   if(cache.size>=8)cache.delete(cache.keys().next().value!);
   cache.set(key,{state:'checking'});pendingKey=key;
   controller=new AbortController();
-  const root=app.getAppPath();
-  const script=path.join(root.endsWith('.asar')?root+'.unpacked':root,'scripts','artist-detective-check.py');
+  let script:string|undefined;
   pending=(async()=>{
     try{
+      script=resolveDetectiveScript('artist-detective-check.py',{requireExists:false});
       const {stdout}=await promisify(execFile)(c.python!,['-B','-I',script,c.assets!],{windowsHide:true,timeout:600_000,signal:controller!.signal,maxBuffer:2*1024*1024,env:{...process.env,PYTHONUTF8:'1',HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1'}});
       const line=stdout.split(/\r?\n/).find(s=>s.startsWith('DETECTIVE_CHECK_OK:'));
       if(!line)throw Error('Runtime check did not return success');
@@ -104,7 +108,7 @@ export function validateDetectiveRuntime(c:Paths,force=false):Promise<DetectiveR
       if(key!==fingerprint(c))throw Error('Model or runtime changed during validation; retry');
       const value:DetectiveRuntimeValidation={state:'passed',checkedAt:new Date().toISOString(),details};
       cache.set(key,value);remember(key,value);
-    }catch(e){cache.set(key,{state:'failed',message:checkError(e,c).slice(-2000)});}
+    }catch(e){cache.set(key,{state:'failed',message:checkError(e,c,script).slice(-2000)});}
     return cache.get(key)!;
   })().finally(()=>{pending=undefined;pendingKey=undefined;controller=undefined;});
   return pending;

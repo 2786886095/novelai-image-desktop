@@ -1,9 +1,11 @@
 import {beforeEach,afterEach,expect,it,vi} from 'vitest';
+import crypto from 'node:crypto';
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';
 const mock=vi.hoisted(()=>({root:'',exec:vi.fn()}));
-vi.mock('electron',()=>({app:{getAppPath:()=>mock.root}}));
+vi.mock('electron',()=>({app:{getAppPath:()=>mock.root,getPath:()=>mock.root}}));
 vi.mock('node:child_process',()=>({execFile:(...args:unknown[])=>mock.exec(...args)}));
 import {detectiveRuntimeValidation,validateDetectiveRuntime} from './detective-runtime-check';
+import {DETECTIVE_BUNDLE_RELATIVE_PATH} from './detective-scripts';
 let c:{python:string;assets:string};
 const ok='DETECTIVE_CHECK_OK:'+JSON.stringify({python:'3.12',torch:'2.11',cuda:'12.8',gpu:'fixture GPU',architecture:'fixture model',selfScore:1});
 beforeEach(()=>{
@@ -56,4 +58,16 @@ it('keeps full and light results separate and retains both successful checks',as
  mock.exec.mockImplementation((_e,_a,_o,cb)=>cb(null,{stdout:success('PE-Spatial-L14-448'),stderr:''}));
  expect((await validateDetectiveRuntime({...c,variant:'light'},true)).state).toBe('passed');
  expect(detectiveRuntimeValidation({...c,variant:'full'}).state).toBe('passed');
+});
+it('self-heals missing unpacked artist-detective-check.py from the sealed bundle before launching Python',async()=>{
+ const body=Buffer.from("print('DETECTIVE_CHECK_OK:{}')\n",'utf8');
+ const sha256=crypto.createHash('sha256').update(body).digest('hex');
+ const bundlePath=path.join(mock.root,...DETECTIVE_BUNDLE_RELATIVE_PATH);
+ fs.mkdirSync(path.dirname(bundlePath),{recursive:true});
+ fs.writeFileSync(bundlePath,JSON.stringify({schema:1,scripts:{'artist-detective-check.py':{sha256,bytes:body.length,base64:body.toString('base64')}}}));
+ expect((await validateDetectiveRuntime(c,true)).state).toBe('passed');
+ const [,args]=mock.exec.mock.calls[0];
+ const scriptArg=args[2] as string;
+ expect(scriptArg).toContain(path.join('artist-detective-scripts',sha256,'artist-detective-check.py'));
+ expect(fs.readFileSync(scriptArg)).toEqual(body);
 });

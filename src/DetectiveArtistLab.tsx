@@ -167,7 +167,7 @@ export default function DetectiveArtistLab({ onBack }: { onBack: () => void }) {
         <div className="artist-model-cache detective-runtime-toolbar"><b>{runtimeVerified ? ft("模型与环境已验证，可使用") : runtimeChecking ? ft("正在校验文件并加载模型…") : snapshot?.ready ? ft("模型与环境待验证") : ft("请配置模型与运行环境")}</b><div className="detective-runtime-actions"><Button disabled={active} onClick={() => void action(() => window.naiDesktop.artistDetectiveConfigure("python"))}>{ft("使用已有运行环境")}</Button><Button disabled={active} onClick={() => void action(() => window.naiDesktop.artistDetectiveConfigure("assets"))}>{ft("使用已有模型目录")}</Button><Button disabled={active || !snapshot?.ready} onClick={() => void action(() => window.naiDesktop.artistDetectiveVerifyRuntime())}>{ft("重新校验")}</Button></div></div>
         {runtimeVerified && <p className="detective-runtime-summary"><Button disabled>{ft("已验证，无需下载")}</Button> {snapshot?.runtimeValidation?.details?.architecture} · {snapshot?.runtimeValidation?.details?.gpu}</p>}
         {runtimeChecking && <p role="status">{ft("正在检查模型完整性、Python、PyTorch 和 CUDA，并执行本地模型评分。不会下载资源或调用付费生图，请稍候。")}</p>}
-        {snapshot?.runtimeValidation?.state === 'failed' && <p className="artist-error" role="alert">{ft("模型或环境校验失败，请检查路径后重新校验。")} {snapshot.runtimeValidation.message}</p>}
+        {snapshot?.runtimeValidation?.state === 'failed' && <p className="artist-error" role="alert">{ft("模型或环境校验失败，请检查路径后重新校验。")} {ft(snapshot.runtimeValidation.message ?? "")}</p>}
         {(!runtimeVerified || download?.busy) && <details className="detective-download-panel" open={!snapshot?.ready || !!download?.busy}>
           <summary>{ft(snapshot?.ready ? "重新下载或切换模型（可选）" : "下载模型与运行环境")}</summary>
           <h3>{ft("模型与 PyTorch 运行环境")}</h3>

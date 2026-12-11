@@ -7346,5 +7346,19 @@
     "Weights must be between 0.25 and 2.4, with no more than two decimals and a minimum below the maximum.",
     "重みは 0.25〜2.4 の小数第2位までで、下限は上限より小さくしてください。",
     "가중치는 0.25~2.4 사이이며 소수점 둘째 자리까지 입력할 수 있고 최솟값은 최댓값보다 작아야 합니다."
+  ],
+  "缺少画风迭代脚本 {file}（路径：{path}）。当前为便携版，运行期间临时目录文件可能已被 360/系统清理或杀毒软件隔离，且自动恢复未成功。请彻底退出后重新打开便携版，或直接改用最新 Setup 安装版覆盖安装（不会丢失已下载的模型和历史记录）。": [
+    "缺少画风迭代脚本 {file}（路径：{path}）。当前为便携版，运行期间临时目录文件可能已被 360/系统清理或杀毒软件隔离，且自动恢复未成功。请彻底退出后重新打开便携版，或直接改用最新 Setup 安装版覆盖安装（不会丢失已下载的模型和历史记录）。",
+    "缺少畫風迭代腳本 {file}（路徑：{path}）。目前為可攜版，執行期間暫存目錄檔案可能已被 360/系統清理或防毒軟體隔離，且自動復原未成功。請徹底退出後重新開啟可攜版，或直接改用最新 Setup 安裝版覆蓋安裝（不會遺失已下載的模型與歷史紀錄）。",
+    "Missing style iteration script {file} (path: {path}). Portable builds extract to a temporary folder that cleaners or antivirus software may have removed, and automatic recovery failed. Fully exit and relaunch the portable app, or install the latest Setup installer over it (downloaded models and history are preserved).",
+    "画風反復スクリプト {file} が見つかりません（パス：{path}）。ポータブル版は一時フォルダーに展開されるため、クリーナーやウイルス対策ソフトにより削除・隔離された可能性があり、自動復旧にも失敗しました。完全に終了して再起動するか、最新の Setup インストーラーで上書きインストールしてください（ダウンロード済みモデルと履歴は保持されます）。",
+    "화풍 반복 스크립트 {file}을(를) 찾을 수 없습니다(경로: {path}). 포터블 버전은 임시 폴더에 압축이 풀리므로 정리 도구나 백신에 의해 삭제·격리되었을 수 있으며 자동 복구에도 실패했습니다. 완전히 종료한 뒤 다시 실행하거나 최신 Setup 설치 버전으로 덮어 설치하세요(다운로드한 모델과 기록은 유지됩니다)."
+  ],
+  "缺少画风迭代脚本 {file}（路径：{path}）。该文件可能被杀毒软件（如 360 / Windows 安全中心 / 火绒）误删隔离，或安装不完整，且自动恢复未成功。请先查看杀毒软件隔离区并恢复信任，或彻底退出后下载最新 Setup 安装版覆盖安装（不会丢失已下载的模型和历史记录）。": [
+    "缺少画风迭代脚本 {file}（路径：{path}）。该文件可能被杀毒软件（如 360 / Windows 安全中心 / 火绒）误删隔离，或安装不完整，且自动恢复未成功。请先查看杀毒软件隔离区并恢复信任，或彻底退出后下载最新 Setup 安装版覆盖安装（不会丢失已下载的模型和历史记录）。",
+    "缺少畫風迭代腳本 {file}（路徑：{path}）。該檔案可能被防毒軟體（如 360 / Windows 安全性 / 火絨）誤刪隔離，或安裝不完整，且自動復原未成功。請先查看防毒軟體隔離區並還原信任，或徹底退出後下載最新 Setup 安裝版覆蓋安裝（不會遺失已下載的模型與歷史紀錄）。",
+    "Missing style iteration script {file} (path: {path}). Antivirus software may have quarantined it or the installation is incomplete, and automatic recovery failed. Check your antivirus quarantine and add an exclusion, or fully exit and reinstall using the latest Setup installer (downloaded models and history are preserved).",
+    "画風反復スクリプト {file} が見つかりません（パス：{path}）。ウイルス対策ソフトによる誤検出・隔離、またはインストール不備の可能性があり、自動復旧にも失敗しました。検疫履歴を確認して信頼設定を行うか、完全に終了して最新の Setup インストーラーで上書きインストールしてください（ダウンロード済みモデルと履歴は保持されます）。",
+    "화풍 반복 스크립트 {file}을(를) 찾을 수 없습니다(경로: {path}). 백신 프로그램의 오탐·격리 또는 불완전한 설치 때문일 수 있으며 자동 복구에도 실패했습니다. 백신 격리함에서 복원 후 예외에 추가하거나, 완전히 종료한 뒤 최신 Setup 설치 버전으로 덮어 설치하세요(다운로드한 모델과 기록은 유지됩니다)."
   ]
 }

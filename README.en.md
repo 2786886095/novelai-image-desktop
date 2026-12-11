@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Added SHA-256-verified sealed `app.asar` backup copies and automatic self-healing for the built-in Artist Detective scripts (`artist-detective-live.py` and `artist-detective-check.py`), recovering them atomically into persistent `userData` whenever portable `%TEMP%` cleanup or antivirus quarantine removes or corrupts the unpacked files, providing clear five-language portable/installed recovery guidance if recovery is blocked, and enforcing byte-exact packaged verification in release probes.
+
 Fixed Windows `EBUSY` file-lock failures during Artist Detective model/runtime verification and promotion by explicitly closing verification file handles, adding abortable retry backoff for antivirus locks, preserving partial/verified archives on transient locks or silent mid-stream truncation, never masking real SHA-256 failures during quarantine, and hardening scorer model renames.
 
 Included the Negative Prompt Library (`negativePromptPresets`) in cross-device `.naisbackup` prompt-preset export/import across desktop and mobile with idempotent non-destructive merging, legacy archive fallback recovery, protection against configuration-only overwrites, and upgrade-safe Android unified-storage persistence.
