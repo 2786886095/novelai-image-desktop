@@ -24,6 +24,7 @@ import {cancelTagComicGeneration} from './ipc/nai';
 import { registerCompatibleImageIpc } from "./ipc/compatible-settings-ipc";
 import { openAIInpaintWorkbench } from "./ipc/openai-image-edit-workbench";
 import {registerImageFavoritesIpc,favoriteContextMenuItem,imageParametersContextMenuItem} from "./ipc/image-favorites-ipc";
+import {openFileLocationContextMenuItem} from "./ipc/image-file-location";
 import {portableRecoveryPath, activatePortableRecovery, listPortableRecoveries} from './ipc/portable-projects';
 import {registerHarnessLauncher, harnessNeedsExitConfirmation, confirmHarnessExit, stopHarnessForUpdate,resetHarnessExitAfterUpdateFailure} from "./ipc/harness-launcher";
 import { detectiveStatus, detectiveConfigure, detectiveStart, detectiveResume, detectiveStop, detectiveOpenResults, detectiveOpenSavedImages, detectiveOutputDirectory, detectiveClearResults, detectiveVerifyRuntime, detectiveSelectModel } from "./ipc/artist-detective";
@@ -443,7 +444,7 @@ function attachEditContextMenu(win: BrowserWindow) {
             win.webContents.send('image-copy:notice',text[result.status==='copied'?0:1]);
           });
         },
-      }, favoriteContextMenuItem(params.srcURL, win), imageParametersContextMenuItem(params.srcURL, win)]).popup({window: win});
+      }, favoriteContextMenuItem(params.srcURL, win), imageParametersContextMenuItem(params.srcURL, win), openFileLocationContextMenuItem(params.srcURL, win)]).popup({window: win});
       return;
     }
     if (!isEditable && !hasSelection) return;
