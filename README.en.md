@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+Fixed Windows `EBUSY` file-lock failures during Artist Detective model/runtime verification and promotion by explicitly closing verification file handles, adding abortable retry backoff for antivirus locks, preserving partial/verified archives on transient locks or silent mid-stream truncation, never masking real SHA-256 failures during quarantine, and hardening scorer model renames.
+
 Included the Negative Prompt Library (`negativePromptPresets`) in cross-device `.naisbackup` prompt-preset export/import across desktop and mobile with idempotent non-destructive merging, legacy archive fallback recovery, protection against configuration-only overwrites, and upgrade-safe Android unified-storage persistence.
 
 Preserved and restored character prompts and coordinates when reusing parameters across desktop and mobile (with embedded metadata fallback for older history items), added prominent one-tap controls on mobile to remove img2img reference images and switch back to text-to-image, and upgraded online official metadata extraction with app proxy routing, 4-way concurrent asset downloads, and SHA-256-verified persistent disk caching.

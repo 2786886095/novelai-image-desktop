@@ -1,9 +1,9 @@
 # 发行说明
 
-## Latest — 跨端数据导入导出正式支持负面提示词库与 Android 统一目录兼容修复
+## Latest — 修复画风迭代大文件校验与重命名 Windows 文件锁冲突
 
-- **负面提示词库纳入跨端数据导出与安全合并（全端）**：将 `negativePromptPresets` 正式纳入桌面端与移动端 `.naisbackup` 的「提示词、风格、负面词库与预设图」（`promptPresets`）分类并移出「应用配置」（`configuration`），实现非破坏幂等合并、权重与换行原样保留、重名自动编号并满足 100 字符上限校验，且导入应用配置不再误覆盖本机负面提示词库。
-- **兼容旧版 `.naisbackup` 归档回退恢复（全端）**：导入旧版本生成的备份时，若 `data/prompt-presets.json` 不含 `negativePromptPresets`，自动从旧归档的配置项中回退读取并安全合并，不丢失历史负面预设。
-- **Android 统一目录兼容加固**：将 `negativePromptPresets` 纳入 Android 统一目录的 `presets/prompt-presets.json` 管理，并修复已迁移老用户升级读取时的回退逻辑，确保已有负面提示词库无缝保留不丢失。
+- **消除画风迭代下载校验句柄竞态并支持文件锁退避重试**：运行包与模型包 SHA-256 校验改用显式 `FileHandle` 顺序读取并在返回前强制释放句柄，同时为打开、校验、`.part` 落盘改名与异常隔离补充 Windows `EBUSY / EPERM / EACCES` 可中断退避重试，大幅降低杀毒软件实时扫描导致的安装失败。
+- **精准区分静默断流、文件被占与真实损坏**：下载流提前结束时保留 `.part` 进度支持直接断点续传；遇持续文件占用时给出清晰的杀软白名单指引且绝不误隔离已下载的 `.part` 或已完成压缩包；仅在真实内容损坏时执行隔离，且隔离失败不再吞掉原始 SHA-256 校验错误信息。
+- **评分模型下载器同步加固**：为评分模型临时文件落盘改名补充文件锁退避重试与安全清理兜底，避免二次锁错覆盖真实下载失败原因。
 
 [当前源码](https://github.com/2786886095/novelai-image-desktop/tree/main) · [五平台下载](https://github.com/2786886095/novelai-image-desktop/releases/latest)。iOS 提供未签名 IPA，需自行签名，不能直接安装到普通 iPhone。

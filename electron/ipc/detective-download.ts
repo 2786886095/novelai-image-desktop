@@ -58,11 +58,80 @@ export function detectiveDownloadVariant(value: DetectiveVariant) {
   saveDetectiveConfig({...c,downloadVariant:value,selectedVariant:value});
   return detectiveDownloadStatus();
 }
+const TRANSIENT_FILE_LOCK_CODES = new Set(["EBUSY", "EPERM", "EACCES"]);
+const FILE_LOCK_RETRY_DELAYS_MS = [120, 250, 500, 1000, 2000];
+function errorCode(error: unknown): string {
+  return error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"
+    ? (error as { code: string }).code
+    : "";
+}
+function isTransientFileLockError(error: unknown): boolean {
+  return TRANSIENT_FILE_LOCK_CODES.has(errorCode(error));
+}
+function isCorruptDownloadError(error: unknown): boolean {
+  const code = errorCode(error);
+  return code === "DOWNLOAD_SHA256_MISMATCH" || code === "DOWNLOAD_SIZE_MISMATCH";
+}
+function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) { signal?.throwIfAborted(); return Promise.resolve(); }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
+    const onAbort = () => { clearTimeout(timer); reject(signal?.reason); };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+async function retryFileLock<T>(operation: () => Promise<T>, signal?: AbortSignal, delays = FILE_LOCK_RETRY_DELAYS_MS): Promise<T> {
+  let attempt = 0;
+  while (true) {
+    signal?.throwIfAborted();
+    try { return await operation(); }
+    catch (error) {
+      if (!isTransientFileLockError(error) || attempt >= delays.length) throw error;
+      await waitAbortable(delays[attempt++], signal);
+    }
+  }
+}
+function fileLockError(file: string, cause: unknown) {
+  const code = errorCode(cause) || "EBUSY";
+  return downloadError(
+    `文件被占用（${code}）：${path.basename(file)}。可能正被杀毒软件（如 360 / Windows 安全中心）或其他程序扫描锁定，请将存放目录加入信任/白名单或关闭占用程序后点击“继续下载”重试（已下载进度已保留，无需重下）。`,
+    code,
+  );
+}
+async function quarantineInvalidFile(file: string, signal?: AbortSignal) {
+  try {
+    await retryFileLock(() => fs.promises.rename(file, `${file}.invalid-${Date.now()}`), signal, [100, 200, 400]);
+  } catch {
+    // Quarantine is best-effort; never mask the underlying verification failure with a secondary lock error.
+  }
+}
 export async function verifyDownload(file: string, bytes: number, expected: string, signal?: AbortSignal) {
-  if ((await fs.promises.stat(file)).size !== bytes) throw new Error("下载文件大小不符");
+  const stat = await retryFileLock(() => fs.promises.stat(file), signal);
+  if (stat.size < bytes) {
+    throw downloadError(`下载文件大小不符（已下载 ${stat.size} / 预期 ${bytes} 字节），已保留进度可继续下载`, "DOWNLOAD_INCOMPLETE");
+  }
+  if (stat.size > bytes) {
+    throw downloadError(`下载文件大小不符（实际 ${stat.size} / 预期 ${bytes} 字节）`, "DOWNLOAD_SIZE_MISMATCH");
+  }
   const hash = createHash("sha256");
-  for await (const chunk of fs.createReadStream(file)) { signal?.throwIfAborted(); hash.update(chunk); }
-  if (hash.digest("hex") !== expected) throw new Error("下载文件 SHA-256 校验失败");
+  const handle = await retryFileLock(() => fs.promises.open(file, "r"), signal);
+  try {
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    let position = 0;
+    while (true) {
+      signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
+      if (bytesRead === 0) break;
+      hash.update(buffer.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+  if (hash.digest("hex") !== expected) {
+    throw downloadError("下载文件 SHA-256 校验失败", "DOWNLOAD_SHA256_MISMATCH");
+  }
 }
 export async function detectiveDownloadDirectory() {
   if (job) throw new Error("请先取消当前下载");
@@ -85,10 +154,14 @@ async function download(p: Package, root: string, before: number, signal: AbortS
   if (fs.existsSync(final)) {
     state.stage = "verifying";
     try { await verifyDownload(final, p.bytes, p.sha256, signal); state.downloaded = before + p.bytes; return final; }
-    catch { signal.throwIfAborted(); await fs.promises.rename(final, `${final}.invalid-${Date.now()}`); }
+    catch (error) {
+      signal.throwIfAborted();
+      if (isTransientFileLockError(error)) throw fileLockError(final, error);
+      await quarantineInvalidFile(final, signal);
+    }
   }
-  let offset = fs.existsSync(pending) ? (await fs.promises.stat(pending)).size : 0;
-  if (offset > p.bytes) { await fs.promises.truncate(pending, 0); offset = 0; }
+  let offset = fs.existsSync(pending) ? (await retryFileLock(() => fs.promises.stat(pending), signal)).size : 0;
+  if (offset > p.bytes) { await retryFileLock(() => fs.promises.truncate(pending, 0), signal); offset = 0; }
   state.downloaded = before + offset;
   if (offset < p.bytes) {
     state.stage = "downloading";
@@ -96,6 +169,7 @@ async function download(p: Package, root: string, before: number, signal: AbortS
     // AI proxy policy; a cached OpenAI/PAC decision is not a model-host decision.
     const response = await downloadRequest("ai", packageUrl(p.file), { signal, headers: offset ? { Range: `bytes=${offset}-` } : {} });
     let handle: Awaited<ReturnType<typeof fs.promises.open>> | undefined;
+    let current = offset;
     try {
       if (response.status !== 200 && response.status !== 206) {
         throw downloadError(`模型下载 HTTP ${response.status}`, "DOWNLOAD_HTTP_ERROR", response.status);
@@ -104,8 +178,9 @@ async function download(p: Package, root: string, before: number, signal: AbortS
       else if (!validateRange(response.headers["content-range"], offset, p.bytes)) {
         throw downloadError("断点响应范围不符，请重试", "DOWNLOAD_RANGE_MISMATCH", response.status);
       }
-      handle = await fs.promises.open(pending, offset ? "a" : "w");
-      let current = offset, lastBytes = offset, lastAt = Date.now();
+      handle = await retryFileLock(() => fs.promises.open(pending, offset ? "a" : "w"), signal);
+      current = offset;
+      let lastBytes = offset, lastAt = Date.now();
       state.downloaded = before + offset;
       for await (const chunk of response.data) {
         signal.throwIfAborted();
@@ -116,12 +191,34 @@ async function download(p: Package, root: string, before: number, signal: AbortS
         const now = Date.now();
         if (now - lastAt >= 250) { state.bytesPerSecond = (current - lastBytes) * 1000 / (now - lastAt); lastAt = now; lastBytes = current; }
       }
+    } catch (error) {
+      if (isTransientFileLockError(error)) throw fileLockError(pending, error);
+      throw error;
     } finally { try { await handle?.close(); } finally { response.data.destroy(); } }
+    signal.throwIfAborted();
+    if (current < p.bytes) {
+      throw downloadError(
+        `下载连接提前中断（已下载 ${current} / ${p.bytes} 字节），已保留进度，请点击“继续下载”断点续传`,
+        "DOWNLOAD_INCOMPLETE",
+      );
+    }
   }
   signal.throwIfAborted(); state.stage = "verifying"; state.bytesPerSecond = 0;
   try { await verifyDownload(pending, p.bytes, p.sha256, signal); }
-  catch (error) { signal.throwIfAborted(); await fs.promises.rename(pending, `${pending}.invalid-${Date.now()}`); throw error; }
-  await fs.promises.rename(pending, final); return final;
+  catch (error) {
+    signal.throwIfAborted();
+    if (isTransientFileLockError(error)) throw fileLockError(pending, error);
+    if (isCorruptDownloadError(error)) await quarantineInvalidFile(pending, signal);
+    throw error;
+  }
+  try {
+    await retryFileLock(() => fs.promises.rename(pending, final), signal);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (isTransientFileLockError(error)) throw fileLockError(pending, error);
+    throw error;
+  }
+  return final;
 }
 export function detectiveDownloadStart() {
   if (job) return detectiveDownloadStatus();

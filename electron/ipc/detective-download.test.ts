@@ -192,3 +192,74 @@ it("preserves separate extraction and CUDA-check reasons without replacing prior
   expect(status.error).toMatchObject({ stage: "checking", code: "RUNTIME_CHECK_FAILED", message: "CUDA_SENTINEL unavailable" });
   expect(JSON.parse(fs.readFileSync(cfg, "utf8"))).toMatchObject({ python: "old-python", assets: "old-assets", directory: "history" });
 });
+
+it("retries transient EBUSY locks when promoting verified .part to final archive", async () => {
+  mock.get.mockResolvedValue({ status: 200, headers: {}, data: Readable.from([Buffer.from("abcdef")]) });
+  mock.exec.mockImplementation((...args: unknown[]) => (args.at(-1) as Function)(null, "RUNTIME_OK", ""));
+  const realRename = fs.promises.rename.bind(fs.promises);
+  let remainingLocks = 2;
+  vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+    if (remainingLocks-- > 0) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    return realRename(from, to);
+  });
+  detectiveDownloadStart();
+  const status = await done();
+  expect(status.stage).toBe("complete");
+  expect(fs.readFileSync(path.join(mock.root, "assets.zip"), "utf8")).toBe("abcdef");
+});
+
+it("preserves original SHA-256 failure even if quarantining the corrupt .part hits EBUSY", async () => {
+  mock.get.mockResolvedValue({ status: 200, headers: {}, data: Readable.from([Buffer.from("xxxxxx")]) });
+  vi.spyOn(fs.promises, "rename").mockRejectedValue(
+    Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }),
+  );
+  detectiveDownloadStart();
+  const status = await done();
+  expect(status.stage).toBe("failed");
+  expect(status.error).toMatchObject({ stage: "verifying", code: "DOWNLOAD_SHA256_MISMATCH" });
+  expect(status.error?.message).toContain("SHA-256");
+  expect(mock.exec).not.toHaveBeenCalled();
+});
+
+it("keeps partial file for resume when stream ends early instead of quarantining it", async () => {
+  mock.get.mockResolvedValueOnce({ status: 200, headers: {}, data: Readable.from([Buffer.from("abc")]) });
+  detectiveDownloadStart();
+  let status = await done();
+  expect(status.stage).toBe("failed");
+  expect(status.error).toMatchObject({ stage: "downloading", code: "DOWNLOAD_INCOMPLETE" });
+  expect(fs.readFileSync(path.join(mock.root, "assets.zip.part"), "utf8")).toBe("abc");
+  expect(fs.readdirSync(mock.root).some((name) => name.includes(".invalid-"))).toBe(false);
+
+  // Clicking retry resumes from byte 3 cleanly without redownloading from 0.
+  mock.get.mockResolvedValueOnce({
+    status: 206,
+    headers: { "content-range": "bytes 3-5/6" },
+    data: Readable.from([Buffer.from("def")]),
+  });
+  mock.exec.mockImplementation((...args: unknown[]) => (args.at(-1) as Function)(null, "RUNTIME_OK", ""));
+  detectiveDownloadStart();
+  status = await done();
+  expect(status.stage).toBe("complete");
+  expect(mock.get.mock.calls[1][1].headers.Range).toBe("bytes=3-");
+  expect(fs.readFileSync(path.join(mock.root, "assets.zip"), "utf8")).toBe("abcdef");
+});
+
+it("does not quarantine an existing final archive when verification hits persistent EBUSY", async () => {
+  const finalPath = path.join(mock.root, "assets.zip");
+  fs.writeFileSync(finalPath, "abcdef");
+  const realOpen = fs.promises.open.bind(fs.promises);
+  vi.spyOn(fs.promises, "open").mockImplementation(async (target, flags) => {
+    if (String(target) === finalPath && flags === "r") {
+      throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+    }
+    return realOpen(target, flags);
+  });
+  detectiveDownloadStart();
+  await vi.waitFor(() => expect(detectiveDownloadStatus().busy).toBe(false), { timeout: 10000, interval: 50 });
+  const status = detectiveDownloadStatus();
+  expect(status.stage).toBe("failed");
+  expect(status.error).toMatchObject({ stage: "verifying", code: "EBUSY" });
+  expect(status.error?.message).toContain("白名单");
+  expect(fs.existsSync(finalPath)).toBe(true);
+  expect(fs.readdirSync(mock.root).some((name) => name.includes(".invalid-"))).toBe(false);
+});

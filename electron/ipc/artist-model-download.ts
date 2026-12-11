@@ -4,6 +4,18 @@ import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {downloadRequest} from './download-request';
 
+const LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+async function renameWithRetry(from: string, to: string) {
+ const delays = [120, 250, 500, 1000];
+ for (let i = 0; ; i++) {
+  try { await fs.promises.rename(from, to); return; }
+  catch (error) {
+   const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
+   if (!LOCK_CODES.has(code) || i >= delays.length) throw error;
+   await new Promise((resolve) => setTimeout(resolve, delays[i]));
+  }
+ }
+}
 const pending = new Map<string, Promise<void>>();
 /** Download only the public scorer assets. Never replace a valid file with a partial response. */
 export async function prepareArtistModel(root: string, modelId: string, quantized: boolean): Promise<void> {
@@ -30,9 +42,9 @@ export async function prepareArtistModel(root: string, modelId: string, quantize
     if(expected>0 && !response.headers['content-encoding'] && stat.size!==expected)throw new Error('Incomplete model download');
     if(file.endsWith('.json')) {const data=JSON.parse(await fs.promises.readFile(temporary,'utf8'));if(!data||typeof data!=='object'||Array.isArray(data))throw new Error('Invalid model configuration');}
     else if(stat.size<1024*1024)throw new Error('Invalid ONNX model response');
-    await fs.promises.rename(temporary,target);
+    await renameWithRetry(temporary,target);
    } catch(error) {
-    await fs.promises.rm(temporary,{force:true});
+    await fs.promises.rm(temporary,{force:true}).catch(()=>undefined);
     const status=axios.isAxiosError(error)?error.response?.status:undefined;
     throw new Error(`评分模型下载失败 (${modelId}/${file}${status?`, HTTP ${status}`:''})：${error instanceof Error?error.message:'连接异常'}。请检查“AI 反推 / 转换”代理及 Hugging Face/CDN 连通性后重试；已完成的模型文件保留。`);
    }
