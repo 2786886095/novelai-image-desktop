@@ -25,6 +25,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val SAVE_RESCUE_DOCUMENT = 0x4E42
         private const val INCOMING_BACKUP_PENDING = "__incoming_backup_pending__"
+        private const val MAX_PENDING_RELAY_LINKS = 16
     }
 
     private var pendingRescue: Pair<File, MethodChannel.Result>? = null
@@ -104,6 +105,8 @@ class MainActivity : FlutterActivity() {
     private var incomingBackupChannel: MethodChannel? = null
     private val pendingIncomingBackups = ArrayDeque<String>()
     private var incomingBackupCopiesInProgress = 0
+    private var relayImportChannel: MethodChannel? = null
+    private val pendingIncomingRelayLinks = ArrayDeque<String>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -177,6 +180,25 @@ class MainActivity : FlutterActivity() {
                     }
                 }catch(error:Exception){result.error("local_agent",error.message,null)}
             }
+
+        relayImportChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "langbai.novelai/relay_import",
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "takeInitialRelayLinks" -> {
+                        val links = ArrayList<String>(pendingIncomingRelayLinks.size)
+                        while (pendingIncomingRelayLinks.isNotEmpty()) {
+                            links.add(pendingIncomingRelayLinks.removeFirst())
+                        }
+                        result.success(links)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+        handleIncomingRelayIntent(intent, pushLive = false)
 
         incomingBackupChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -377,7 +399,48 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingBackupIntent(intent)
+        if (!handleIncomingRelayIntent(intent, pushLive = true)) {
+            handleIncomingBackupIntent(intent)
+        }
+    }
+
+    private fun handleIncomingRelayIntent(sourceIntent: Intent?, pushLive: Boolean): Boolean {
+        val source = sourceIntent ?: return false
+        if (source.action != Intent.ACTION_VIEW) return false
+        val uri = source.data ?: return false
+        if (!"langbai-novelai".equals(uri.scheme, ignoreCase = true)) return false
+        val rawUri = source.dataString ?: uri.toString()
+        clearConsumedIncomingIntent(source)
+        if (source === intent) {
+            setIntent(Intent())
+        }
+        if (pendingIncomingRelayLinks.size < MAX_PENDING_RELAY_LINKS &&
+            !pendingIncomingRelayLinks.contains(rawUri)
+        ) {
+            pendingIncomingRelayLinks.addLast(rawUri)
+        }
+        if (pushLive) {
+            relayImportChannel?.invokeMethod(
+                "relayLinkReceived",
+                rawUri,
+                object : MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        if (result == true) {
+                            pendingIncomingRelayLinks.remove(rawUri)
+                        }
+                    }
+
+                    override fun error(
+                        errorCode: String,
+                        errorMessage: String?,
+                        errorDetails: Any?,
+                    ) = Unit
+
+                    override fun notImplemented() = Unit
+                },
+            )
+        }
+        return true
     }
 
     private fun handleIncomingBackupIntent(sourceIntent: Intent?) {
@@ -428,7 +491,9 @@ class MainActivity : FlutterActivity() {
 
     private fun incomingBackupUri(source: Intent): Uri? {
         return when (source.action) {
-            Intent.ACTION_VIEW -> source.data
+            Intent.ACTION_VIEW -> source.data?.takeUnless {
+                "langbai-novelai".equals(it.scheme, ignoreCase = true)
+            }
             Intent.ACTION_SEND -> streamUri(source)
                 ?: source.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             Intent.ACTION_SEND_MULTIPLE -> streamUris(source).firstOrNull()

@@ -1098,6 +1098,7 @@ class AgentController extends ChangeNotifier {
         }
       });
     try {
+      app.beginAgentActivity();
       await _persist();
       _notify();
       final previous = _messagesForContext(conversation)
@@ -1422,6 +1423,7 @@ class AgentController extends ChangeNotifier {
       _permissionCompleter = null;
       pendingPermission = null;
       sending = false;
+      app.endAgentActivity();
       _abortRequested = false;
       conversation.updatedAt = agentNow();
       conversation.context = createAgentContextSnapshot(
@@ -1510,6 +1512,7 @@ class AgentController extends ChangeNotifier {
     final usage = AgentTokenUsage();
     var compactAfterTurn = false;
     try {
+      app.beginAgentActivity();
       final modelMessages = await _buildMessages(conversation);
       final preset = workspace.samplerPresets
               .where((item) => item.id == conversation.samplerPresetId)
@@ -1686,6 +1689,7 @@ class AgentController extends ChangeNotifier {
       pendingPermission = null;
       _permissionCompleter = null;
       sending = false;
+      app.endAgentActivity();
       _abortRequested = false;
       workspace.conversations
           .sort((left, right) => right.updatedAt.compareTo(left.updatedAt));

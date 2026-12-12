@@ -94,6 +94,18 @@
                 <data android:mimeType="application/zip"/>
                 <data android:mimeType="application/x-zip-compressed"/>
             </intent-filter>
+            <!-- One-click relay account import via exact custom scheme.
+                 Carries only a short-lived one-time exchange code (never an API key).
+                 Runtime validation still strictly checks exact URI syntax and consumes once. -->
+            <intent-filter android:label="导入 Langbai 中转账号">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data
+                    android:scheme="langbai-novelai"
+                    android:host="relay"
+                    android:path="/import"/>
+            </intent-filter>
         </activity>
         <service
             android:name=".agent.LocalAgentService"

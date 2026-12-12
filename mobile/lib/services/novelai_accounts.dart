@@ -7,6 +7,7 @@ import 'storage.dart';
 import 'unified_storage.dart';
 import 'novelai_account_api.dart';
 import 'openai_images.dart' show compatibleImageEndpoint;
+import 'relay_account_import.dart';
 
 /// Version 1 mirrors src/nai-accounts.ts. Secrets never enter profile JSON.
 class NovelAiAccount {
@@ -175,11 +176,15 @@ class NovelAiAccounts {
     return '用户$n';
   }
 
-  bool _ready = false, _mutating = false;
+  bool _ready = false, _mutating = false, _relayCommitting = false;
   bool Function()? hostBusy;
   void Function()? onCommitted;
+  void Function()? onAccountsChanged;
   int _leases = 0;
   Future<void>? _loading;
+  Completer<void>? _mutationDone;
+  Completer<void>? _relayCommitDone;
+  Future<void> _writeTail = Future<void>.value();
   static final _zone = Object();
   bool get locked => _mutating || _leases > 0;
   List<NovelAiAccount> get profiles =>
@@ -206,6 +211,7 @@ class NovelAiAccounts {
         final p = NovelAiAccount.fromJson(Map<String, dynamic>.from(v as Map));
         final token = v['token'] as String;
         p.validate(token);
+        rememberRelaySecret(token);
         return NovelAiCredentialSnapshot(p, token);
       }).toList();
       if (entries.map((e) => e.profile.id).toSet().length != entries.length ||
@@ -270,26 +276,38 @@ class NovelAiAccounts {
   }
 
   Future<void> _commit(List<NovelAiCredentialSnapshot> entries, String? id,
-      {Map<String, AccountSummary>? summaries}) async {
-    final cache = Map<String, AccountSummary>.from(summaries ?? _summaries)
-      ..removeWhere((id, _) => !entries.any((e) => e.profile.id == id));
-    await write(jsonEncode({
-      'version': 1,
-      'activeId': id,
-      'summaries': cache.map((id, s) => MapEntry(id, {
-            'tierName': s.tierName,
-            'tierLevel': s.tierLevel,
-            'anlasBalance': s.anlasBalance,
-            if (s.expiresAt != null) 'expiresAt': s.expiresAt,
-            'hasActiveSubscription': s.hasActiveSubscription == true
-          })),
-      'accounts':
-          entries.map((e) => {...e.profile.toJson(), 'token': e.token}).toList()
-    }));
-    _entries = entries;
-    _activeId = id;
-    _summaries = cache;
-    onCommitted?.call();
+      {Map<String, AccountSummary>? summaries,
+      bool notifyActiveChange = true}) async {
+    Future<void> runWrite() async {
+      final cache = Map<String, AccountSummary>.from(summaries ?? _summaries)
+        ..removeWhere((entryId, _) => !entries.any((e) => e.profile.id == entryId));
+      await write(jsonEncode({
+        'version': 1,
+        'activeId': id,
+        'summaries': cache.map((entryId, s) => MapEntry(entryId, {
+              'tierName': s.tierName,
+              'tierLevel': s.tierLevel,
+              'anlasBalance': s.anlasBalance,
+              if (s.expiresAt != null) 'expiresAt': s.expiresAt,
+              'hasActiveSubscription': s.hasActiveSubscription == true
+            })),
+        'accounts':
+            entries.map((e) => {...e.profile.toJson(), 'token': e.token}).toList()
+      }));
+      _entries = entries;
+      _activeId = id;
+      _summaries = cache;
+      if (notifyActiveChange) {
+        onCommitted?.call();
+      } else {
+        onAccountsChanged?.call();
+      }
+    }
+
+    final previous = _writeTail;
+    final next = previous.catchError((Object _) {}).then((_) => runWrite());
+    _writeTail = next;
+    await next;
   }
 
   Future<T> _change<T>(Future<T> Function() action) async {
@@ -297,11 +315,139 @@ class NovelAiAccounts {
       throw StateError('账号操作正在进行，请等待任务完成');
     }
     _mutating = true;
+    final done = Completer<void>();
+    _mutationDone = done;
     try {
       return await action();
     } finally {
       _mutating = false;
+      if (identical(_mutationDone, done)) {
+        _mutationDone = null;
+      }
+      if (!done.isCompleted) {
+        done.complete();
+      }
     }
+  }
+
+  /// Write/switch boundary for one-click web relay import.
+  /// Mirrors desktop saveRelayAccount: deduplicates by endpoint + native relay
+  /// interface + token, allocates the smallest numeric suffix on label clash,
+  /// saves without mutating the active account or running job snapshots when
+  /// busy, and selects + attempts read-only balance refresh when idle.
+  Future<RelayImportNotice> saveRelayAccount(
+    RelayExchangeAccount input, {
+    required bool Function() extraBusy,
+    required Future<bool> Function() refreshBalance,
+    String Function()? nextId,
+  }) async {
+    if (!_ready) {
+      throw StateError('账号尚未加载');
+    }
+    final makeId = nextId ?? generateRelayImportId;
+    bool isBusy() =>
+        _mutating || _leases > 0 || hostBusy?.call() == true || extraBusy();
+    final busyAtEntry = isBusy();
+    while (_mutating || _relayCommitting) {
+      final pending = _mutating ? _mutationDone : _relayCommitDone;
+      if (pending == null) break;
+      await pending.future;
+    }
+    await _writeTail.catchError((Object _) {});
+
+    final busyNow = busyAtEntry || isBusy();
+    final baseLabel =
+        input.label.trim().isEmpty ? relayAccountName : input.label.trim();
+    final names = _entries.map((e) => e.profile.label).toSet();
+    var label = baseLabel;
+    var suffix = 0;
+    while (names.contains(label)) {
+      label = '$baseLabel${++suffix}';
+    }
+    final normalizedApi = NovelAiAccount.normalizeBase(input.apiBaseUrl);
+    final normalizedImage = NovelAiAccount.normalizeBase(input.imageBaseUrl);
+    final cleanToken = input.token.trim();
+    final candidate = NovelAiAccount(
+      id: '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}',
+      label: label,
+      method: 'relay',
+      apiBaseUrl: normalizedApi,
+      imageBaseUrl: normalizedImage,
+    );
+    candidate.validate(cleanToken);
+    rememberRelaySecret(cleanToken);
+
+    final existing = _entries
+        .where((e) =>
+            e.profile.method == 'relay' &&
+            _identity(e.profile.apiBaseUrl) == _identity(normalizedApi) &&
+            _identity(e.profile.imageBaseUrl) == _identity(normalizedImage) &&
+            (e.profile.relayProtocol == null ||
+                e.profile.relayProtocol == 'native') &&
+            e.profile.relayModel == null &&
+            e.token.trim() == cleanToken)
+        .firstOrNull;
+    if (existing == null && _entries.length >= 128) {
+      throw const FormatException('Account vault exceeds saved account limit');
+    }
+    final targetId = existing?.profile.id ?? candidate.id;
+    final nextEntries = existing == null
+        ? [..._entries, NovelAiCredentialSnapshot(candidate, cleanToken)]
+        : _entries;
+
+    if (busyNow || isBusy()) {
+      if (existing == null) {
+        _relayCommitting = true;
+        final relayDone = Completer<void>();
+        _relayCommitDone = relayDone;
+        try {
+          await _commit(nextEntries, _activeId, notifyActiveChange: false);
+        } finally {
+          _relayCommitting = false;
+          if (identical(_relayCommitDone, relayDone)) {
+            _relayCommitDone = null;
+          }
+          if (!relayDone.isCompleted) {
+            relayDone.complete();
+          }
+        }
+      }
+      return RelayImportNotice(
+        id: makeId(),
+        status: RelayImportStatus.savedBusy,
+        selected: false,
+        reused: existing != null,
+      );
+    }
+
+    _mutating = true;
+    final done = Completer<void>();
+    _mutationDone = done;
+    try {
+      await _commit(nextEntries, targetId);
+    } finally {
+      _mutating = false;
+      if (identical(_mutationDone, done)) {
+        _mutationDone = null;
+      }
+      if (!done.isCompleted) {
+        done.complete();
+      }
+    }
+
+    var balanceRefreshed = false;
+    try {
+      balanceRefreshed = await refreshBalance();
+    } catch (_) {
+      // Saved and selected; balance unavailable is not an import failure.
+    }
+    return RelayImportNotice(
+      id: makeId(),
+      status: RelayImportStatus.imported,
+      selected: true,
+      reused: existing != null,
+      balanceRefreshed: balanceRefreshed,
+    );
   }
 
   Future<NovelAiAccount> add(
@@ -437,6 +583,7 @@ class NovelAiAccounts {
         (expectedToken != null && expectedToken != snapshot.token)) {
       throw StateError('账号已变化或未激活，未提交请求');
     }
+    rememberRelaySecret(snapshot.token);
     _leases++;
     try {
       return await runZoned(() => action(snapshot),

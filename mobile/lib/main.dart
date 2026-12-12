@@ -135,6 +135,7 @@ class _HomeShellState extends State<HomeShell> {
   bool _incomingBackupRouteScheduled = false;
   final List<String> _pendingIncomingBackups = [];
   final Set<String> _handledIncomingBackups = {};
+  String? _shownRelayImportNoticeId;
   late final List<Widget> _pages;
 
   static const _destinationIcons = [
@@ -342,6 +343,42 @@ class _HomeShellState extends State<HomeShell> {
     _scheduleIncomingBackupRoute();
     final language =
         context.select<AppState, String>((s) => s.settings.language);
+    final relayNotice = context.select<AppState, Object?>(
+      (s) => s.lastRelayImportNotice,
+    );
+    if (relayNotice != null) {
+      final notice = context.read<AppState>().lastRelayImportNotice;
+      if (notice != null && notice.id != _shownRelayImportNoticeId) {
+        _shownRelayImportNoticeId = notice.id;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final messenger = ScaffoldMessenger.maybeOf(context);
+          if (messenger == null) return;
+          final isError = relayImportNoticeIsError(notice.status);
+          final text = relayImportNoticeText(
+            context.read<AppState>().settings.language,
+            notice.status,
+          );
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: isError ? 6 : 5),
+              backgroundColor: isError
+                  ? Theme.of(context).colorScheme.errorContainer
+                  : null,
+              content: Text(
+                text,
+                style: isError
+                    ? TextStyle(
+                        color: Theme.of(context).colorScheme.onErrorContainer,
+                      )
+                    : null,
+              ),
+            ));
+        });
+      }
+    }
     if (!_incomingBackupInitialChecked) {
       return Scaffold(
         body: SafeArea(

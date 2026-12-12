@@ -7,6 +7,7 @@ import WebKit
 @main
 @objc class AppDelegate: FlutterAppDelegate {
   private static let incomingBackupPending = "__incoming_backup_pending__"
+  private static let maxPendingRelayLinks = 16
   private var composerFiles: ComposerFiles?
   private var officialMetadata: OfficialMetadataBridge?
   private var outputFolders: OutputFolderBridge?
@@ -14,6 +15,8 @@ import WebKit
   private var pendingIncomingBackupPaths: [String] = []
   private var incomingBackupCopiesInProgress = 0
   private var handledIncomingBackupSources: Set<String> = []
+  private var relayImportChannel: FlutterMethodChannel?
+  private var pendingIncomingRelayLinks: [String] = []
 
   override func application(
     _ application: UIApplication,
@@ -113,6 +116,25 @@ import WebKit
         result("")
       }
 
+      let relayChannel = FlutterMethodChannel(
+        name: "langbai.novelai/relay_import",
+        binaryMessenger: controller.binaryMessenger
+      )
+      relayImportChannel = relayChannel
+      relayChannel.setMethodCallHandler { [weak self] call, result in
+        guard call.method == "takeInitialRelayLinks" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        guard let self = self else {
+          result([String]())
+          return
+        }
+        let links = self.pendingIncomingRelayLinks
+        self.pendingIncomingRelayLinks.removeAll()
+        result(links)
+      }
+
       let backupChannel = FlutterMethodChannel(
         name: "langbai.novelai/incoming_backup",
         binaryMessenger: controller.binaryMessenger
@@ -137,7 +159,9 @@ import WebKit
       }
 
       if let initialURL = launchOptions?[.url] as? URL {
-        _ = receiveIncomingBackup(initialURL)
+        if !receiveIncomingRelayLink(initialURL, pushLive: false) {
+          _ = receiveIncomingBackup(initialURL)
+        }
       }
     }
 
@@ -150,10 +174,36 @@ import WebKit
     open url: URL,
     options: [UIApplication.OpenURLOptionsKey: Any] = [:]
   ) -> Bool {
+    if receiveIncomingRelayLink(url, pushLive: true) {
+      return true
+    }
     if receiveIncomingBackup(url) {
       return true
     }
     return super.application(app, open: url, options: options)
+  }
+
+  private func receiveIncomingRelayLink(_ sourceURL: URL, pushLive: Bool) -> Bool {
+    guard sourceURL.scheme?.lowercased() == "langbai-novelai" else {
+      return false
+    }
+    let rawURL = sourceURL.absoluteString
+    if pendingIncomingRelayLinks.count < Self.maxPendingRelayLinks &&
+      !pendingIncomingRelayLinks.contains(rawURL) {
+      pendingIncomingRelayLinks.append(rawURL)
+    }
+    if pushLive {
+      relayImportChannel?.invokeMethod(
+        "relayLinkReceived",
+        arguments: rawURL,
+        result: { [weak self] response in
+          if let acknowledged = response as? Bool, acknowledged {
+            self?.pendingIncomingRelayLinks.removeAll { $0 == rawURL }
+          }
+        }
+      )
+    }
+    return true
   }
 
   private func receiveIncomingBackup(_ sourceURL: URL) -> Bool {

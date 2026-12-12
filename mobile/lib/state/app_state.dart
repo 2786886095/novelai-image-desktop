@@ -14,6 +14,8 @@ import '../services/ui_fonts.dart';
 import '../services/novelai_image_envelope.dart';
 import '../services/novelai_accounts.dart';
 import '../services/novelai_account_api.dart';
+import '../services/relay_account_import.dart';
+import '../services/relay_link_inbox.dart';
 import '../services/station_pricing.dart';
 import '../services/novelai_official_auth.dart';
 import '../batch/batch_redraw_controller.dart';
@@ -39,6 +41,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../billing/anlas.dart';
 import '../i18n/runtime_text.dart';
@@ -141,6 +144,60 @@ class AppState extends ChangeNotifier {
   bool get updateTaskBusy => naiAccountLocked || postprocessRunning ||
       (_comic?.queueRunning ?? false) || (_japaneseComic?.queueRunning ?? false) ||
       (_batchRedraw?.queueRunning ?? false);
+  int _agentActiveCount = 0;
+  bool get agentBusy => _agentActiveCount > 0;
+  bool get relayImportBusy => updateTaskBusy || agentBusy;
+  void beginAgentActivity() {
+    _agentActiveCount++;
+  }
+  void endAgentActivity() {
+    if (_agentActiveCount > 0) _agentActiveCount--;
+  }
+  RelayImportNotice? lastRelayImportNotice;
+  void recordRelayImportNotice(RelayImportNotice notice) {
+    if (_compatibleDisposed) return;
+    lastRelayImportNotice = notice;
+    notifyListeners();
+  }
+  Future<RelayExchangeAccount> exchangeRelayImportCode(String code) =>
+      exchangeRelayCode(
+        code,
+        openClient: (uri) => createProxyHttpClientForUri(
+          settings,
+          uri,
+          scope: ProxyScope.nai,
+          routeTimeout: const Duration(seconds: 3),
+        ),
+      );
+  Future<RelayImportNotice> importRelayAccount(
+    RelayExchangeAccount input,
+  ) async {
+    if (storage is NovelAiAccountStorage) {
+      await (storage as NovelAiAccountStorage).ready();
+    }
+    return naiAccounts.saveRelayAccount(
+      input,
+      extraBusy: () => relayImportBusy,
+      refreshBalance: () async {
+        await refreshAnlas();
+        return !account.stale;
+      },
+    );
+  }
+  static const _relayImportChannel =
+      MethodChannel('langbai.novelai/relay_import');
+  static AppState? _relayChannelOwner;
+  late final RelayLinkInbox _relayInbox;
+  final Completer<void> _relayBootReady = Completer<void>();
+  final Future<List<String>> Function()? _takeInitialRelayLinksOverride;
+  final bool _attachRelayChannel;
+  void receiveRelayImportLink(Object? url) => _relayInbox.receive(url);
+  Future<void> waitForRelayImportSettled() async {
+    if (booted && !_relayBootReady.isCompleted) {
+      await _relayBootReady.future;
+    }
+    await _relayInbox.settled();
+  }
   void _applyNaiAccount() {
     final active = naiAccounts.active;
     settings.relayImageProtocol = active?.profile.relayProtocol;
@@ -352,13 +409,20 @@ class AppState extends ChangeNotifier {
     MultilingualTagPacks? multilingualTags,
     CompletedImagePreloader? preloadCompletedImage,
     this.compatibleClientFactory,
+    FutureOr<bool> Function(String digest)? relayMarkSeen,
+    Future<RelayExchangeAccount> Function(String code)? relayExchange,
+    Future<List<String>> Function()? takeInitialRelayLinks,
+    bool? attachRelayChannel,
   })  : api = api ?? NovelAiAccountApi(NovelAiAccounts.shared),
         storage = storage ?? NovelAiAccountStorage(NovelAiAccounts.shared),
         templateLibrary = templateLibrary ?? MobileTemplateLibrary(),
         offlineTags = offlineTags ?? OfflineTagStore(),
         multilingualTags = multilingualTags ?? MultilingualTagPacks(),
         _preloadCompletedImage =
-            preloadCompletedImage ?? preloadCompletedFileImage {
+            preloadCompletedImage ?? preloadCompletedFileImage,
+        _takeInitialRelayLinksOverride = takeInitialRelayLinks,
+        _attachRelayChannel =
+            attachRelayChannel ?? (Platform.isAndroid || Platform.isIOS) {
     this.api.multilingualTagPacks = this.multilingualTags;
     if (this.storage is NovelAiAccountStorage) {
       naiAccounts.hostBusy = () => busy || _naiOperationCount > 0 || generationQueueRunning || queueAdding ||
@@ -374,6 +438,26 @@ class AppState extends ChangeNotifier {
         lastAnlasSpent = null;
         notifyListeners();
       };
+      naiAccounts.onAccountsChanged = () {
+        if (_compatibleDisposed) return;
+        notifyListeners();
+      };
+    }
+    _relayInbox = RelayLinkInbox(
+      markSeen: relayMarkSeen ?? createRelayCodeJournal(),
+      save: importRelayAccount,
+      notify: recordRelayImportNotice,
+      exchange: relayExchange ?? exchangeRelayImportCode,
+    );
+    if (_attachRelayChannel) {
+      _relayChannelOwner = this;
+      _relayImportChannel.setMethodCallHandler((call) async {
+        if (call.method == 'relayLinkReceived') {
+          _relayInbox.receive(call.arguments);
+          return true;
+        }
+        return null;
+      });
     }
     this.templateLibrary.addListener(_templateLibraryChanged);
     BackgroundQueueService.addCancelHandler(cancelGeneration);
@@ -824,9 +908,60 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       _scheduleGenerationQuote();
       unawaited(checkUpdate());
-      unawaited(_refreshAccountAtBoot());
+      unawaited(_finishBootAccountAndRelayImport());
       _scheduleAutomaticBackup();
     }
+  }
+
+  Future<List<String>> _takeInitialRelayLinks() async {
+    final override = _takeInitialRelayLinksOverride;
+    if (override != null) {
+      try {
+        return await override();
+      } catch (_) {
+        return const <String>[];
+      }
+    }
+    if (!_attachRelayChannel) return const <String>[];
+    try {
+      final raw = await _relayImportChannel
+          .invokeMethod<List<Object?>>('takeInitialRelayLinks');
+      if (raw == null) return const <String>[];
+      return raw.whereType<String>().toList();
+    } on MissingPluginException {
+      return const <String>[];
+    } on PlatformException {
+      return const <String>[];
+    }
+  }
+
+  Future<void> _finishBootAccountAndRelayImport() async {
+    final initialLinks = await _takeInitialRelayLinks();
+    if (_compatibleDisposed) {
+      if (!_relayBootReady.isCompleted) _relayBootReady.complete();
+      return;
+    }
+    if (initialLinks.isNotEmpty || _relayInbox.hasPending) {
+      for (final link in initialLinks) {
+        _relayInbox.receive(link);
+      }
+      final beforeNoticeId = lastRelayImportNotice?.id;
+      _relayInbox.ready();
+      if (!_relayBootReady.isCompleted) _relayBootReady.complete();
+      await _relayInbox.settled();
+      if (_compatibleDisposed) return;
+      final latest = lastRelayImportNotice;
+      final selectedNewAccount = latest != null &&
+          latest.id != beforeNoticeId &&
+          latest.selected;
+      if (!selectedNewAccount) {
+        await _refreshAccountAtBoot();
+      }
+      return;
+    }
+    _relayInbox.ready();
+    if (!_relayBootReady.isCompleted) _relayBootReady.complete();
+    await _refreshAccountAtBoot();
   }
 
   void _scheduleAutomaticBackup({
@@ -4902,6 +5037,12 @@ class AppState extends ChangeNotifier {
     templateLibrary.dispose();
     _batchRedraw?.dispose();
     _compatibleDisposed = true;
+    _relayInbox.dispose();
+    if (!_relayBootReady.isCompleted) _relayBootReady.complete();
+    if (identical(_relayChannelOwner, this)) {
+      _relayChannelOwner = null;
+      _relayImportChannel.setMethodCallHandler(null);
+    }
     _reuseHistoryRevision++;
     if(_stationChoice?.isCompleted==false)_stationChoice!.complete(false);
     _directorScope?.cancel();
@@ -4940,7 +5081,7 @@ extension _FirstOrNull<T> on Iterable<T> {
 }
 
 String _cleanError(Object error) =>
-    error.toString().replaceFirst('Exception: ', '');
+    redactRelayImportSecrets(error.toString().replaceFirst('Exception: ', ''));
 
 ReversePromptMode _modeFromSetting(String value, ReversePromptMode fallback) =>
     ReversePromptMode.values.firstWhere(

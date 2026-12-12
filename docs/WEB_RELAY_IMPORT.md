@@ -19,6 +19,8 @@ langbai-novelai://relay/import?code=<43位base64url一次性导入码>
 - **Windows 安装版**：重新构建的 NSIS 包声明同一协议，安装后启动一次。旧发行版不具备此功能，不会因网站按钮出现而自动获得支持。
 - **macOS**：需要重新构建含 CFBundleURLTypes 的应用，放入 Applications 后启动一次；在 app.ready 之前监听 open-url。此 Windows 候选不代表完成 macOS 实机验证。
 - **Linux**：需要安装／启用含 x-scheme-handler/langbai-novelai 的桌面入口（AppImage需桌面集成）；运行时优先使用真实 APPIMAGE 路径，不注册临时挂载路径。若桌面环境不支持自动关联，请用其默认应用设置选择本工作台。未完成 Linux 桌面环境实机验证。
+- **Android**：`AndroidManifest.xml` 为 `MainActivity` 声明 `ACTION_VIEW` + `DEFAULT` + `BROWSABLE` 协议过滤（限定 `scheme="langbai-novelai"`、`host="relay"`、`path="/import"`），`MainActivity.kt` 同时处理冷启动 `intent` 与热启动 `onNewIntent`，消费后立即清除 `Intent` 防止配置变更或最近任务重放，且不打印原始链接。通过 `langbai.novelai/relay_import` 通道送入 Flutter 端同一校验、防重与兑换逻辑。
+- **iOS**：`Info.plist` 在 `CFBundleURLTypes` 中注册 `langbai-novelai` URL Scheme，`AppDelegate.swift` 同时拦截冷启动 `launchOptions[.url]` 与热启动 `application(_:open:options:)`（优先于备份文件导入），通过 `langbai.novelai/relay_import` 通道送入 Flutter 端同一校验、防重与兑换逻辑，且不打印原始链接。
 - 开着软件、未打开及初始化未完成时均排队接收；系统重复事件在进程内按摘要去重。请求前先将仅含高熵码 SHA256 摘要的使用记录原子落盘，跨进程重复也不重新兑换。记录损坏／写入失败会停止请求而不是冒险重试。记录上限10000条，达到上限停止兑换并提示回网站，不静默清空历史。原链接、码与密钥不写入该记录、剪贴板或应用日志。
 
 ## 验证边界

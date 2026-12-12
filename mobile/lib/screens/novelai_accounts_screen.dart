@@ -6,8 +6,25 @@ import 'package:provider/provider.dart';
 import '../state/app_state.dart';
 import '../services/novelai_accounts.dart';
 import '../services/novelai_official_auth.dart';
+import '../services/relay_account_import.dart';
 import '../ui/studio_theme.dart';
 import '../i18n/studio_agent_text.dart';
+
+String relayImportNoticeText(String language, RelayImportStatus status) {
+  final key = switch (status) {
+    RelayImportStatus.imported => 'accountRelayImported',
+    RelayImportStatus.savedBusy => 'accountRelaySavedBusy',
+    RelayImportStatus.invalidLink => 'accountRelayInvalidLink',
+    RelayImportStatus.unavailable => 'accountRelayUnavailable',
+    RelayImportStatus.failed => 'accountRelayImportFailed',
+  };
+  return studioAgentText(language, key);
+}
+
+bool relayImportNoticeIsError(RelayImportStatus status) =>
+    status == RelayImportStatus.invalidLink ||
+    status == RelayImportStatus.unavailable ||
+    status == RelayImportStatus.failed;
 
 String _accountText(BuildContext context, String key, {String? name}) =>
     studioAgentText(context.read<AppState>().settings.language, key,
@@ -522,6 +539,16 @@ class _NovelAiAccountsScreenState extends State<NovelAiAccountsScreen> {
         body: ListView(padding: const EdgeInsets.all(16), children: [
           const NovelAiRelayRecommendation(),
           const SizedBox(height: 12),
+          if (state.lastRelayImportNotice case final relayNotice?) ...[
+            status(_VerificationMessage(
+              !relayImportNoticeIsError(relayNotice.status),
+              relayImportNoticeIsError(relayNotice.status)
+                  ? t('accountFailed')
+                  : t('accountSaved'),
+              relayImportNoticeText(state.settings.language, relayNotice.status),
+            )),
+            const SizedBox(height: 12),
+          ],
           const NovelAiAccountSelector(showManage: false),
           const SizedBox(height: 12),
           Text(t('accountSecurityHint')),
