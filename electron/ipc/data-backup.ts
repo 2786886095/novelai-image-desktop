@@ -1,3 +1,5 @@
+import { AutomaticBackupRetry } from "./automatic-backup-retry";
+import { AUTO_BACKUP_STAGE, AUTO_BACKUP_TICKET } from "../../src/types";
 import {isDeepStrictEqual as same} from 'node:util';
 import {hasActiveImageJobs} from './job-registry';
 import {preservedGenerationTime} from "./history-generation-time";
@@ -9,8 +11,10 @@ import crypto, { randomUUID } from "node:crypto";
 import {naiCredentialEndpoint,INVALID_NAI_ENDPOINT} from '../../src/nai-endpoint';
 import {exportNaiAccountsBackup,prepareNaiAccountsBackupRestore} from './nai-accounts';
 import fs from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import path from "node:path";
 import JSZip from "jszip";
+import { BackupReader, MAX_ASSET_BYTES, MAX_JSON_BYTES, writeBackupZip, type AppendMember } from "./backup-zip";
 import {decodePromptTemplateLibraryBackup,exportPromptTemplateLibraryBackup,getPromptTemplateLibrary,mergePromptTemplateLibraryBackup} from "./template-library";
 import {DATA_BACKUP_CATEGORIES as CATEGORY_CONTRACT} from "../../src/data-backup-contract";
 import {exportPortableProjects, inspectPortableProjects, restorePortableProjects, portableSummaries} from './portable-projects';
@@ -74,8 +78,6 @@ import {
 const FORMAT = "langbai-novelai-studio-backup";
 const FORMAT_VERSION = 1;
 import {checkCardRecords,QUICK_BACKUP_KEY,QUICK_ENTRY,type CardRecord} from "../../src/quick-card-backup";
-const MAX_JSON_BYTES = 128 * 1024 * 1024;
-const MAX_ASSET_BYTES = 256 * 1024 * 1024;
 const ALL_CATEGORIES: DataBackupCategory[] = [...CATEGORY_CONTRACT];
 const API_SETTING_KEYS: Array<keyof AppSettings> = [
   "imageProvider", "compatibleImage", "imageApiKey",
@@ -197,11 +199,6 @@ type BackupManifest = {
   categories: DataBackupCategorySummary[];
 };
 
-type BuiltArchive = {
-  bytes: Buffer;
-  categories: DataBackupCategorySummary[];
-};
-
 function sanitizeCategories(categories: unknown): DataBackupCategory[] {
   if (!Array.isArray(categories)) return [...ALL_CATEGORIES];
   const selected = new Set(
@@ -217,7 +214,9 @@ function sha256(bytes: Uint8Array) {
 
 async function sha256File(filePath: string): Promise<string | null> {
   try {
-    return sha256(await fs.readFile(filePath));
+    const digest = crypto.createHash("sha256");
+    for await (const chunk of createReadStream(filePath)) digest.update(chunk);
+    return digest.digest("hex");
   } catch {
     return null;
   }
@@ -287,7 +286,7 @@ function portableConfiguration(settings: AppSettings) {
 }
 
 async function addAsset(
-  zip: JSZip,
+  append: AppendMember,
   filePath: string | undefined,
   assetByHash: Map<string, AssetReference>,
   includeAssets: boolean,
@@ -296,10 +295,28 @@ async function addAsset(
   let bytes: Buffer;
   try {
     const stat = await fs.stat(filePath);
-    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_ASSET_BYTES) return undefined;
-    bytes = await fs.readFile(filePath);
-  } catch {
-    return undefined;
+    if (!stat.isFile() || stat.size <= 0) return undefined;
+    if (stat.size > MAX_ASSET_BYTES) throw Error("单个备份资源超过 256 MiB，请检查图库或分开备份。");
+    // Snapshot at most one member. Do not let a file growing during a read
+    // allocate more than the configured member limit or commit partial bytes.
+    const handle = await fs.open(filePath, "r");
+    try {
+      bytes = Buffer.allocUnsafe(stat.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+        if (!bytesRead) throw Error("备份时源文件发生变化，请稍后重试。");
+        offset += bytesRead;
+      }
+      if ((await handle.stat()).size !== bytes.length) throw Error("备份时源文件发生变化，请稍后重试。");
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    // Old history can reference a deleted file. Do not silently drop readable
+    // assets on real I/O failures and then rotate away the last good backup.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
   }
   const digest = sha256(bytes);
   const existing = assetByHash.get(digest);
@@ -314,7 +331,7 @@ async function addAsset(
   };
   // PNG/JPEG/WebP payloads are already compressed. Asking DEFLATE to process
   // hundreds of them again wastes CPU without a meaningful size reduction.
-  zip.file(reference.asset, bytes, { binary: true, compression: "STORE" });
+  await append(reference.asset, bytes);
   assetByHash.set(digest, reference);
   return reference;
 }
@@ -343,7 +360,7 @@ function packQuickCards(zip: JSZip, rows: CardRecord[], assets: Map<string,Asset
   return json;
 }
 
-async function unpackQuickCards(zip:JSZip, raw:unknown) {
+async function unpackQuickCards(zip:BackupReader, raw:unknown) {
   if (!Array.isArray(raw) || raw.length>4096) throw Error('无效快捷卡清单');
   let budget = MAX_JSON_BYTES - Buffer.byteLength(JSON.stringify(raw));
   for (const row of raw) {
@@ -370,37 +387,40 @@ async function unpackQuickCards(zip:JSZip, raw:unknown) {
 
 async function portableAgentAttachment(
   attachment: AgentAttachment,
-  zip: JSZip,
+  append: AppendMember,
   assetByHash: Map<string, AssetReference>,
   includeAssets: boolean,
 ): Promise<PortableAgentAttachment> {
   const { filePath: _filePath, fileUrl: _fileUrl, ...metadata } = cloneJson(attachment);
   return {
     ...metadata,
-    asset: attachment.unavailable ? undefined : await addAsset(zip, attachment.filePath, assetByHash, includeAssets),
+    asset: attachment.unavailable ? undefined : await addAsset(append, attachment.filePath, assetByHash, includeAssets),
   };
 }
 
 async function portableAgentWorkspace(
   workspace: AgentWorkspaceData,
-  zip: JSZip,
+  append: AppendMember,
   assetByHash: Map<string, AssetReference>,
   includeAssets: boolean,
 ): Promise<PortableAgentWorkspace> {
+  async function packAttachments(items: AgentAttachment[]) {
+    const result: PortableAgentAttachment[] = [];
+    for (const item of items) result.push(await portableAgentAttachment(item, append, assetByHash, includeAssets));
+    return result;
+  }
   const conversations: PortableAgentConversation[] = [];
   for (const conversation of workspace.conversations) {
     const messages: PortableAgentMessage[] = [];
     for (const message of conversation.messages) {
-      const attachments = await Promise.all(message.attachments.map((attachment) =>
-        portableAgentAttachment(attachment, zip, assetByHash, includeAssets)));
+      const attachments = await packAttachments(message.attachments);
       const tools: PortableAgentToolExecution[] = [];
       for (const tool of message.tools) {
         tools.push({
           ...cloneJson(tool),
           ...(tool.generatedImages?.length
             ? {
-                generatedImages: await Promise.all(tool.generatedImages.map((attachment) =>
-                  portableAgentAttachment(attachment, zip, assetByHash, includeAssets))),
+                generatedImages: await packAttachments(tool.generatedImages),
               }
             : {}),
         });
@@ -414,8 +434,7 @@ async function portableAgentWorkspace(
       // and use the stored transcript as handoff context.
       runtimeSessionId: undefined,
       messages,
-      draftAttachments: await Promise.all(conversation.draftAttachments.map((attachment) =>
-        portableAgentAttachment(attachment, zip, assetByHash, includeAssets))),
+      draftAttachments: await packAttachments(conversation.draftAttachments),
       status: "idle",
     });
   }
@@ -427,7 +446,7 @@ async function portableAgentWorkspace(
 
 async function portableHistory(
   item: HistoryItem,
-  zip: JSZip,
+  append: AppendMember,
   assetByHash: Map<string, AssetReference>,
   includeAssets: boolean,
 ): Promise<PortableHistoryItem> {
@@ -435,19 +454,19 @@ async function portableHistory(
   return {
     ...stored,
     filePath: "",
-    asset: await addAsset(zip, item.filePath, assetByHash, includeAssets),
+    asset: await addAsset(append, item.filePath, assetByHash, includeAssets),
   };
 }
 
 async function portableFavorite(
   favorite: unknown,
-  zip: JSZip,
+  append: AppendMember,
   assetByHash: Map<string, AssetReference>,
   includeAssets: boolean,
 ) {
   const cloned = cloneJson(favorite) as Record<string, unknown>;
   const image = cloned?.image as HistoryItem | undefined;
-  if (image?.filePath) cloned.image = await portableHistory(image, zip, assetByHash, includeAssets);
+  if (image?.filePath) cloned.image = await portableHistory(image, append, assetByHash, includeAssets);
   return cloned;
 }
 
@@ -531,12 +550,15 @@ function summary(category: DataBackupCategory, items = 0, bytes = 0): DataBackup
 }
 
 async function buildArchive(
+  append: AppendMember,
   requestedCategories: DataBackupCategory[],
   workspaceData?: Record<string, string>,
   options: { includeAssets?: boolean; beforeImport?:boolean } = {},
-): Promise<BuiltArchive> {
+): Promise<DataBackupCategorySummary[]> {
   const categories = sanitizeCategories(requestedCategories);
   const selected = new Set(categories);
+  // Only stage manifests, bounded inline cards and nested portable projects.
+  // File-backed images go directly to the outer writer, once per SHA-256.
   const zip = new JSZip();
   const data = readStore();
   const includeAssets = options.includeAssets !== false;
@@ -568,7 +590,7 @@ async function buildArchive(
   if (selected.has("agentWorkspace")) {
     const workspace = await portableAgentWorkspace(
       readAgentWorkspace(),
-      zip,
+      append,
       assetByHash,
       includeAssets,
     );
@@ -594,7 +616,7 @@ async function buildArchive(
   if (selected.has("imageHistory")) {
     const items: PortableHistoryItem[] = [];
     for (const item of data.history) {
-      items.push(await portableHistory(item, zip, assetByHash, includeAssets));
+      items.push(await portableHistory(item, append, assetByHash, includeAssets));
     }
     zip.file("data/image-history.json", JSON.stringify({ groups: data.historyGroups, items }));
     summaries.push(summary(
@@ -610,7 +632,7 @@ async function buildArchive(
       reverse.push({
         ...cloneJson(item),
         sourceImagePath: item.sourceImagePath ? "" : undefined,
-        sourceAsset: await addAsset(zip, item.sourceImagePath, assetByHash, includeAssets),
+        sourceAsset: await addAsset(append, item.sourceImagePath, assetByHash, includeAssets),
       });
     }
     const payload = { convert: data.convertHistory, reverse };
@@ -624,7 +646,7 @@ async function buildArchive(
     for (const collection of ARTIST_FAVORITE_COLLECTIONS) {
       collections[collection] = [];
       for (const favorite of library.collections[collection]) {
-        collections[collection].push(await portableFavorite(favorite, zip, assetByHash, includeAssets));
+        collections[collection].push(await portableFavorite(favorite, append, assetByHash, includeAssets));
       }
     }
     zip.file("data/artist-library.json", JSON.stringify({ ...library, collections }));
@@ -641,7 +663,7 @@ async function buildArchive(
       const { filePath: _filePath, fileUrl: _fileUrl, ...stored } = cloneJson(preset);
       presets.push({
         ...stored,
-        asset: await addAsset(zip, preset.filePath, assetByHash, includeAssets),
+        asset: await addAsset(append, preset.filePath, assetByHash, includeAssets),
       });
     }
     zip.file("data/reference-presets.json", JSON.stringify({ groups: library.groups, presets }));
@@ -662,7 +684,7 @@ async function buildArchive(
         const { filePath: _filePath, fileUrl: _fileUrl, ...stored } = cloneJson(preview);
         previewImages.push({
           ...stored,
-          asset: await addAsset(zip, preview.filePath, assetByHash, includeAssets),
+          asset: await addAsset(append, preview.filePath, assetByHash, includeAssets),
         });
       }
       const { previewImages: _previews, ...storedPreset } = cloneJson(preset);
@@ -675,7 +697,7 @@ async function buildArchive(
         const { filePath: _filePath, fileUrl: _fileUrl, ...stored } = cloneJson(preview);
         previewImages.push({
           ...stored,
-          asset: await addAsset(zip, preview.filePath, assetByHash, includeAssets),
+          asset: await addAsset(append, preview.filePath, assetByHash, includeAssets),
         });
       }
       const { previewImages: _previews, ...storedPreset } = cloneJson(preset);
@@ -736,17 +758,10 @@ async function buildArchive(
     categories: summaries,
   };
   zip.file("manifest.json", JSON.stringify(manifest, null, 2));
-  return {
-    bytes: await zip.generateAsync({
-      type: "nodebuffer",
-      compression: "DEFLATE",
-      // Level 1 is enough for JSON and avoids a prolonged main-process CPU
-      // spike. Image entries above are stored as-is.
-      compressionOptions: { level: 1 },
-      platform: "UNIX",
-    }),
-    categories: summaries,
-  };
+  for (const entry of Object.values(zip.files)) {
+    if (!entry.dir) await append(entry.name, await entry.async("nodebuffer"));
+  }
+  return summaries;
 }
 
 function configuredBackupDirectory(settings = readStore().settings) {
@@ -758,14 +773,14 @@ function stampForFile(date = new Date()) {
   return date.toISOString().replace(/[:.]/g, "-");
 }
 
-async function saveBuiltArchive(filePath: string, built: BuiltArchive) {
-  await atomicWrite(filePath, built.bytes);
-  return {
-    ok: true,
-    message: "备份已创建。",
-    path: filePath,
-    categories: built.categories,
-  } satisfies DataBackupOperationResult;
+async function saveArchive(
+  filePath: string,
+  categories: DataBackupCategory[],
+  workspaceData?: Record<string, string>,
+  options: { includeAssets?: boolean; beforeImport?: boolean } = {},
+) {
+  const summaries = await writeBackupZip(filePath, append => buildArchive(append, categories, workspaceData, options));
+  return { ok: true, message: "备份已创建。", path: filePath, categories: summaries } satisfies DataBackupOperationResult;
 }
 
 async function createInternalBackup(
@@ -775,11 +790,9 @@ async function createInternalBackup(
   options: { includeAssets?: boolean } = {},
 ) {
   const directory = configuredBackupDirectory();
-  await fs.mkdir(directory, { recursive: true });
-  const built = await buildArchive(categories, workspaceData, {...options,beforeImport:prefix==="before-import"});
-  return saveBuiltArchive(
-    path.join(directory, `${prefix}-${stampForFile()}.naisbackup`),
-    built,
+  return saveArchive(
+    path.join(directory, prefix + "-" + stampForFile() + ".naisbackup"),
+    categories, workspaceData, { ...options, beforeImport: prefix === "before-import" },
   );
 }
 
@@ -806,10 +819,7 @@ export async function exportDataBackup(
     return { ok: false, cancelled: true, message: "已取消导出。" };
   }
   try {
-    return await saveBuiltArchive(
-      result.filePath,
-      await buildArchive(categories, request.workspaceData),
-    );
+    return await saveArchive(result.filePath, categories, request.workspaceData);
   } catch (error: any) {
     return { ok: false, message: `导出失败：${error?.message ?? String(error)}` };
   }
@@ -818,32 +828,23 @@ export async function exportDataBackup(
 async function loadArchive(filePath: string) {
   const stat = await fs.stat(filePath);
   if (!stat.isFile() || stat.size <= 0) throw new Error("备份文件为空。");
-  const bytes=await fs.readFile(filePath);
-  const directory=await JSZip.loadAsync(bytes,{createFolders:false});
-  for(const member of Object.values(directory.files)){
-    if(member.dir)continue;
-    const length=(member as unknown as {_data?:{uncompressedSize?:number}})._data?.uncompressedSize;
-    if(typeof length!=='number'||length<0||length>(member.name.endsWith('.json')?MAX_JSON_BYTES:MAX_ASSET_BYTES))throw Error('备份成员超出容量限制。');
+  const zip = await BackupReader.open(filePath);
+  try {
+    const manifest = await readJsonEntry<BackupManifest | null>(zip, "manifest.json", null);
+    if (!manifest) throw new Error("缺少备份清单。");
+    if (manifest.format !== FORMAT || manifest.version !== FORMAT_VERSION) {
+      throw new Error("备份格式或版本不受支持。");
+    }
+    return { zip, manifest };
+  } catch (error) {
+    await zip.close();
+    throw error;
   }
-  const zip = await JSZip.loadAsync(bytes, {
-    checkCRC32: true,
-    createFolders: false,
-  });
-  const manifestEntry = zip.file("manifest.json");
-  if (!manifestEntry) throw new Error("缺少备份清单。");
-  const manifestText = await manifestEntry.async("string");
-  if (Buffer.byteLength(manifestText) > MAX_JSON_BYTES) throw new Error("备份清单过大。");
-  const manifest = JSON.parse(manifestText) as BackupManifest;
-  if (manifest.format !== FORMAT || manifest.version !== FORMAT_VERSION) {
-    throw new Error("备份格式或版本不受支持。");
-  }
-  return { zip, manifest };
 }
 
-async function readJsonEntry<T>(zip: JSZip, entryName: string, fallback: T): Promise<T> {
+async function readJsonEntry<T>(zip: BackupReader, entryName: string, fallback: T): Promise<T> {
   const entry = zip.file(entryName);
   if (!entry) return fallback;
-  if((entry as unknown as {_data?:{uncompressedSize:number}})._data?.uncompressedSize! > MAX_JSON_BYTES)throw Error(entryName+" 过大");
   const text = await entry.async("string");
   if (Buffer.byteLength(text) > MAX_JSON_BYTES) throw new Error(`${entryName} 过大。`);
   return JSON.parse(text) as T;
@@ -865,8 +866,10 @@ export async function inspectDataBackup(): Promise<DataBackupInspectResult> {
 
 /** Trusted local caller; model-facing access must resolve an app-owned backup ID first. */
 export async function inspectDataBackupFile(filePath: string): Promise<DataBackupInspectResult> {
+  let archive: Awaited<ReturnType<typeof loadArchive>> | undefined;
   try {
-    const { manifest, zip } = await loadArchive(filePath);
+    archive = await loadArchive(filePath);
+    const { manifest, zip } = archive;
     // Discover native payload even in old archives whose manifest hid it under legacy categories.
     const native=await portableSummaries(zip);
     const categories=(Array.isArray(manifest.categories)?manifest.categories:[])
@@ -885,6 +888,8 @@ export async function inspectDataBackupFile(filePath: string): Promise<DataBacku
     };
   } catch (error: any) {
     return { ok: false, categories: [], message: `无法读取备份：${error?.message ?? String(error)}` };
+  } finally {
+    await archive?.zip.close();
   }
 }
 
@@ -901,11 +906,10 @@ function validAssetReference(value: unknown): value is AssetReference {
     && Number(ref.bytes) <= MAX_ASSET_BYTES;
 }
 
-async function readAsset(zip: JSZip, value: unknown) {
+async function readAsset(zip: BackupReader, value: unknown) {
   if (!validAssetReference(value)) return null;
   const entry = zip.file(value.asset);
   if (!entry) return null;
-  if((entry as unknown as {_data?:{uncompressedSize:number}})._data?.uncompressedSize! > MAX_ASSET_BYTES)throw Error("备份资源过大");
   const bytes = await entry.async("nodebuffer");
   if (!bytes.length || bytes.length > MAX_ASSET_BYTES || sha256(bytes) !== value.sha256) {
     throw new Error(`资源校验失败：${value.originalName || value.asset}`);
@@ -914,7 +918,7 @@ async function readAsset(zip: JSZip, value: unknown) {
 }
 
 async function restoreAgentAttachment(
-  zip: JSZip,
+  zip: BackupReader,
   raw: PortableAgentAttachment,
   restoredByHash: Map<string, { filePath: string; fileUrl: string }>,
   counters: { count: number; skipped: number; renamed: number },
@@ -967,25 +971,29 @@ async function restoreAgentAttachment(
 }
 
 async function restoreAgentWorkspace(
-  zip: JSZip,
+  zip: BackupReader,
   raw: PortableAgentWorkspace,
   counters: { count: number; skipped: number; renamed: number },
 ) {
   const restoredByHash = new Map<string, { filePath: string; fileUrl: string }>();
+  async function restoreAttachments(items: PortableAgentAttachment[]) {
+    const result: AgentAttachment[] = [];
+    for (const item of items) {
+      const attachment = await restoreAgentAttachment(zip, item, restoredByHash, counters);
+      if (attachment) result.push(attachment);
+    }
+    return result;
+  }
   const conversations: AgentConversation[] = [];
   for (const portableConversation of Array.isArray(raw?.conversations) ? raw.conversations : []) {
     if (!portableConversation || typeof portableConversation.id !== "string") continue;
     const messages: AgentMessage[] = [];
     for (const portableMessage of Array.isArray(portableConversation.messages) ? portableConversation.messages : []) {
       if (!portableMessage || typeof portableMessage.id !== "string") continue;
-      const attachments = (await Promise.all((portableMessage.attachments ?? []).map((attachment) =>
-        restoreAgentAttachment(zip, attachment, restoredByHash, counters))))
-        .filter((attachment): attachment is AgentAttachment => Boolean(attachment));
+      const attachments = await restoreAttachments(portableMessage.attachments ?? []);
       const tools: AgentToolExecution[] = [];
       for (const portableTool of Array.isArray(portableMessage.tools) ? portableMessage.tools : []) {
-        const generatedImages = (await Promise.all((portableTool.generatedImages ?? []).map((attachment) =>
-          restoreAgentAttachment(zip, attachment, restoredByHash, counters))))
-          .filter((attachment): attachment is AgentAttachment => Boolean(attachment));
+        const generatedImages = await restoreAttachments(portableTool.generatedImages ?? []);
         const { generatedImages: _portableImages, ...tool } = cloneJson(portableTool);
         tools.push({
           ...tool,
@@ -995,9 +1003,7 @@ async function restoreAgentWorkspace(
       const { attachments: _portableAttachments, tools: _portableTools, ...message } = cloneJson(portableMessage);
       messages.push({ ...message, attachments, tools } as AgentMessage);
     }
-    const draftAttachments = (await Promise.all((portableConversation.draftAttachments ?? []).map((attachment) =>
-      restoreAgentAttachment(zip, attachment, restoredByHash, counters))))
-      .filter((attachment): attachment is AgentAttachment => Boolean(attachment));
+    const draftAttachments = await restoreAttachments(portableConversation.draftAttachments ?? []);
     const {
       messages: _portableMessages,
       draftAttachments: _portableDrafts,
@@ -1112,7 +1118,7 @@ function sameHistoryRecord(item: HistoryItem, raw: PortableHistoryItem, groupId?
 }
 
 async function restoreHistoryItem(
-  zip: JSZip,
+  zip: BackupReader,
   raw: PortableHistoryItem,
   state: {
     store: PersistedData;
@@ -1190,7 +1196,7 @@ function textHistoryIdentity(item: TextToolHistoryItem) {
 }
 
 async function restoreTextHistory(
-  zip: JSZip,
+  zip: BackupReader,
   payload: { convert?: TextToolHistoryItem[]; reverse?: PortableTextHistoryItem[] },
   store: PersistedData,
   outputDir: string,
@@ -1235,7 +1241,7 @@ async function restoreTextHistory(
 }
 
 async function restoreArtistLibrary(
-  zip: JSZip,
+  zip: BackupReader,
   payload: { collections?: Record<string, unknown[]> },
   storeState: Parameters<typeof restoreHistoryItem>[2],
   counters: { count: number; skipped: number; renamed: number },
@@ -1262,7 +1268,7 @@ async function restoreArtistLibrary(
 }
 
 async function restoreReferencePresets(
-  zip: JSZip,
+  zip: BackupReader,
   payload: { groups?: string[]; presets?: PortableReferencePreset[] },
   counters: { count: number; skipped: number; renamed: number },
 ) {
@@ -1310,7 +1316,7 @@ async function restoreReferencePresets(
 }
 
 async function restoreStylePreviews(
-  zip: JSZip,
+  zip: BackupReader,
   presetId: string,
   existing: StylePromptPreviewImage[],
   incoming: PortableStylePreview[],
@@ -1367,7 +1373,7 @@ function positiveCaptionIdentity(value: unknown): string {
 }
 
 async function restorePromptPresets(
-  zip: JSZip,
+  zip: BackupReader,
   payload: {
     promptTemplates?: AppSettings["promptTemplates"];
     stylePromptPresetGroups?: string[];
@@ -1612,22 +1618,35 @@ async function performDataBackupImport(
   }
 
   const imageRevision = imageSettingsStamp(readStore().settings).revision;
+  let archive: Awaited<ReturnType<typeof loadArchive>>;
+  try {
+    archive = await loadArchive(request.path);
+  } catch (error: any) {
+    return { ok: false, message: `无法读取备份：${error?.message ?? String(error)}`, imported: 0, skipped: 0, renamed: 0 };
+  }
+  try {
+    return await restoreArchive(request, categories, archive, imageRevision);
+  } finally {
+    await archive.zip.close();
+  }
+}
+
+async function restoreArchive(
+  request: DataBackupImportRequest,
+  categories: DataBackupCategory[],
+  archive: Awaited<ReturnType<typeof loadArchive>>,
+  imageRevision: string,
+): Promise<DataBackupImportResult> {
   let imageBackup: ReturnType<typeof readImageSettingsBackup> = null;
   let accountRestore: Awaited<ReturnType<typeof prepareNaiAccountsBackupRestore>> | undefined;
-  let archive: Awaited<ReturnType<typeof loadArchive>>;
   let portable: Awaited<ReturnType<typeof inspectPortableProjects>>;
   let quickCards:CardRecord[]|undefined;
   let templateBackup:Buffer|null=null,templateRevision:string|undefined;
   try {
-    archive = await loadArchive(request.path);
     if(categories.includes('configuration')){const cfg=await readJsonEntry(archive.zip,'data/configuration.json',null);if(!cfg||typeof cfg!=='object'||Array.isArray(cfg))throw Error('备份缺少有效的应用配置，未执行覆盖。');}
     for(const member of Object.values(archive.zip.files)){
       if(member.dir)continue;
       if(member.name.startsWith('data/')&&member.name.endsWith('.json'))await readJsonEntry(archive.zip,member.name,null);
-      if(/^assets\/[0-9a-f]{64}(?:\.[^/]+)?$/.test(member.name)){
-        const expected=member.name.slice(7,71);
-        if(sha256(await member.async('nodebuffer'))!==expected)throw Error('备份素材校验失败，尚未导入。');
-      }
     }
     portable = await inspectPortableProjects(archive.zip, new Set(categories));
     if(categories.includes("promptPresets")){
@@ -1910,61 +1929,188 @@ async function performDataBackupImport(
 }
 
 async function automaticBackupFiles(directory: string) {
+  const entries = await fs.readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  const files = await Promise.all(entries
+    .filter((entry) => entry.isFile() && entry.name.startsWith("auto-") && entry.name.endsWith(".naisbackup"))
+    .map(async (entry) => {
+      const filePath = path.join(directory, entry.name);
+      const stat = await fs.stat(filePath);
+      return { path: filePath, createdAt: stat.mtime, bytes: stat.size };
+    }));
+  return files.filter(file => file.bytes > 0).sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+}
+
+
+function automaticPolicy() {
+  const settings = readStore().settings;
+  const directory = configuredBackupDirectory(settings);
+  const intervalHours = Math.max(1, Math.min(24 * 30, Math.trunc(Number(settings.autoBackupIntervalHours) || 24)));
+  const retentionCount = Math.max(1, Math.min(100, Math.trunc(Number(settings.autoBackupRetentionCount) || 7)));
+  const includeImages = settings.autoBackupIncludeImages === true;
+  const automaticEnabled = settings.autoBackupEnabled === true;
+  const key = automaticEnabled ? crypto.createHash("sha256").update(JSON.stringify([
+    directory, includeImages, settings.outputDir, intervalHours, retentionCount,
+  ])).digest("hex") : "";
+  return { key, includeImages, directory, intervalHours, retentionCount, automaticEnabled };
+}
+
+type AutomaticPolicy = ReturnType<typeof automaticPolicy>;
+type Reservation = { ticket: string; policy: AutomaticPolicy; status: DataBackupStatus; expires: number; writing: boolean };
+let activeBackup: Reservation | undefined;
+let recentArchive: { key: string; path: string } | undefined;
+let retryState: AutomaticBackupRetry | undefined;
+let scheduleTail = Promise.resolve();
+
+function backupRetry() {
+  return retryState ??= new AutomaticBackupRetry(path.join(app.getPath("userData"), "automatic-backup-retry-v1.json"));
+}
+
+// Serialize the due check and reservation across renderers and direct IPC calls.
+// A long archive write must not block status queries or manual exports.
+function schedule<T>(action: () => Promise<T>) {
+  const result = scheduleTail.then(action);
+  scheduleTail = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function automaticStatus(policy: AutomaticPolicy, polling = false): Promise<DataBackupStatus> {
+  const { directory, intervalHours, retentionCount, automaticEnabled, key } = policy;
+  const status: DataBackupStatus = {
+    directory, automaticEnabled, intervalHours, retentionCount, backupCount: 0, totalBytes: 0, due: false,
+  };
+  const retry = backupRetry();
+  if (activeBackup) {
+    if (activeBackup.writing || (activeBackup.policy.key === key && Date.now() < activeBackup.expires)) {
+      const current = activeBackup.policy.key === key ? activeBackup.status : status;
+      return { ...current, due: false, automaticRunning: true, automaticRetry: undefined };
+    }
+    // A renderer can disappear while collecting the workspace.
+    await retry.fail("interrupted");
+    activeBackup = undefined;
+  }
+  if (recentArchive?.key !== key) recentArchive = undefined;
+  const saved = await retry.forPolicy(key);
+  // Disabling the scheduler must not hide prior archives in Settings.
+  if (!automaticEnabled && polling) return status;
+  if (saved && Date.now() < saved.retry.nextRetryAt) {
+    return { ...status, ...saved.inventory, automaticRetry: saved.retry };
+  }
+  const interval = intervalHours * 3_600_000;
+  // Only scheduled polls can take this shortcut. A manual status refresh
+  // still reports the complete inventory. Deleting the last archive invalidates it.
+  if (polling && !saved && recentArchive) {
+    const latest = await fs.stat(recentArchive.path).catch(() => undefined);
+    if (latest?.isFile() && latest.size > 0 && Date.now() - latest.mtimeMs < interval) return status;
+  }
   try {
-    const entries = await fs.readdir(directory, { withFileTypes: true });
-    const files = await Promise.all(entries
-      .filter((entry) => entry.isFile() && entry.name.startsWith("auto-") && entry.name.endsWith(".naisbackup"))
-      .map(async (entry) => {
-        const filePath = path.join(directory, entry.name);
-        const stat = await fs.stat(filePath);
-        return { path: filePath, createdAt: stat.mtime, bytes: stat.size };
-      }));
-    return files.sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
-  } catch {
-    return [];
+    const files = await automaticBackupFiles(directory);
+    const latest = files[0];
+    const dueAt = latest ? latest.createdAt.getTime() + interval : 0;
+    const due = automaticEnabled && Date.now() >= dueAt;
+    recentArchive = automaticEnabled && !due && latest ? { key, path: latest.path } : undefined;
+    return {
+      ...status,
+      latestPath: latest?.path,
+      latestCreatedAt: latest?.createdAt.toISOString(),
+      backupCount: files.length,
+      totalBytes: files.reduce((total, file) => total + file.bytes, 0),
+      due,
+      automaticRetry: saved && { ...saved.retry, nextRetryAt: Math.max(saved.retry.nextRetryAt, dueAt) },
+    };
+  } catch (error) {
+    // An unreadable directory is not an empty directory.
+    if (!automaticEnabled) throw error;
+    await retry.record(key, saved?.inventory ?? status, "failed");
+    return { ...status, ...saved?.inventory, automaticRetry: retry.retry };
   }
 }
 
-export async function getDataBackupStatus(): Promise<DataBackupStatus> {
-  const settings = readStore().settings;
-  const directory = configuredBackupDirectory(settings);
-  const files = await automaticBackupFiles(directory);
-  const intervalHours = Math.max(1, Math.min(24 * 30, Math.trunc(Number(settings.autoBackupIntervalHours) || 24)));
-  const retentionCount = Math.max(1, Math.min(100, Math.trunc(Number(settings.autoBackupRetentionCount) || 7)));
-  const latest = files[0];
-  const due = !latest || Date.now() - latest.createdAt.getTime() >= intervalHours * 60 * 60 * 1000;
-  return {
-    directory,
-    automaticEnabled: settings.autoBackupEnabled !== false,
-    intervalHours,
-    retentionCount,
-    latestPath: latest?.path,
-    latestCreatedAt: latest?.createdAt.toISOString(),
-    backupCount: files.length,
-    totalBytes: files.reduce((total, file) => total + file.bytes, 0),
-    due,
-  };
+export function getDataBackupStatus(): Promise<DataBackupStatus> {
+  return schedule(() => automaticStatus(automaticPolicy()));
+}
+
+function automaticFailure(automaticRetry = backupRetry().retry): DataBackupOperationResult {
+  return { ok: false, message: "自动备份未完成。", automaticRetry };
+}
+
+async function reserveBackup(data?: Record<string, string>): Promise<Reservation | DataBackupOperationResult> {
+  const policy = automaticPolicy();
+  const stage = data?.[AUTO_BACKUP_STAGE];
+  const skipped = { ok: true, automaticSkipped: true, message: "本次未执行自动备份。" };
+  if (stage === "commit" || stage === "failed") {
+    const active = activeBackup;
+    if (!active || active.writing || active.ticket !== data?.[AUTO_BACKUP_TICKET]) return skipped;
+    if (active.policy.key !== policy.key) {
+      await backupRetry().clear();
+      activeBackup = undefined;
+      return skipped;
+    }
+    if (stage === "failed" || Date.now() >= active.expires) {
+      await backupRetry().fail(stage === "failed" ? "failed" : "interrupted");
+      activeBackup = undefined;
+      return automaticFailure();
+    }
+    active.writing = true;
+    return active;
+  }
+
+  if (stage !== undefined && stage !== "prepare") return skipped;
+  const status = await automaticStatus(policy, true);
+  if (!status.due) {
+    return status.automaticRetry ? automaticFailure(status.automaticRetry) : skipped;
+  }
+  const retry = backupRetry();
+  if (!await retry.record(policy.key, status, "running")) return automaticFailure();
+  if (policy.key !== automaticPolicy().key) {
+    await retry.clear();
+    return skipped;
+  }
+  const ticket = randomUUID();
+  activeBackup = { policy, status, ticket, expires: Date.now() + 15 * 60_000, writing: stage !== "prepare" };
+  if (stage === "prepare") {
+    return { ok: true, message: "", automaticPreparation: { ticket, includeImages: policy.includeImages } };
+  }
+  return activeBackup;
 }
 
 export async function runAutomaticBackup(
   workspaceData?: Record<string, string>,
 ): Promise<DataBackupOperationResult> {
-  const settings = readStore().settings;
-  const status = await getDataBackupStatus();
-  if (!settings.autoBackupEnabled) return { ok: true, message: "自动备份已关闭。" };
-  if (!status.due) return { ok: true, message: "自动备份尚未到期。", path: status.latestPath };
-  // Metadata and grouping remain protected in lightweight mode; only the
-  // large binary payloads are omitted. Manual export continues to include all
-  // checked assets by default.
-  const result = await createInternalBackup("auto", workspaceData, ALL_CATEGORIES, {
-    includeAssets: settings.autoBackupIncludeImages === true,
-  });
-  const files = await automaticBackupFiles(configuredBackupDirectory(settings));
-  const retention = Math.max(1, Math.min(100, Math.trunc(Number(settings.autoBackupRetentionCount) || 7)));
-  for (const obsolete of files.slice(retention)) {
-    await fs.rm(obsolete.path, { force: true }).catch(() => undefined);
+  const reservation = await schedule(() => reserveBackup(workspaceData));
+  if ("ok" in reservation) return reservation;
+  const { policy } = reservation;
+  try {
+    const result: DataBackupOperationResult = await createInternalBackup("auto", workspaceData, ALL_CATEGORIES, {
+      includeAssets: policy.includeImages,
+    });
+    if (!result.ok || result.cancelled || !result.path || path.dirname(result.path) !== policy.directory) {
+      throw Error("Automatic backup did not complete");
+    }
+    const files = await automaticBackupFiles(policy.directory);
+    if (!files.some(file => file.path === result.path)) throw Error("Missing automatic backup");
+    recentArchive = { key: policy.key, path: result.path };
+    // Never evict a good archive after a failed write, a policy change or a
+    // clock skew that would put the just-created file in the deletion set.
+    const rotate = files[0].path === result.path && automaticPolicy().key === policy.key;
+    if (!await backupRetry().clear()) {
+      await backupRetry().fail("storage");
+      return automaticFailure();
+    }
+    if (rotate) {
+      for (const obsolete of files.slice(policy.retentionCount)) {
+        await fs.rm(obsolete.path, { force: true }).catch(() => undefined);
+      }
+    }
+    return result;
+  } catch {
+    await backupRetry().fail("failed");
+    return automaticFailure();
+  } finally {
+    activeBackup = undefined;
   }
-  return result;
 }
 
 export async function selectBackupDirectory() {

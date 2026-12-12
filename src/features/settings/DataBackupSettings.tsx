@@ -1,6 +1,7 @@
 import {backupRestoreBusy,guardedImport} from './guarded-import';
 import {DATA_BACKUP_CATEGORIES} from "../../data-backup-contract";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AUTO_BACKUP_STAGE, AUTO_BACKUP_TICKET, type AutomaticBackupRetryInfo } from "../../types";
 import { Button, CommittedNumberInput, IconText, Toggle } from "../../components/ui";
 import { Icon } from "../../components/icons";
 import { normalizeAppLanguage } from "../../i18n";
@@ -23,6 +24,12 @@ const CATEGORIES: DataBackupCategory[] = [...DATA_BACKUP_CATEGORIES];
 
 const TEXT = {
   "zh-CN": {
+    failed: "自动备份失败。请检查备份目录和可用空间。",
+    interrupted: "上次自动备份中断。",
+    storage: "无法读写自动备份状态，已暂停本次备份。",
+    retry: "下次重试：{time} 起，应用空闲时。",
+    running: "正在自动备份…",
+    unavailable: "无法获取自动备份状态，请在备份设置中刷新。",
     available: "已有恢复副本；可打开核对或恢复使用",
     exportDone: "备份已保存：",
     importDone: "导入完成：新增 {i} 项，跳过 {s} 项，重命名 {r} 项。",
@@ -85,6 +92,12 @@ const TEXT = {
     workspace: "工具草稿、画风参数与其他本机状态",
   },
   "zh-TW": {
+    failed: "自動備份失敗。請檢查備份目錄和可用空間。",
+    interrupted: "上次自動備份中斷。",
+    storage: "無法讀寫自動備份狀態，已暫停本次備份。",
+    retry: "下次重試：{time} 起，應用程式閒置時。",
+    running: "正在自動備份…",
+    unavailable: "無法取得自動備份狀態，請在備份設定中重新整理。",
     available: "已有復原副本；可開啟核對或復原使用",
     exportDone: "備份已儲存：",
     importDone: "匯入完成：新增 {i} 項，略過 {s} 項，重新命名 {r} 項。",
@@ -104,6 +117,12 @@ const TEXT = {
     portabilityTitle: "跨端資料匯入與匯出", portabilityDesc: "建立桌面、Android 與 iOS 共用的 .naisbackup；預設全選，可逐項排除。", sensitive: "API Key 與第三方金鑰會依選擇直接寫入備份，請只交給可信裝置。", selectAll: "全選", clear: "清空", export: "匯出所選資料", exporting: "正在整理備份…", chooseImport: "選擇備份檔", importing: "正在安全合併…", importSelected: "匯入所選資料", archive: "待匯入封存", firstConfirmTitle: "確認合併所選資料", firstConfirm: "各項資料獨立處理。一般記錄只合併；新版 Agent 與畫風結果先保存完整復原副本，已有工作區時須在匯入結果手動切換。匯入前會建立完整備份。", configConfirmTitle: "再次確認覆蓋設定", configConfirm: "設定/API 類會覆蓋現有對應設定（裝置路徑除外）；其它資料仍只合併。", cancel: "取消", continue: "繼續", overwrite: "確認覆蓋並匯入", noCategory: "請至少選擇一類資料。", autoTitle: "自動備份與還原", autoDesc: "預設開啟並採用輕量模式，不會在啟動後壓縮整套圖庫。", autoEnabled: "啟用自動備份", autoEnabledDesc: "啟動後背景檢查；匯入前一定另建安全備份。", includeImages: "自動備份包含圖片與參考圖", includeImagesDesc: "開啟後耗時與空間占用會增加；手動匯出不受影響。", interval: "備份間隔（小時）", retention: "保留自動備份數量", directory: "備份目錄", chooseDirectory: "選擇目錄", openDirectory: "開啟目錄", backupNow: "立即完整備份", refresh: "更新狀態", latest: "最近備份", none: "尚無自動備份", count: "{count} 個自動備份 · {size}", config: "應用設定", api: "API 與敏感資料", agent: "行動端角色與舊版對話（相容資料）", artists: "畫家串與獨立收藏", textHistory: "反推與轉換歷史", references: "參考預設與參考圖", images: "本機圖片與生成記錄", prompts: "提示詞、風格、負面詞庫與預設圖", workspace: "工具草稿、畫風參數與其他本機狀態",
   },
   "en-US": {
+    failed: "Automatic backup failed. Check the backup folder and free space.",
+    interrupted: "The last automatic backup was interrupted.",
+    storage: "Automatic backup paused because its status could not be read or saved.",
+    retry: "Next retry: when idle at or after {time}.",
+    running: "Backing up automatically…",
+    unavailable: "Automatic backup status is unavailable. Refresh it in backup settings.",
     available: "Saved recovery copy; inspect or activate it",
     exportDone: "Backup saved:",
     importDone: "Import complete: {i} added, {s} skipped, {r} renamed.",
@@ -123,6 +142,12 @@ const TEXT = {
     portabilityTitle: "Cross-device data import and export", portabilityDesc: "Create one .naisbackup archive shared by desktop, Android, and iOS. Everything is selected by default.", sensitive: "API Keys and third-party keys are written directly when selected. Only share the archive with trusted devices.", selectAll: "Select all", clear: "Clear", export: "Export selected data", exporting: "Preparing archive…", chooseImport: "Choose backup file", importing: "Merging safely…", importSelected: "Import selected data", archive: "Archive to import", firstConfirmTitle: "Confirm safe merge", firstConfirm: "Categories are independent. Regular records are merged; native Agent and style results are staged in full. Existing workspaces require an explicit switch from the results. A full rescue backup is created first.", configConfirmTitle: "Confirm configuration overwrite again", configConfirm: "Configuration/API categories replace matching settings (device paths are preserved). Images, favorites, presets, and history are still merge-only.", cancel: "Cancel", continue: "Continue", overwrite: "Overwrite settings and import", noCategory: "Select at least one category.", autoTitle: "Automatic backup and restore", autoDesc: "Automatic backups use lightweight mode by default and do not compress the full image library after launch.", autoEnabled: "Enable automatic backups", autoEnabledDesc: "Checks in the background after launch; imports always create an extra rescue backup.", includeImages: "Include images and references", includeImagesDesc: "Enabling this can significantly increase time and storage use. Manual exports are unaffected.", interval: "Backup interval (hours)", retention: "Automatic backups to keep", directory: "Backup directory", chooseDirectory: "Choose directory", openDirectory: "Open directory", backupNow: "Create full backup now", refresh: "Refresh status", latest: "Latest backup", none: "No automatic backup yet", count: "{count} automatic backups · {size}", config: "Application configuration", api: "APIs and sensitive data", agent: "Mobile characters and legacy chats (compatibility)", artists: "Artist strings and separate favorites", textHistory: "Reverse and conversion history", references: "Reference presets and images", images: "Local images and generation history", prompts: "Prompt, style, negative libraries & previews", workspace: "Tool drafts, style parameters and other local state",
   },
   "ja-JP": {
+    failed: "自動バックアップに失敗しました。保存先と空き容量を確認してください。",
+    interrupted: "前回の自動バックアップが中断されました。",
+    storage: "状態を読み書きできないため、自動バックアップを一時停止しました。",
+    retry: "次回の再試行：{time} 以降、アプリの待機中。",
+    running: "自動バックアップ中…",
+    unavailable: "自動バックアップの状態を取得できません。バックアップ設定で更新してください。",
     available: "保存済みの復元コピー：確認または使用できます",
     exportDone: "バックアップ保存先：",
     importDone: "インポート完了：追加 {i}、スキップ {s}、名前変更 {r}。",
@@ -142,6 +167,12 @@ const TEXT = {
     portabilityTitle: "端末間データの入出力", portabilityDesc: "デスクトップ・Android・iOS 共通の .naisbackup を作成します。初期状態は全選択です。", sensitive: "選択した API Key と外部キーはバックアップへ直接保存されます。信頼できる端末だけで共有してください。", selectAll: "全選択", clear: "解除", export: "選択データを書き出す", exporting: "バックアップを作成中…", chooseImport: "バックアップを選択", importing: "安全にマージ中…", importSelected: "選択データを読み込む", archive: "読み込み対象", firstConfirmTitle: "安全マージを確認", firstConfirm: "各項目は独立です。一般の記録はマージし、新版 Agent と画風結果は完全な復元コピーを保存します。既存領域がある場合は結果画面から手動で切り替えます。事前に完全バックアップを作成します。", configConfirmTitle: "設定上書きを再確認", configConfirm: "設定/API は対応項目を上書きします（端末固有パスを除く）。その他はマージのみです。", cancel: "キャンセル", continue: "続行", overwrite: "上書きを確認して読み込む", noCategory: "1項目以上選択してください。", autoTitle: "自動バックアップと復元", autoDesc: "初期状態は軽量モードで、起動後に画像ライブラリ全体を圧縮しません。", autoEnabled: "自動バックアップ", autoEnabledDesc: "起動後に期限を確認し、読み込み前には必ず追加の安全バックアップを作成します。", includeImages: "画像と参照画像を含める", includeImagesDesc: "有効にすると処理時間と保存容量が増えます。", interval: "間隔（時間）", retention: "保持数", directory: "保存先", chooseDirectory: "保存先を選択", openDirectory: "フォルダーを開く", backupNow: "完全バックアップを今すぐ作成", refresh: "状態更新", latest: "最新", none: "自動バックアップなし", count: "{count} 件 · {size}", config: "アプリ設定", api: "API と機密データ", agent: "モバイルのキャラクターと旧会話（互換データ）", artists: "画家列と独立お気に入り", textHistory: "逆推定・変換履歴", references: "参照プリセットと画像", images: "ローカル画像と生成履歴", prompts: "プロンプト・スタイル・ネガティブ辞書とプレビュー", workspace: "ツール下書き・画風パラメーター・その他の状態",
   },
   "ko-KR": {
+    failed: "자동 백업에 실패했습니다. 백업 폴더와 여유 공간을 확인하세요.",
+    interrupted: "이전 자동 백업이 중단되었습니다.",
+    storage: "상태를 읽거나 저장할 수 없어 자동 백업을 일시 중지했습니다.",
+    retry: "다음 재시도: {time} 이후 앱이 유휴 상태일 때.",
+    running: "자동 백업 중…",
+    unavailable: "자동 백업 상태를 가져올 수 없습니다. 백업 설정에서 새로고침하세요.",
     available: "저장된 복구 사본: 확인하거나 복원할 수 있습니다",
     exportDone: "백업 저장 위치:",
     importDone: "가져오기 완료: 추가 {i}, 건너뜀 {s}, 이름 변경 {r}.",
@@ -410,6 +441,61 @@ export function DataPortabilitySettings({
   );
 }
 
+const BACKUP_CHANGED = "studio:automatic-backup-changed";
+const LAST_NOTICE = "studio:automatic-backup-notice";
+let lastNotice = "";
+let lastRetryAt: number | undefined;
+let statusUnavailable = false;
+
+function retryMessage(language: AppSettings["language"] | undefined, retry: AutomaticBackupRetryInfo) {
+  const locale = normalizeAppLanguage(language);
+  const text = TEXT[locale];
+  const time = new Date(retry.nextRetryAt).toLocaleString(locale);
+  return text[retry.reason] + " " + text.retry.replace("{time}", time);
+}
+
+// One toast per failure streak, including across restarts. The settings card
+// always shows the current deadline, even after subsequent failed retries.
+export async function checkAutomaticBackup() {
+  const { settings, setToast } = useAppStore.getState();
+  if (!settings?.autoBackupEnabled) return;
+  const api = window.naiDesktop;
+  try {
+    let result = await api.runAutomaticBackup({ [AUTO_BACKUP_STAGE]: "prepare" });
+    const preparation = result.automaticPreparation;
+    if (preparation) {
+      const ticket = { [AUTO_BACKUP_TICKET]: preparation.ticket };
+      try {
+        await flushArtistFavoritePersistence();
+        const workspace = await collectBackupWorkspace(preparation.includeImages ? "all" : "text");
+        result = await api.runAutomaticBackup({ ...workspace, ...ticket, [AUTO_BACKUP_STAGE]: "commit" });
+      } catch {
+        // Collection/IPC serialization can fail before the archive is started.
+        result = await api.runAutomaticBackup({ ...ticket, [AUTO_BACKUP_STAGE]: "failed" });
+      }
+    }
+    const retry = result.automaticRetry;
+    if (!result.ok && !retry) throw Error("Missing automatic backup status");
+    statusUnavailable = false;
+    const changed = preparation || lastRetryAt !== retry?.nextRetryAt;
+    lastRetryAt = retry?.nextRetryAt;
+    if (retry && lastNotice !== String(retry.firstAttemptAt)) {
+      const id = String(retry.firstAttemptAt);
+      let seen = false;
+      try {
+        seen = localStorage.getItem(LAST_NOTICE) === id;
+        if (!seen) localStorage.setItem(LAST_NOTICE, id);
+      } catch { /* fall back to session-only deduplication */ }
+      lastNotice = id;
+      if (!seen) setToast(retryMessage(settings.language, retry));
+    }
+    if (changed) window.dispatchEvent(new Event(BACKUP_CHANGED));
+  } catch {
+    if (!statusUnavailable) setToast(TEXT[normalizeAppLanguage(settings.language)].unavailable);
+    statusUnavailable = true;
+  }
+}
+
 export function BackupRestoreSettings({
   settings,
   update,
@@ -421,8 +507,26 @@ export function BackupRestoreSettings({
   const [status, setStatus] = useState<DataBackupStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const refresh = () => window.naiDesktop.getDataBackupStatus().then(setStatus).catch(() => undefined);
-  useEffect(() => { void refresh(); }, [settings.backupDir, settings.autoBackupEnabled, settings.autoBackupIntervalHours, settings.autoBackupRetentionCount]);
+  const revision = useRef(0);
+  const refresh = async () => {
+    const request = ++revision.current;
+    try {
+      const next = await window.naiDesktop.getDataBackupStatus();
+      if (request === revision.current) setStatus(next);
+    } catch {
+      if (request === revision.current) setMessage(text.unavailable);
+    }
+  };
+  useEffect(() => {
+    const changed = () => { void refresh(); };
+    changed();
+    window.addEventListener(BACKUP_CHANGED, changed);
+    return () => {
+      revision.current++;
+      window.removeEventListener(BACKUP_CHANGED, changed);
+    };
+  }, [settings.backupDir, settings.outputDir, settings.autoBackupEnabled, settings.autoBackupIncludeImages,
+    settings.autoBackupIntervalHours, settings.autoBackupRetentionCount, text]);
 
   const chooseDirectory = async () => {
     try {
@@ -457,7 +561,7 @@ export function BackupRestoreSettings({
         </div>
         <div className="toggle-list">
           <Toggle checked={settings.autoBackupEnabled !== false} onChange={(value) => void update("autoBackupEnabled", value)} label={text.autoEnabled} description={text.autoEnabledDesc} />
-          <Toggle checked={settings.autoBackupIncludeImages !== false} onChange={(value) => void update("autoBackupIncludeImages", value)} label={text.includeImages} description={text.includeImagesDesc} />
+          <Toggle checked={settings.autoBackupIncludeImages === true} onChange={(value) => void update("autoBackupIncludeImages", value)} label={text.includeImages} description={text.includeImagesDesc} />
         </div>
         <div className="backup-number-grid">
           <CommittedNumberInput label={text.interval} value={settings.autoBackupIntervalHours ?? 24} min={1} max={720} normalize={(value) => Math.max(1, Math.min(720, Math.round(value)))} onCommit={(value) => void update("autoBackupIntervalHours", value)} />
@@ -470,6 +574,10 @@ export function BackupRestoreSettings({
           <Button variant="primary" disabled={busy} onClick={() => void backupNow()}><IconText icon={busy ? <Icon name="loader" /> : <Icon name="archive" />}>{text.backupNow}</IconText></Button>
         </div>
       </div>
+      {settings.autoBackupEnabled && status?.automaticRunning && <div className="status-box" role="status">{text.running}</div>}
+      {settings.autoBackupEnabled && status?.automaticRetry && (
+        <div className="status-box" role="status">{retryMessage(settings.language, status.automaticRetry)}</div>
+      )}
       <div className="backup-status-card">
         <Icon name="history" />
         <div><strong>{text.latest}</strong><span>{status?.latestCreatedAt ? new Date(status.latestCreatedAt).toLocaleString() : text.none}</span><small>{text.count.replace("{count}", String(status?.backupCount ?? 0)).replace("{size}", formatBytes(status?.totalBytes ?? 0))}</small></div>

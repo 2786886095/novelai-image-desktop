@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import JSZip from 'jszip';
+import type { BackupReader } from './backup-zip';
 import type {DataBackupRecovery} from '../../src/types';
 
 // Portable data is never a runtime installer. No junctions, processes or engine
@@ -136,7 +137,7 @@ async function exportProjects(userData:string, zip:JSZip, selection:Set<string>)
     zip.file(CAPSULE_ROOT+name,bytes,{compression:'STORE'});
   }
 }
-export async function inspectPortableProjects(zip:JSZip, selection:Set<string>) {
+export async function inspectPortableProjects(zip:JSZip | BackupReader, selection:Set<string>) {
   const capsules=[];
   for(const [name,file] of Object.entries(zip.files)) {
     if(file.dir || !name.startsWith(CAPSULE_ROOT))continue;
@@ -194,7 +195,7 @@ export async function restorePortableProjects(userData:string,capsules:Awaited<R
   });
 }
 
-export async function portableSummaries(zip:JSZip) {
+export async function portableSummaries(zip:JSZip | BackupReader) {
   const capsules=await inspectPortableProjects(zip,new Set(['tavernAgent','styleLab']));
   return (['agent','detective'] as const).flatMap(kind=>{
     const group=capsules.filter(c=>c.manifest.kind===kind);

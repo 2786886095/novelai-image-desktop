@@ -55,3 +55,63 @@ it('legacy backup imports cannot invent a generation completion marker from crea
  const {target}=await input(d=>{d.items=d.items.slice(0,1);delete d.items[0].generatedAt;delete d.items[0].generatedAtSource;delete d.items[0].generatedImageSha256;});
  await restore(target);expect(fixture.store.history[0].generatedAt).toBeUndefined();expect(fixture.store.history[0].generatedAtSource).toBeUndefined();
 });
+it("writes and reads image backups without a whole-archive buffer", async () => {
+  const image = path.join(fixture.root, "test.png");
+  const bytes = Buffer.alloc(1 << 20, 13);
+  await fs.writeFile(image, bytes);
+  fixture.store.history = [{id:"one",filePath:image},{id:"duplicate",filePath:image}];
+  const whole = vi.spyOn(JSZip.prototype, "generateAsync").mockRejectedValue(new RangeError("whole archive buffer"));
+  const read = vi.spyOn(fs, "readFile");
+  try {
+    const result = await exportDataBackup({categories:["imageHistory"], destination:"internal"});
+    expect(result.ok).toBe(true);
+    const {inspectDataBackupFile} = await import("./data-backup");
+    const info = await inspectDataBackupFile(result.path!);
+    expect(info.ok,info.message).toBe(true);
+    expect(read.mock.calls.some(([file])=>file===result.path)).toBe(false);
+    expect(whole).not.toHaveBeenCalled();
+    const zip = await JSZip.loadAsync(await fs.readFile(result.path!),{checkCRC32:true});
+    const assets = Object.keys(zip.files).filter(name=>name.startsWith("assets/")&&!zip.files[name].dir);
+    expect(assets).toHaveLength(1);
+    expect((await zip.file(assets[0])!.async("nodebuffer")).equals(bytes)).toBe(true);
+    console.log("two records / one verified asset / no whole-archive buffer");
+  } finally {
+    whole.mockRestore();
+    read.mockRestore();
+  }
+});
+
+
+// Opt-in disk test: exercises real ZIP64 offsets, not a lowered in-memory limit.
+// Requires ~13 GiB of free temporary space. No network or production profile.
+it.runIf(process.env.STUDIO_TEST_ZIP64 === "1")("round trips an automatic image backup beyond 4 GiB", async () => {
+  const {runAutomaticBackup, inspectDataBackupFile, getDataBackupStatus} = await import("./data-backup");
+  const {data} = await input();
+  const count = 2050;
+  const bytes = Buffer.alloc(2 * 1024 * 1024, 113);
+  const settings = fixture.store.settings;
+  Object.assign(settings, {autoBackupEnabled:true, autoBackupIncludeImages:true, autoBackupIntervalHours:12});
+  for (let i=0; i<count; i++) {
+    const filePath = path.join(fixture.root, i+".png");
+    bytes.writeUInt32LE(i);
+    await fs.writeFile(filePath,bytes);
+    fixture.store.history.push({...data.items[0], id:String(i), filePath});
+  }
+  const result = await runAutomaticBackup();
+  expect(result.ok,result.message).toBe(true);
+  const size = (await fs.stat(result.path!)).size;
+  expect(size).toBeGreaterThan(2**32);
+  expect((await getDataBackupStatus()).due).toBe(false);
+  const info = await inspectDataBackupFile(result.path!);
+  expect(info.ok,info.message).toBe(true);
+  expect(info.categories.find(c=>c.category==="imageHistory")?.items).toBe(count);
+  fixture.store.history = [];
+  const report = await restore(result.path!);
+  expect(report.imported).toBe(count);
+  for (const i of [0, 2048, count-1]) {
+    const item = fixture.store.history.find((r:any)=>r.id===String(i));
+    bytes.writeUInt32LE(i);
+    expect((await fs.readFile(item.filePath)).equals(bytes)).toBe(true);
+  }
+  console.log(JSON.stringify({bytes:size,restored:report.imported,maxRSSKiB:process.resourceUsage().maxRSS}));
+}, 600000);

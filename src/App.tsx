@@ -124,10 +124,9 @@ import { inspectImageMetadata, parseImageMetaAsync } from "./png-meta";
 import { INPAINT_BRUSH_SLIDER_MAX, INPAINT_BRUSH_SLIDER_MIN } from "./inpaint-brush";
 import { droppedImagePath, droppedImagePaths, hasDraggedFiles } from "./drag-drop";
 import { compactRemoteErrorText } from "./error-message";
-import { flushArtistFavoritePersistence, hydrateArtistFavoriteLibrary } from "./artist-favorite-library";
-import { BackupRestoreSettings, DataPortabilitySettings } from "./features/settings/DataBackupSettings";
+import { hydrateArtistFavoriteLibrary } from "./artist-favorite-library";
+import { BackupRestoreSettings, checkAutomaticBackup, DataPortabilitySettings } from "./features/settings/DataBackupSettings";
 import ResourceDatabaseSettings from "./features/settings/ResourceDatabaseSettings";
-import { collectBackupWorkspace } from "./features/settings/data-backup-workspace";
 import {capsuleTagUnits,capsuleWeightText,capsuleWheelDirection,changeCapsuleWeight} from "./compact-prompt";
 import {
   normalizePrompt,
@@ -8513,11 +8512,9 @@ export default function App() {
         return;
       }
       automaticBackupStarted = true;
-      void flushArtistFavoritePersistence().then(async()=>{
-        const s=useAppStore.getState().settings;if(!s?.autoBackupEnabled || !(await window.naiDesktop.getDataBackupStatus()).due)return;
-        await window.naiDesktop.runAutomaticBackup(await collectBackupWorkspace(s.autoBackupIncludeImages?'all':'text'));
-      }).catch(e=>useAppStore.getState().setToast(String(e))).finally(()=>{
-        automaticBackupStarted=false;if(!cancelled)automaticBackupTimer=window.setTimeout(attemptAutomaticBackup,300_000);
+      void checkAutomaticBackup().finally(() => {
+        automaticBackupStarted = false;
+        if (!cancelled) automaticBackupTimer = window.setTimeout(attemptAutomaticBackup, 300_000);
       });
     };
     window.addEventListener("pointerdown", markInteraction, { passive: true });

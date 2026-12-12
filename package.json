@@ -60,6 +60,8 @@
     "semver": "7.8.5",
     "sharp": "0.35.4",
     "socks-proxy-agent": "^7.0.0",
+    "yauzl": "3.4.0",
+    "yazl": "3.3.1",
     "zustand": "^5.0.9"
   },
   "devDependencies": {
@@ -67,6 +69,8 @@
     "@types/pngjs": "^6.0.5",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@types/yauzl": "3.4.0",
+    "@types/yazl": "3.3.1",
     "@vitejs/plugin-react": "^6.0.2",
     "concurrently": "^10.0.3",
     "cross-env": "^10.1.0",

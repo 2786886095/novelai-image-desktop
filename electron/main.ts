@@ -24,6 +24,7 @@ import {cancelTagComicGeneration} from './ipc/nai';
 import { registerCompatibleImageIpc } from "./ipc/compatible-settings-ipc";
 import { openAIInpaintWorkbench } from "./ipc/openai-image-edit-workbench";
 import {registerImageFavoritesIpc,favoriteContextMenuItem,imageParametersContextMenuItem} from "./ipc/image-favorites-ipc";
+import { openFileLocationContextMenuItem } from "./ipc/image-file-location";
 import {portableRecoveryPath, activatePortableRecovery, listPortableRecoveries} from './ipc/portable-projects';
 import {registerHarnessLauncher, harnessNeedsExitConfirmation, confirmHarnessExit, stopHarnessForUpdate,resetHarnessExitAfterUpdateFailure} from "./ipc/harness-launcher";
 import { detectiveStatus, detectiveConfigure, detectiveStart, detectiveResume, detectiveStop, detectiveOpenResults, detectiveOpenSavedImages, detectiveOutputDirectory, detectiveClearResults, detectiveVerifyRuntime, detectiveSelectModel } from "./ipc/artist-detective";
@@ -410,7 +411,8 @@ function attachEditContextMenu(win: BrowserWindow) {
   win.webContents.on("context-menu", (_event, params) => {
     const { isEditable, editFlags } = params;
     const hasSelection = params.selectionText.trim().length > 0;
-    if (params.mediaType === "image" && params.hasImageContents) {
+    const location = params.mediaType === "image" ? openFileLocationContextMenuItem(params.srcURL, win) : null;
+    if (location && params.hasImageContents) {
       const language = getSettings().language;
       const labels: Record<string, string> = {"zh-CN":"复制图片", "zh-TW":"複製圖片", "ja-JP":"画像をコピー", "ko-KR":"이미지 복사"};
       Menu.buildFromTemplate([{label: labels[language] ?? "Copy image",
@@ -443,10 +445,14 @@ function attachEditContextMenu(win: BrowserWindow) {
             win.webContents.send('image-copy:notice',text[result.status==='copied'?0:1]);
           });
         },
-      }, favoriteContextMenuItem(params.srcURL, win), imageParametersContextMenuItem(params.srcURL, win)]).popup({window: win});
+      }, favoriteContextMenuItem(params.srcURL, win), imageParametersContextMenuItem(params.srcURL, win), location]).popup({window: win});
       return;
     }
-    if (!isEditable && !hasSelection) return;
+    if (!isEditable && !hasSelection) {
+      // A moved image may have lost its decoded contents but still have an authorized URL.
+      if (location?.enabled) Menu.buildFromTemplate([location]).popup({ window: win });
+      return;
+    }
     const template: Electron.MenuItemConstructorOptions[] = [];
     if (isEditable) {
       template.push({ label: "剪切", role: "cut", enabled: editFlags.canCut });

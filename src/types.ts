@@ -1199,12 +1199,27 @@ export interface DataBackupImportResult {
   recoveries?: DataBackupRecovery[];
 }
 
+// Private control fields on the existing string-map IPC, never portable workspace keys.
+export const AUTO_BACKUP_STAGE = "studio:automatic-backup-stage";
+export const AUTO_BACKUP_TICKET = "studio:automatic-backup-ticket";
+
+export interface AutomaticBackupRetryInfo {
+  reason: "failed" | "interrupted" | "storage";
+  firstAttemptAt: number;
+  failedAt: number;
+  nextRetryAt: number;
+  failures: number;
+}
+
 export interface DataBackupOperationResult {
   ok: boolean;
   cancelled?: boolean;
   message: string;
   path?: string;
   categories?: DataBackupCategorySummary[];
+  automaticPreparation?: { ticket: string; includeImages: boolean };
+  automaticRetry?: AutomaticBackupRetryInfo;
+  automaticSkipped?: boolean;
 }
 
 export interface DataBackupStatus {
@@ -1217,6 +1232,8 @@ export interface DataBackupStatus {
   backupCount: number;
   totalBytes: number;
   due: boolean;
+  automaticRunning?: boolean;
+  automaticRetry?: AutomaticBackupRetryInfo;
 }
 
 export type ResourceDatabaseId = "tagCatalog" | "cooccurrence";

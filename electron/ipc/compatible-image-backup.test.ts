@@ -55,12 +55,13 @@ it('keeps current image credentials when importing legacy API archives and confi
 });
 it('detects an image service change during asynchronous restoration, while unrelated imports preserve it',async()=>{
  const input=await archive(profile('incoming'));
- const original=fs.readFile.bind(fs);let changed=false;
- const spy=vi.spyOn(fs,'readFile').mockImplementation((async(...args:any[])=>{
-  const result=await (original as Function)(...args);
-  if(!changed&&String(args[0])===input){changed=true;setCompatibleImageSettings({...config,model:'newer-agent'},'newer-private-key','novelai');}
+ const {BackupReader}=await import('./backup-zip');
+ const open=BackupReader.open.bind(BackupReader);
+ const spy=vi.spyOn(BackupReader,'open').mockImplementationOnce(async file=>{
+  const result=await open(file);
+  if(file===input)setCompatibleImageSettings({...config,model:'newer-agent'},'newer-private-key','novelai');
   return result;
- }) as typeof fs.readFile);
+ });
  try{const result=await restore(input);expect(result.ok).toBe(false);expect(result.message).toContain('配置已变化');expect(getSettings().imageApiKey).toBe('newer-private-key');}finally{spy.mockRestore();}
 });
 it('public ZIP interchange exports desktop states and imports actual Android round-trip archives when requested',async()=>{
