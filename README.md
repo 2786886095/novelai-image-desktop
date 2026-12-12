@@ -1,6 +1,6 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
-为画风迭代内置脚本（`artist-detective-live.py` / `artist-detective-check.py`）新增封存于 `app.asar` 内的 SHA-256 只读备份与自动自愈能力，在外置文件被便携版 `%TEMP%` 清理或杀毒软件误删/损坏时自动恢复到持久 `userData` 目录并正常启动，同时在无法写入时提供按便携版/安装版区分的五语清晰排查指引，并补齐打包门禁逐字节核验。
+移动端（Android / iOS）补齐原生 `langbai-novelai://relay/import` 一键导入中转账号（单次码安全兑换、SHA-256 原子防重、忙碌任务仅保存不切换）；桌面端自动备份升级为流式 ZIP64 并加入持久化失败退避与提示（解决超 4 GiB 图库 OOM 与重启死循环），图片右键菜单新增五语「打开文件位置」（支持丢失降级打开原目录）；同时为画风迭代内置脚本（`artist-detective-live.py` / `artist-detective-check.py`）新增封存于 `app.asar` 内的 SHA-256 只读备份与自动自愈能力。
 
 修复 Windows 画风迭代运行包与模型包校验/改名时的 `EBUSY` 文件锁冲突（显式关闭校验文件句柄、新增杀软占用退避重试、区分静默断流续传/占用保留/真实损坏隔离，且不再吞掉原始 SHA-256 校验错误），并同步加固评分模型下载落盘。
 
