@@ -184,7 +184,7 @@ class NovelAiAccounts {
   Future<void>? _loading;
   Completer<void>? _mutationDone;
   Completer<void>? _relayCommitDone;
-  Future<void> _writeTail = Future<void>.value();
+  Future<void>? _writeTail;
   static final _zone = Object();
   bool get locked => _mutating || _leases > 0;
   List<NovelAiAccount> get profiles =>
@@ -305,7 +305,13 @@ class NovelAiAccounts {
     }
 
     final previous = _writeTail;
-    final next = previous.catchError((Object _) {}).then((_) => runWrite());
+    late final Future<void> next;
+    next = (previous == null
+            ? runWrite()
+            : previous.catchError((Object _) {}).then((_) => runWrite()))
+        .whenComplete(() {
+      if (identical(_writeTail, next)) _writeTail = null;
+    });
     _writeTail = next;
     await next;
   }
@@ -353,7 +359,9 @@ class NovelAiAccounts {
       if (pending == null) break;
       await pending.future;
     }
-    await _writeTail.catchError((Object _) {});
+    if (_writeTail case final tail?) {
+      await tail.catchError((Object _) {});
+    }
 
     final busyNow = busyAtEntry || isBusy();
     final baseLabel =
