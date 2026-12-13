@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button, IconText } from "../../components/ui";
+import { AppPortal, Button, IconText } from "../../components/ui";
 import { Icon } from "../../components/icons";
 import type {
   AppLanguage,
@@ -167,16 +167,18 @@ export default function ResourceDatabaseSettings({ language }: { language: AppLa
       {message ? <div className="status-box">{message}</div> : null}
 
       {confirm ? (
-        <div className="data-confirm-backdrop" role="dialog" aria-modal="true">
-          <div className="data-confirm-card resource-confirm-card">
-            <span className="data-confirm-icon"><Icon name="warning" /></span>
-            <div>
-              <strong>{confirm.mode === "install" ? resourceText(language, "confirmInstall") : resourceText(language, "confirmRestore")}</strong>
-              <p>{resourceText(language, "confirmBody")}</p>
+        <AppPortal>
+          <div className="data-confirm-backdrop" role="dialog" aria-modal="true">
+            <div className="data-confirm-card resource-confirm-card">
+              <span className="data-confirm-icon"><Icon name="warning" /></span>
+              <div>
+                <strong>{confirm.mode === "install" ? resourceText(language, "confirmInstall") : resourceText(language, "confirmRestore")}</strong>
+                <p>{resourceText(language, "confirmBody")}</p>
+              </div>
+              <div className="row-actions"><Button onClick={() => setConfirm(null)}>{resourceText(language, "cancel")}</Button><Button variant="danger" onClick={() => void runConfirmed()}>{confirm.mode === "install" ? resourceText(language, "agreeInstall") : resourceText(language, "agreeRestore")}</Button></div>
             </div>
-            <div className="row-actions"><Button onClick={() => setConfirm(null)}>{resourceText(language, "cancel")}</Button><Button variant="danger" onClick={() => void runConfirmed()}>{confirm.mode === "install" ? resourceText(language, "agreeInstall") : resourceText(language, "agreeRestore")}</Button></div>
           </div>
-        </div>
+        </AppPortal>
       ) : null}
     </div>
   );

@@ -2,7 +2,7 @@ import {backupRestoreBusy,guardedImport} from './guarded-import';
 import {DATA_BACKUP_CATEGORIES} from "../../data-backup-contract";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AUTO_BACKUP_STAGE, AUTO_BACKUP_TICKET, type AutomaticBackupRetryInfo } from "../../types";
-import { Button, CommittedNumberInput, IconText, Toggle } from "../../components/ui";
+import { AppPortal, Button, CommittedNumberInput, IconText, Toggle } from "../../components/ui";
 import { Icon } from "../../components/icons";
 import { normalizeAppLanguage } from "../../i18n";
 import { flushArtistFavoritePersistence, hydrateArtistFavoriteLibrary } from "../../artist-favorite-library";
@@ -409,16 +409,18 @@ export function DataPortabilitySettings({
         </div>
       )}
       {confirmStage > 0 && (
-        <div className="data-confirm-backdrop" role="dialog" aria-modal="true">
-          <div className="data-confirm-card">
-            <span className="data-confirm-icon"><Icon name={confirmStage === 2 ? "warning" : "restore"} /></span>
-            <div><strong>{confirmStage === 2 ? text.configConfirmTitle : text.firstConfirmTitle}</strong><p>{confirmStage === 2 ? text.configConfirm : text.firstConfirm}</p></div>
-            <div className="row-actions">
-              <Button onClick={() => setConfirmStage(0)}>{text.cancel}</Button>
-              <Button variant={confirmStage === 2 ? "danger" : "primary"} onClick={() => confirmStage === 2 ? void runImport(true) : firstConfirmed()}>{confirmStage === 2 ? text.overwrite : text.continue}</Button>
+        <AppPortal>
+          <div className="data-confirm-backdrop" role="dialog" aria-modal="true">
+            <div className="data-confirm-card">
+              <span className="data-confirm-icon"><Icon name={confirmStage === 2 ? "warning" : "restore"} /></span>
+              <div><strong>{confirmStage === 2 ? text.configConfirmTitle : text.firstConfirmTitle}</strong><p>{confirmStage === 2 ? text.configConfirm : text.firstConfirm}</p></div>
+              <div className="row-actions">
+                <Button onClick={() => setConfirmStage(0)}>{text.cancel}</Button>
+                <Button variant={confirmStage === 2 ? "danger" : "primary"} onClick={() => confirmStage === 2 ? void runImport(true) : firstConfirmed()}>{confirmStage === 2 ? text.overwrite : text.continue}</Button>
+              </div>
             </div>
           </div>
-        </div>
+        </AppPortal>
       )}
       {rescuePath && <div className="status-box"><strong>{text.rescue}</strong><p style={{overflowWrap:"anywhere"}}>{rescuePath}</p><p>{text.restoreGuide}</p></div>}
       {!!recoveries.length && <section className="settings-section-card" aria-label={text.recoveryTitle}>
@@ -432,10 +434,10 @@ export function DataPortabilitySettings({
           </div>
         </div>)}
       </section>}
-      {activate && <div className="data-confirm-backdrop" role="dialog" aria-modal="true" aria-label={text.activateRecovery}>
+      {activate && <AppPortal><div className="data-confirm-backdrop" role="dialog" aria-modal="true" aria-label={text.activateRecovery}>
         <div className="data-confirm-card"><div><strong>{text.activateRecovery}</strong><p>{text.activateHelp}</p></div>
         <div className="row-actions"><Button disabled={!!busy} onClick={()=>setActivate(null)}>{text.cancel}</Button><Button disabled={!!busy} onClick={()=>void performActivation()}>{text.continue}</Button></div></div>
-      </div>}
+      </div></AppPortal>}
       {message && <div className="status-box" role="status">{message}</div>}
     </div>
   );

@@ -13,7 +13,7 @@ import {AnimatedCollapse} from '../components/CharacterEditing';
 import {PreviewImageViewer} from '../components/PreviewImageViewer';
 import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
-import { Button, CommittedNumberInput, NumberInput, Toggle, SelectMenuCompat } from "../components/ui";
+import { AppPortal, Button, CommittedNumberInput, NumberInput, Toggle, SelectMenuCompat } from "../components/ui";
 import { Icon } from "../components/icons";
 import { confirmAction } from "../components/confirm";
 import { QualityPresetControl } from "../components/QualityPresetControl";
@@ -2201,23 +2201,25 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
       )}
 
       {preview && (
-        <div
-          className="redraw-lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label={copy("closePreview")}
-          onClick={() => setPreview(null)}
-        >
-          <PreviewImageViewer onBackgroundClick={()=>setPreview(null)} images={previewItems.map(src=>({src,alt:copy("closePreview")}))} index={Math.max(0,previewItems.indexOf(preview))} onIndex={index=>setPreview(previewItems[index])}/>
-          <button
-            type="button"
-            className="redraw-lightbox-close"
+        <AppPortal>
+          <div
+            className="redraw-lightbox"
+            role="dialog"
+            aria-modal="true"
             aria-label={copy("closePreview")}
             onClick={() => setPreview(null)}
           >
-            <Icon name="close" />
-          </button>
-        </div>
+            <PreviewImageViewer onBackgroundClick={()=>setPreview(null)} images={previewItems.map(src=>({src,alt:copy("closePreview")}))} index={Math.max(0,previewItems.indexOf(preview))} onIndex={index=>setPreview(previewItems[index])}/>
+            <button
+              type="button"
+              className="redraw-lightbox-close"
+              aria-label={copy("closePreview")}
+              onClick={() => setPreview(null)}
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+        </AppPortal>
       )}
       {showReferencePresets && !comicSnapshot.busy && (
         <ReferencePresetManager

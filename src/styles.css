@@ -2558,7 +2558,7 @@ html.motion-reduced .char-enabled-track, html.motion-reduced .char-enabled-track
 
 .prompt-chunk-popover {
   position: fixed;
-  z-index: var(--z-overlay);
+  z-index: var(--z-overlay-top);
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   max-height: min(480px, calc(100vh - 24px));
@@ -3269,7 +3269,7 @@ html.motion-reduced .char-enabled-track, html.motion-reduced .char-enabled-track
 .ac-dropdown {
   position: fixed;
   visibility: hidden;
-  z-index: var(--z-floating);
+  z-index: var(--z-overlay);
   background: var(--bg-dialog);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -3279,7 +3279,7 @@ html.motion-reduced .char-enabled-track, html.motion-reduced .char-enabled-track
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
-.ac-dropdown[data-in-dialog] { z-index: var(--z-overlay); }
+.ac-dropdown[data-in-dialog] { z-index: var(--z-overlay-top); }
 :is(.ac-dropdown,.artist-string-tool,.artist-string-tool .random-custom-tag-results)::-webkit-scrollbar {
   width: 10px;
 }
@@ -6547,7 +6547,7 @@ button.prompt-chip-head {
 .token-guide-preview {
   position: fixed;
   inset: 0;
-  z-index: var(--z-overlay-raised);
+  z-index: var(--z-overlay-top);
   display: grid;
   place-items: center;
   padding: 28px;
@@ -6698,7 +6698,7 @@ button.prompt-chip-head {
 
 .style-preset-menu {
   position: fixed;
-  z-index: var(--z-floating);
+  z-index: var(--z-overlay);
   display: grid;
   max-height: min(360px, calc(100vh - 32px));
   border: 1px solid var(--border-strong);
@@ -12051,7 +12051,7 @@ html.theme-dark #root {
 }
 .reference-preset-group-danger .btn { flex: 0 0 auto; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
 .reference-preset-group-danger span { color: var(--text-muted); font-size: 12px; line-height: 1.45; }
-.reference-preset-confirm-mask { z-index: var(--z-overlay); display: grid; place-items: center; padding: 18px; }
+.reference-preset-confirm-mask { z-index: var(--z-overlay-raised); display: grid; place-items: center; padding: 18px; }
 .reference-preset-confirm-dialog.reference-ui-dialog { position: relative; inset: auto; transform: none; width: min(440px, 100%); margin: 0; background: var(--bg-dialog); color: var(--text-primary); }
 .reference-preset-confirm-dialog .reference-ui-dialog-body { color: var(--text-secondary); }
 .reference-preset-confirm-dialog .reference-ui-dialog-body b { display: block; margin-bottom: 8px; color: var(--text-primary); overflow-wrap: anywhere; }
@@ -12073,7 +12073,8 @@ html.theme-dark #root {
 }
 .reference-preset-picker-footer > span { margin-right: auto; color: var(--text-secondary); }
 .reference-preset-picker-footer strong { color: var(--accent); font-size: 16px; }
-.reference-preset-create-backdrop, .reference-preset-preview-backdrop { z-index: var(--z-dropdown); }
+.reference-preset-create-backdrop, .reference-preset-dialog-backdrop, .reference-preset-preview-backdrop { z-index: var(--z-overlay-raised); }
+.prompt-assistant-backdrop, .prompt-weight-backdrop, .character-name-backdrop, .character-save-backdrop, .compact-capsule-backdrop, .normalize-backdrop { z-index: var(--z-overlay-raised); }
 .reference-preset-create-modal {
   width: min(660px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto;
   border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--bg-dialog); box-shadow: var(--shadow-xl);
@@ -12193,7 +12194,7 @@ html.theme-dark #root {
   border-left: 1px solid color-mix(in srgb, currentColor 24%, transparent);
   font-variant-numeric: tabular-nums;
 }
-.opus-usage-backdrop { z-index: var(--z-floating); }
+.opus-usage-backdrop { z-index: var(--z-overlay-raised); }
 .opus-usage-dialog {
   width: min(460px, calc(100vw - 32px));
   padding: 22px;
@@ -12532,7 +12533,7 @@ html.theme-dark #root {
 .reference-catalog-error small { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reference-catalog-loading .reference-ui-loadmore-copy { color: var(--text-muted); }
 .reference-catalog-empty { padding: 28px; text-align: center; color: var(--text-muted, #758095); }
-.reference-catalog-preview-backdrop { z-index: var(--z-overlay); backdrop-filter: none; background: rgba(5, 3, 14, .82); animation: none; }
+.reference-catalog-preview-backdrop { z-index: var(--z-overlay-raised); backdrop-filter: none; background: rgba(5, 3, 14, .82); animation: none; }
 .theme-dark .reference-catalog-preview-backdrop { background: rgba(5, 3, 14, .82); }
 .reference-catalog-preview { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; width: min(880px, calc(100vw - 40px)); height: min(860px, calc(100vh - 40px)); padding: 18px; border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; background: #fff; color: var(--text-primary); box-shadow: 0 28px 90px rgba(0, 0, 0, .35); isolation: isolate; }
 .theme-dark .reference-catalog-preview { background: #1a162c; }
@@ -12780,7 +12781,7 @@ html.theme-dark #root {
 .reference-catalog-card-body > .reference-ui-btn { min-height: 40px; margin: 4px 0 0; border-radius: var(--radius-md); line-height: 2.7; }
 .reference-catalog-empty { margin: 0 20px 20px; }
 .reference-catalog-error { margin: 14px 20px 0; }
-.reference-catalog-confirm-mask { z-index: var(--z-overlay); display: grid; place-items: center; padding: 18px; }
+.reference-catalog-confirm-mask { z-index: var(--z-overlay-raised); display: grid; place-items: center; padding: 18px; }
 .reference-catalog-confirm-dialog.reference-ui-dialog { position: relative; inset: auto; transform: none; width: min(440px, 100%); margin: 0; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--bg-dialog); color: var(--text-primary); box-shadow: 0 26px 80px rgba(15, 12, 34, .32); }
 .reference-catalog-confirm-dialog .reference-ui-dialog-body { color: var(--text-secondary); }
 .reference-catalog-confirm-dialog .reference-ui-dialog-title { color: var(--text-primary); }
@@ -18194,6 +18195,7 @@ html.motion-reduced .random-custom-tag-random-range input[type="number"] { trans
 
 .tavern-composer-popover {
   position: fixed;
+  z-index: var(--z-overlay);
   left: 8px;
   width: min(calc(100% - 16px), 390px);
   padding-bottom: 5px;

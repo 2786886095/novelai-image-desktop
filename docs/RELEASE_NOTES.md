@@ -1,10 +1,9 @@
 # 发行说明
 
-## Latest — 手机端原生一键导入、桌面大图库流式 ZIP64 自动备份、右键打开文件位置与画风迭代脚本自愈
+## Latest — 修复参考预设创建弹窗及桌面全端多层弹窗、浮层与全屏预览层级覆盖问题
 
-- **手机端（Android / iOS）补齐原生一键导入中转账号**：Android（`AndroidManifest.xml` / `MainActivity.kt`）与 iOS（`Info.plist` / `AppDelegate.swift`）注册 `langbai-novelai://relay/import` 自定义协议，完整支持冷/热启动、单次导入码固定 POST 兑换、SHA-256 原子防重落盘与敏感信息脱敏；任务进行中仅保存不切换账号，空闲时自动选中并尝试只读积分刷新，支持五语全局提示。
-- **桌面端流式 ZIP64 自动备份与失败退避（#103）**：基于 `yazl` / `yauzl` 改为逐文件流式写入与校验，彻底解决包含图片且图库超过 4 GiB 时因整包缓冲触发的内存溢出（OOM）；新增持久化失败退避策略（1h 至 24h 指数退避）避免重启死循环扫描，补充失败 Toast、设置页下次重试时间显示，并确保仅在新备份校验成功后才轮转清理旧备份。
-- **桌面端图片右键菜单新增「打开文件位置」（#104）**：支持五国语言，点击后在系统文件管理器中定位并高亮选中本地图片；原文件被移动或删除（含页面图裂态）时自动降级打开原目录并提示，同时保持白名单、UNC/ADS 与符号链接安全边界。
-- **画风迭代脚本 `app.asar` 内嵌只读备份与自动自愈**：构建与打包阶段自动为 `artist-detective-live.py` 与 `artist-detective-check.py` 生成带 SHA-256 校验的封存备份并随 `app.asar` 一同受进程句柄锁保护；外置文件因 `%TEMP%` 清理或杀软误删损坏时自动恢复到持久 `userData` 目录并正常启动，提供五语排查指引，且打包冒烟门禁逐字节核验。
+- **修复「参考图快捷预设」弹窗内点击「创建参考预设」被母弹窗遮挡**：将 `.reference-preset-create-backdrop`、`.reference-preset-dialog-backdrop`、`.reference-preset-preview-backdrop`、`.reference-preset-confirm-mask`、`.reference-catalog-preview-backdrop`、`.reference-catalog-confirm-mask` 及 `.opus-usage-backdrop` 统一提升至 `var(--z-overlay-raised)`，并同步修复 `Pi Agent` 弹窗遮罩（`.pi-dialog-mask`）对齐常规弹窗层级，确保弹窗内二级编辑、预览与确认层稳定显示在母弹窗上方且仍低于下拉菜单和全局 Toast。
+- **修复多处弹窗/灯箱被局部层叠上下文截断**：将设置页数据备份与资源数据库确认遮罩（`.data-confirm-backdrop`）、画风库大图灯箱（`.style-image-lightbox`）及漫画页全屏灯箱（`.redraw-lightbox`）统一通过 `<AppPortal>` 挂载至根节点，并将 Token 获取指南大图预览（`.token-guide-preview`）移至母弹窗遮罩外侧兄弟节点，避免被侧栏、顶栏或父滚动容器裁剪遮挡。
+- **统一桌面次级弹窗与全局浮层菜单层级体系**：将提示词助手、权重面板、胶囊编辑器、规范化弹窗及角色命名/保存次级弹窗统一提升至 `var(--z-overlay-raised)`；将酒馆模式/推理弹出层（`.tavern-composer-popover`）、画风菜单（`.style-preset-menu`）、历史操作菜单（`.history-action-menu`）、标签补全（`.ac-dropdown`）、提示词工具浮层（`.prompt-tools-popover`）及提词片段弹层（`.prompt-chunk-popover`）纳入统一语义层级，防止被左侧任务浮层或二级弹窗遮挡，并补齐自动化 PostCSS 与 Portal 结构回归测试。
 
 [当前源码](https://github.com/2786886095/novelai-image-desktop/tree/main) · [五平台下载](https://github.com/2786886095/novelai-image-desktop/releases/latest)。iOS 提供未签名 IPA，需自行签名，不能直接安装到普通 iPhone。

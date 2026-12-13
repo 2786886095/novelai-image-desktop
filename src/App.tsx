@@ -3013,7 +3013,7 @@ function PromptNormalizeModal({
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
   return (
     <AppPortal>
-      <div className="modal-backdrop" onMouseDown={onClose}>
+      <div className="modal-backdrop normalize-backdrop" onMouseDown={onClose}>
         <div className="modal normalize-modal" onMouseDown={(e) => e.stopPropagation()}>
           <header>
             <h2>{t("normalize.title")}</h2>
@@ -6199,13 +6199,13 @@ function TokenGuideModal({ onClose }: { onClose: () => void }) {
             <Button variant="primary" onClick={onClose}>{text.confirm}</Button>
           </footer>
         </div>
-        {previewImage && (
-          <div className="token-guide-preview" onClick={event=>{if(event.target===event.currentTarget)setPreviewImage("");}}>
-            <button type="button" aria-label={text.close} onClick={() => setPreviewImage("")}><Icon name="close" /></button>
-            <PreviewImageViewer images={[{src:previewImage,alt:text.previewAlt}]} index={0} onIndex={()=>{}} onBackgroundClick={()=>setPreviewImage("")}/>
-          </div>
-        )}
       </div>
+      {previewImage && (
+        <div className="token-guide-preview" onClick={event=>{if(event.target===event.currentTarget)setPreviewImage("");}}>
+          <button type="button" aria-label={text.close} onClick={() => setPreviewImage("")}><Icon name="close" /></button>
+          <PreviewImageViewer images={[{src:previewImage,alt:text.previewAlt}]} index={0} onIndex={()=>{}} onBackgroundClick={()=>setPreviewImage("")}/>
+        </div>
+      )}
     </AppPortal>
   );
 }
