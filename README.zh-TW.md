@@ -1,6 +1,6 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
-修復 Android 端因 `FlutterSharedPreferences.xml` 體積膨脹導致的啟動轉圈閃退與「屢次停止執行」（#106）：啟用 `android:largeHeap="true"`，於外掛載入前透過低記憶體串流 SAX 遷出器將歷史紀錄、酒館對話、漫畫/批次專案、預設與收藏等大型資料原子遷出至獨立私有檔案（`private_kv`），支援覆蓋安裝無損救回且全鏈路讀寫不再撐爆 `SharedPreferences`，並補齊原生崩潰脫敏日誌與 Android/Flutter 自動化測試。
+修復 Android 端因 `FlutterSharedPreferences.xml` 體積膨脹導致的啟動轉圈閃退與「屢次停止執行」（#106）：啟用 `android:largeHeap="true"`，於外掛載入前透過低記憶體串流 SAX 遷出器將歷史紀錄、酒館對話、漫畫/批次專案、預設與收藏等大型資料原子遷出至獨立私有檔案（`private_kv`），支援覆蓋安裝無損救回且全鏈路讀寫不再撐爆 `SharedPreferences`，並補齊原生崩潰脫敏日誌與 Android/Flutter 自動化測試；同時全端同步 NovelAI 官網新版部署（`ed91f21-49668970067-1`）的官方原資料線上解析器鎖定資源與 SHA-256 校驗，修復官網發版導致的線上原資料提取 HTTP 404 問題。
 
 修復桌面端於「參考圖快捷預設」彈窗內點選「建立參考預設」時新彈窗被母彈窗遮擋的問題，並系統性治理全端多層彈窗、局部層疊上下文與懸浮選單層級：統一提升參考預設/目錄/Opus/提示詞與角色次級彈窗及 `Pi Agent` 遮罩層級，將資料備份/資源庫確認框、畫風庫/漫畫全螢幕燈箱與 Token 指南預覽移出局部層疊上下文至根 Portal，同時將酒館浮層、畫風/歷史/提示詞選單與對話框內標籤補全對齊全域語意層級並補齊自動化回歸校驗。
 

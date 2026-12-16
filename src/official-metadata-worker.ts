@@ -99,9 +99,9 @@ async function readOfficial(assets: OfficialMetadataAssetPayload[], input: Array
   let metadataInflateError: Error | undefined;
   let parserFailure = false;
   const cache = new Map<number, ModuleExports>([
-    [134691, {}], [240748, { c() { parserFailure = true; } }],
+    [134691, {}], [141424, { c() { parserFailure = true; } }],
     [635587, { W() { parserFailure = true; } }],
-    [610974, { default: { release: { name: "node" }, versions: { node: "0.0.0" } } }],
+    [662553, { default: { release: { name: "node" }, versions: { node: "0.0.0" } } }],
     [661332, { b(value: Uint8Array) {
       try { return inflateMetadata(value); }
       catch (error) {
@@ -141,16 +141,16 @@ async function readOfficial(assets: OfficialMetadataAssetPayload[], input: Array
   }
   const codec = load(428132);
   const helperText = new TextDecoder("utf-8", { fatal: true }).decode(verified.get("alpha-helper"));
-  const helper = helperText.slice(7921, 8040);
+  const helper = helperText.slice(9755, 9874);
   const helperHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(helper)));
-  if (Array.from(helperHash, byte => byte.toString(16).padStart(2, "0")).join("") !== "08ed8035fc6135ef4ad4cb5adc69ecc257bba8539f88a2195f097eff7000beb4")
+  if (Array.from(helperHash, byte => byte.toString(16).padStart(2, "0")).join("") !== "7a680d1e52b2a1e3eb1c8c8a3cbb395b2ed85a3d9ed7e02f4d3c1cc4bdd742ab")
     throw new Error("官方 alpha 辅助函数边界校验失败。");
-  const getStealth = new Function("p", "g", "return (" + helper + ")")(codec.$, codec);
+  const getStealth = new Function("d", "m", "return (" + helper + ")")(codec.$, codec);
   cache.set(530499, { c: getStealth });
   // Inspect still explicitly uses its own Buffer.from before invoking the
   // importer. ExifReader.isBuffer and the pixel codec depend on this contract.
-  const officialBuffer = load(436005).Buffer as { from(value: ArrayBuffer): Uint8Array };
-  const importer = load(40797).f as (value: Uint8Array) => Promise<unknown>;
+  const officialBuffer = load(813100).Buffer as { from(value: ArrayBuffer): Uint8Array };
+  const importer = load(40797).m as (value: Uint8Array) => Promise<unknown>;
   const raw = await importer(officialBuffer.from(input));
   // The official helper intentionally swallows some decode errors. Safety
   // failures must remain visible instead of masquerading as "no metadata".

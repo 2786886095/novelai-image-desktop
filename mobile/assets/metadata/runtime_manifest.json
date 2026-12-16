@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "workerSha256": "2dbe2120f56279d24bd24b038a096c0ae02656a76973b30c3ca985845f65e72f",
+  "workerSha256": "c7010a660fc3ebfe5e404d0796aa78d22fcc344753b212c99fa2408c9c88bc44",
   "hostSha256": "157a9d73fbbe894bf703290e343663f711a8b6b533bacc97b461374f4a411830",
   "sources": [
     {
       "file": "src/official-metadata-worker.ts",
-      "sha256": "50ec4803763571386366efe652d8290c418dfb853fa0bf859480dc71ea38c994"
+      "sha256": "aa8a5930751258aa4bd2dfc224dfc99e9c08e7693fd69e06d510a8ff53c90ce6"
     },
     {
       "file": "src/png-metadata-codecs.ts",
@@ -17,7 +17,7 @@
     },
     {
       "file": "shared/official-metadata-assets.ts",
-      "sha256": "d461b744a2e194bde71bc75ae71588af3c949a1754f830a78da30165a6ce50d1"
+      "sha256": "516baba4447b7bf2f7f228c070edd23a631f6f6c8ec2ca644830962d9663efa7"
     }
   ]
 }
