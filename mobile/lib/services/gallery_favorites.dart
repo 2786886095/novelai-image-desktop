@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'online_gallery_service.dart';
+import 'unified_storage.dart';
 
 const galleryFavoritesKey = 'online-gallery-favorites.v1';
 String validGalleryUrl(String value) {
@@ -147,7 +147,7 @@ class GalleryFavoritesStore extends ChangeNotifier {
   Future<void> _writes = Future.value();
   Future<void> load() => _load ??= () async {
         try {
-          final prefs = await SharedPreferences.getInstance();
+          final prefs = await UnifiedStorage.preferences();
           await prefs.reload();
           items = parseFavorites(prefs.getString(galleryFavoritesKey));
           error = null;
@@ -162,7 +162,7 @@ class GalleryFavoritesStore extends ChangeNotifier {
       final next = items.any((i) => i.key == item.key)
           ? items.where((i) => i.key != item.key).toList()
           : [item, ...items];
-      final ok = await (await SharedPreferences.getInstance()).setString(
+      final ok = await (await UnifiedStorage.preferences()).setString(
           galleryFavoritesKey,
           jsonEncode(
               {'version': 1, 'items': next.map((i) => i.toJson()).toList()}));
@@ -177,7 +177,7 @@ class GalleryFavoritesStore extends ChangeNotifier {
   Future<void> _refresh() async {
     await load();
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await UnifiedStorage.preferences();
       // Legacy SharedPreferences updates its in-memory cache before the
       // platform acknowledges a write. Never treat that cache as persistence.
       await prefs.reload();
@@ -220,7 +220,7 @@ class GalleryFavoritesStore extends ChangeNotifier {
       final next = add != null
           ? [add, ...items]
           : items.where((i) => i.key != removeKey).toList();
-      final ok = await (await SharedPreferences.getInstance()).setString(
+      final ok = await (await UnifiedStorage.preferences()).setString(
           galleryFavoritesKey,
           jsonEncode(
               {'version': 1, 'items': next.map((i) => i.toJson()).toList()}));

@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
     <application
         android:extractNativeLibs="true"
+        android:largeHeap="true"
         android:networkSecurityConfig="@xml/studio_network_security"
         android:label="${studioAppLabel}"
         android:name="${applicationName}"

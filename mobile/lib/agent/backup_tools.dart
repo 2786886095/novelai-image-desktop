@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../services/unified_storage.dart';
 import 'package:path/path.dart' as p;
 import '../services/data_backup_service.dart';
 import '../state/app_state.dart';
@@ -24,7 +24,7 @@ class AgentBackupTools {
     if (app.busy || app.generationQueueRunning) {
       throw StateError('请先结束生成任务，再备份或恢复');
     }
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     final keys = prefs.getKeys().toList()..sort();
     return _hash([
       app.params.toJson(),

@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'unified_storage.dart';
 
 const artistIndexByteLimit = 2 * 1024 * 1024;
 const _indexKey = 'artist_identity_index_v1';
@@ -191,7 +191,7 @@ String encodeArtistIndex(List<ArtistIndexRow> rows) => jsonEncode({
 
 class ArtistIdentityIndex {
   Future<List<ArtistIndexRow>> load() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     try {
       return readArtistIndex(prefs.getString(_indexKey) ?? '');
     } on FormatException {
@@ -200,7 +200,7 @@ class ArtistIdentityIndex {
   }
 
   Future<List<ArtistIndexRow>> merge(List<ArtistIndexRow> updates) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     final rows = <int, ArtistIndexRow>{};
     for (final row in [...await load(), ...updates]) {
       final previous = rows[row.id];

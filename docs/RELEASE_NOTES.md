@@ -1,9 +1,8 @@
 # 发行说明
 
-## Latest — 修复参考预设创建弹窗及桌面全端多层弹窗、浮层与全屏预览层级覆盖问题
+## Latest — 修复 Android 启动转圈闪退（SharedPreferences OOM）与无损自动迁出救援
 
-- **修复「参考图快捷预设」弹窗内点击「创建参考预设」被母弹窗遮挡**：将 `.reference-preset-create-backdrop`、`.reference-preset-dialog-backdrop`、`.reference-preset-preview-backdrop`、`.reference-preset-confirm-mask`、`.reference-catalog-preview-backdrop`、`.reference-catalog-confirm-mask` 及 `.opus-usage-backdrop` 统一提升至 `var(--z-overlay-raised)`，并同步修复 `Pi Agent` 弹窗遮罩（`.pi-dialog-mask`）对齐常规弹窗层级，确保弹窗内二级编辑、预览与确认层稳定显示在母弹窗上方且仍低于下拉菜单和全局 Toast。
-- **修复多处弹窗/灯箱被局部层叠上下文截断**：将设置页数据备份与资源数据库确认遮罩（`.data-confirm-backdrop`）、画风库大图灯箱（`.style-image-lightbox`）及漫画页全屏灯箱（`.redraw-lightbox`）统一通过 `<AppPortal>` 挂载至根节点，并将 Token 获取指南大图预览（`.token-guide-preview`）移至母弹窗遮罩外侧兄弟节点，避免被侧栏、顶栏或父滚动容器裁剪遮挡。
-- **统一桌面次级弹窗与全局浮层菜单层级体系**：将提示词助手、权重面板、胶囊编辑器、规范化弹窗及角色命名/保存次级弹窗统一提升至 `var(--z-overlay-raised)`；将酒馆模式/推理弹出层（`.tavern-composer-popover`）、画风菜单（`.style-preset-menu`）、历史操作菜单（`.history-action-menu`）、标签补全（`.ac-dropdown`）、提示词工具浮层（`.prompt-tools-popover`）及提词片段弹层（`.prompt-chunk-popover`）纳入统一语义层级，防止被左侧任务浮层或二级弹窗遮挡，并补齐自动化 PostCSS 与 Portal 结构回归测试。
+- **修复 Android 端因历史/酒馆/漫画/批量数据膨胀导致的启动转圈闪退与「屡次停止运行」（#106）**：在 `MainActivity` 注册 `SharedPreferences` 插件之前新增低内存流式 SAX 迁出器（`LegacyPreferenceOffloader`），以恒定约 2 MiB 内存将 `FlutterSharedPreferences.xml`（兼容 `.xml.bak` 日志优先语义）中超限的大型数据项（生图历史索引、酒馆对话、漫画/批量工程、预设配置、图库收藏与画师索引缓存等）原子迁出至应用私有目录的独立按需读取文件（`private_kv`），仅在原 XML 中保留极小指针并完成校验后原子替换；已出现启动闪退的用户直接覆盖安装即可无损恢复启动并保留全部本地数据。
+- **开启 Android 大堆支持并接入全链路按需私有文件键值层**：在 `AndroidManifest.xml` 中启用 `android:largeHeap="true"` 提升 JVM 内存裕度；扩展 `UnifiedStorage` / `UnifiedPreferences` 实现阈值自动溢写、透明解引用、收缩回迁与删除清理，同步将图库收藏、画师标签缓存、画师身份索引、画师实验室/修复收藏、跨端备份恢复、Agent 备份校验与低内存抢救快照（`BackupPreferenceSnapshot`）全部打通，并新增原生崩溃脱敏日志记录与 Android JUnit / Flutter 自动化回归测试。
 
 [当前源码](https://github.com/2786886095/novelai-image-desktop/tree/main) · [五平台下载](https://github.com/2786886095/novelai-image-desktop/releases/latest)。iOS 提供未签名 IPA，需自行签名，不能直接安装到普通 iPhone。

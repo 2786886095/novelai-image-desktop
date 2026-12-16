@@ -109,6 +109,11 @@ class MainActivity : FlutterActivity() {
     private val pendingIncomingRelayLinks = ArrayDeque<String>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        // Offload oversized legacy SharedPreferences strings BEFORE super.configureFlutterEngine
+        // registers LegacySharedPreferencesPlugin (which triggers Android's SharedPreferencesImpl
+        // full-XML load immediately on attachment).
+        LegacyPreferenceOffloader.installCrashLogger(filesDir)
+        LegacyPreferenceOffloader.offloadIfNeeded(this)
         super.configureFlutterEngine(flutterEngine)
         officialMetadata = OfficialMetadataBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         composerFiles = ComposerFiles(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -258,7 +263,11 @@ class MainActivity : FlutterActivity() {
                     Thread {
                         try {
                             check(stage.mkdir())
-                            BackupPreferenceSnapshot.write(File(applicationInfo.dataDir, "shared_prefs"), stage)
+                            BackupPreferenceSnapshot.write(
+                                File(applicationInfo.dataDir, "shared_prefs"),
+                                File(filesDir, "private_kv"),
+                                stage,
+                            )
                             runOnUiThread { result.success(stage.path) }
                         } catch (_: Exception) {
                             stage.deleteRecursively()
@@ -310,7 +319,13 @@ class MainActivity : FlutterActivity() {
                     val control=java.io.File(filesDir,"unified-storage.json")
                     val active=if(control.isFile)org.json.JSONObject(control.readText()).optString("root") else ""
                     val name=if(packageName.endsWith(".agenttest"))"LangbaiStudio-Test" else "LangbaiStudio"
-                    result.success(mapOf("target" to java.io.File(Environment.getExternalStorageDirectory(),name).absolutePath,"activeRoot" to active,"agentRoot" to java.io.File(filesDir,"TavernAgent").absolutePath,"availableBytes" to Environment.getExternalStorageDirectory().usableSpace))
+                    result.success(mapOf(
+                        "target" to java.io.File(Environment.getExternalStorageDirectory(),name).absolutePath,
+                        "activeRoot" to active,
+                        "agentRoot" to java.io.File(filesDir,"TavernAgent").absolutePath,
+                        "privateKvRoot" to java.io.File(filesDir,"private_kv").absolutePath,
+                        "availableBytes" to Environment.getExternalStorageDirectory().usableSpace,
+                    ))
                 }
                 "deactivateUnifiedStorage" -> {
                     try {

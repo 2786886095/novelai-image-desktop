@@ -17,7 +17,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../services/unified_storage.dart';
 
 import '../artist/artist_recipe.dart';
 import '../i18n/style_tag_draw_text.dart';
@@ -183,7 +183,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
     return items.skip((page-1)*_favoritePageSize).take(_favoritePageSize).toList(growable:false);
   }
   Future<void> _saveFavoriteView() async {
-    final prefs=await SharedPreferences.getInstance();
+    final prefs=await UnifiedStorage.preferences();
     await prefs.setString('${_prefsPrefix}favoriteView',jsonEncode({
       'page':_favoritePage,'pageSize':_favoritePageSize,'model':_favoriteModelFilter,
       'shortlist':_shortlistOnly,'lastId':_lastFavoriteId,'offset':_favoriteOffset,
@@ -935,7 +935,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
 
   Future<void> _restoreToolState() async {
     final app = context.read<AppState>();
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     if (!mounted) return;
     _base.text =
         prefs.getString('${_prefsPrefix}base') ?? app.params.positivePrompt;
@@ -1081,13 +1081,13 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
   Future<void> _saveCustomArtistPool() async {
     // Editing one field must not rewrite the complete session/favorites for every key.
     final text = _customArtists.text, enabled = _useCustomArtists;
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     await prefs.setString('${_prefsPrefix}customArtists', text);
     await prefs.setBool('${_prefsPrefix}useCustomArtists', enabled);
   }
 
   Future<void> _save() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     await prefs.setString('${_prefsPrefix}base', _base.text);
     await prefs.setString('${_prefsPrefix}aux', _auxiliary.text);
     await prefs.setString('${_prefsPrefix}customTags', _customTags.text);
@@ -2727,7 +2727,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
                           filled: false,
                         ),
                         onChanged: (value) async {
-                        final prefs=await SharedPreferences.getInstance();
+                        final prefs=await UnifiedStorage.preferences();
                         await prefs.setString('${_prefsPrefix}weightTuneInput',value);
                       },
                       ),

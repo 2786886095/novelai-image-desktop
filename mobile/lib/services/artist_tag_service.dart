@@ -4,7 +4,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
+import 'unified_storage.dart';
 
 import '../artist/artist_recipe.dart';
 import '../artist/curated_artists.dart';
@@ -41,7 +41,7 @@ class ArtistTagService {
     if (source == ArtistPoolSource.local) {
       return _localSample(sampleSize, rng, requestedSource: source);
     }
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     final previous = _readArtistCache(prefs.getString(_onlinePoolCacheKey));
     final savedAt = prefs.getInt(_onlinePoolTimeKey) ?? 0;
     if (!force && previous.isNotEmpty && savedAt > 0 && savedAt <= DateTime.now().millisecondsSinceEpoch &&
@@ -150,7 +150,7 @@ class ArtistTagService {
 
   Future<ArtistPoolSample> _localSample(int size, Random rng,
       {required ArtistPoolSource requestedSource, bool fallback = false, String? warning}) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     var downloaded = <OfflineTagHit>[];
     try { downloaded = await offlineTags.artistTags(); } catch (_) { /* bundled/cache candidates remain available */ }
     final candidates = _uniqueArtists([
@@ -237,7 +237,7 @@ class ArtistTagService {
   static const _maxNumberedPage = 1000;
 
   Future<DateTime?> lastUpdatedAt() async {
-    final value = (await SharedPreferences.getInstance()).getInt(_cacheTimeKey);
+    final value = (await UnifiedStorage.preferences()).getInt(_cacheTimeKey);
     return value == null || value <= 0
         ? null
         : DateTime.fromMillisecondsSinceEpoch(value);
@@ -291,7 +291,7 @@ class ArtistTagService {
     bool force = false,
     bool includeCurated = true,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     var cached = <ArtistTagRecord>[];
     final raw = prefs.getString(_cacheKey);
     if (raw != null) {
@@ -399,7 +399,7 @@ class ArtistTagService {
     String query, {
     required bool force,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     final key = query.isEmpty ? '__all__' : query;
     Map<String, dynamic> cache = {};
     try {

@@ -14,7 +14,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../services/unified_storage.dart';
 
 import '../artist/artist_recipe.dart';
 import '../artist/random_custom_tag_library.dart';
@@ -632,7 +632,7 @@ class _V5ArtistWeightRepairScreenState
     return all.skip((_favoritePage-1)*_favoritePageSize).take(_favoritePageSize).toList(growable:false);
   }
   Future<void> _saveFavoriteView() async {
-    final prefs=await SharedPreferences.getInstance();
+    final prefs=await UnifiedStorage.preferences();
     await prefs.setString('${_prefsPrefix}favoriteView',jsonEncode({
       'page':_favoritePage,'pageSize':_favoritePageSize,'shortlist':_shortlistOnly,
       'lastId':_lastFavoriteId,'offset':_favoriteOffset,'shown':_showFavorites}));
@@ -707,7 +707,7 @@ class _V5ArtistWeightRepairScreenState
 
   Future<void> _restoreToolState() async {
     final app = context.read<AppState>();
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     if (!mounted) return;
     final prefix = _prefsPrefix;
     _basePrompt.text =
@@ -807,7 +807,7 @@ class _V5ArtistWeightRepairScreenState
   }
 
   Future<void> _saveDrawState() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     final prefix = _prefsPrefix;
     await prefs.setString('${prefix}positivePrompt', _basePrompt.text);
     await prefs.setString(
@@ -866,7 +866,7 @@ class _V5ArtistWeightRepairScreenState
   }
 
   Future<void> _saveFavorites() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     await prefs.setString(
       _favoritesKey,
       jsonEncode(_favorites.map((item) => item.toJson()).toList()),

@@ -1,5 +1,7 @@
 <!-- release-summary: current-version-only; downloads: Latest -->
 
+修复 Android 端因 `FlutterSharedPreferences.xml` 体积膨胀导致的启动转圈闪退与「屡次停止运行」（#106）：开启 `android:largeHeap="true"`，在插件加载前通过低内存流式 SAX 迁出器将历史记录、酒馆对话、漫画/批量工程、预设与收藏等大数据原子迁出至独立私有文件（`private_kv`），实现覆盖安装无损恢复且全链路读写不再撑爆 `SharedPreferences`，并补齐原生崩溃脱敏日志与 Android/Flutter 自动化测试。
+
 修复桌面端在「参考图快捷预设」弹窗内点击「创建参考预设」时新弹窗被母弹窗遮挡的问题，并系统性治理全端多层弹窗、局部层叠上下文与悬浮菜单层级：统一提升参考预设/目录/Opus/提示词与角色次级弹窗及 `Pi Agent` 遮罩层级，将数据备份/资源库确认框、画风库/漫画全屏灯箱和 Token 指南预览移出局部层叠上下文至根 Portal，同时将酒馆浮层、画风/历史/提示词菜单与对话框内标签补全对齐全局语义层级并补齐自动化回归校验。
 
 移动端（Android / iOS）补齐原生 `langbai-novelai://relay/import` 一键导入中转账号（单次码安全兑换、SHA-256 原子防重、忙碌任务仅保存不切换）；桌面端自动备份升级为流式 ZIP64 并加入持久化失败退避与提示（解决超 4 GiB 图库 OOM 与重启死循环），图片右键菜单新增五语「打开文件位置」（支持丢失降级打开原目录）；同时为画风迭代内置脚本（`artist-detective-live.py` / `artist-detective-check.py`）新增封存于 `app.asar` 内的 SHA-256 只读备份与自动自愈能力。

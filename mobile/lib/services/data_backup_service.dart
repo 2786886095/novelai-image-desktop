@@ -1930,7 +1930,7 @@ class DataBackupService {
     Set<String> historyIds,
     _Counters counters,
   ) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     final collections = payload['collections'] is Map
         ? Map<String, dynamic>.from(payload['collections'] as Map)
         : const <String, dynamic>{};
@@ -1978,7 +1978,7 @@ class DataBackupService {
 
   Future<void> _restoreWorkspace(
       Map<String, dynamic> payload, _Counters counters) async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await UnifiedStorage.preferences();
     for (final entry in payload.entries) {
       final key = entry.key;
       if (key == _batchKey) continue; // Handled once, outside generic preference merging.

@@ -13,6 +13,7 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
     private static final int MAX_KEYS = 4096;
     private static final long MAX_SOURCE = 1024L * 1024 * 1024;
     private final File stage;
+    private final File privateKvDir;
     private final Writer index;
     private final HashSet<String> keys = new HashSet<>();
     private int depth, number, characters;
@@ -22,8 +23,9 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
     private File file;
     private boolean oversized, rootSeen;
 
-    private BackupPreferenceSnapshot(File stage, Writer index) {
+    private BackupPreferenceSnapshot(File stage, File privateKvDir, Writer index) {
         this.stage = stage;
+        this.privateKvDir = privateKvDir;
         this.index = index;
     }
 
@@ -34,6 +36,10 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
     }
 
     public static void write(File root, File stage) throws Exception {
+        write(root, null, stage);
+    }
+
+    public static void write(File root, File privateKvDir, File stage) throws Exception {
         File selected = source(root);
         long bytes = selected.length(), modified = selected.lastModified();
         if (!selected.isFile() || bytes <= 0 || bytes > MAX_SOURCE)
@@ -48,7 +54,7 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
         try (InputStream input = new GuardedInput(
                  new BufferedInputStream(new FileInputStream(selected), 65536));
              Writer index = writer(new File(stage, "index.tsv"))) {
-            BackupPreferenceSnapshot handler = new BackupPreferenceSnapshot(stage, index);
+            BackupPreferenceSnapshot handler = new BackupPreferenceSnapshot(stage, privateKvDir, index);
             reader.setContentHandler(handler);
             reader.setErrorHandler(handler);
             try {
@@ -135,6 +141,9 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
                 if (file.length() > MAX_VALUE) {
                     if (!file.delete()) throw new IOException("Cannot discard oversized temporary value");
                     oversized = true;
+                } else if (privateKvDir != null && "string".equals(type) && !oversized
+                        && file.length() == LegacyPreferenceOffloader.SENTINEL_PREFIX.length() + 64) {
+                    resolveOffloadedValue();
                 }
             }
             String payload = "";
@@ -148,6 +157,47 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
             index.write(key + "\t" + type + "\t" + payload + "\n");
             number++;
         } catch (IOException e) { throw new SAXException(e); }
+    }
+
+    private void resolveOffloadedValue() throws IOException {
+        byte[] raw = new byte[(int) file.length()];
+        try (InputStream in = new FileInputStream(file)) {
+            int offset = 0;
+            while (offset < raw.length) {
+                int n = in.read(raw, offset, raw.length - offset);
+                if (n < 0) break;
+                offset += n;
+            }
+            if (offset != raw.length) return;
+        }
+        String text = new String(raw, StandardCharsets.UTF_8);
+        if (!text.startsWith(LegacyPreferenceOffloader.SENTINEL_PREFIX)) return;
+        String id = text.substring(LegacyPreferenceOffloader.SENTINEL_PREFIX.length());
+        if (!id.equals(LegacyPreferenceOffloader.sha256Hex(key))) {
+            throw new IOException("Mismatched offloaded preference pointer");
+        }
+        File kvVal = new File(privateKvDir, id + ".val");
+        if (!kvVal.isFile()) {
+            throw new IOException("Missing offloaded preference payload");
+        }
+        long payloadBytes = kvVal.length();
+        if (payloadBytes > MAX_VALUE) {
+            if (!file.delete()) throw new IOException("Cannot discard oversized temporary value");
+            oversized = true;
+            return;
+        }
+        writtenCharacters += payloadBytes;
+        if (writtenCharacters > 256L * 1024 * 1024) {
+            throw new IOException("Legacy preference snapshot exceeds temporary data limit");
+        }
+        byte[] buf = new byte[65536];
+        try (InputStream in = new BufferedInputStream(new FileInputStream(kvVal), 65536);
+             OutputStream out = new BufferedOutputStream(new FileOutputStream(file), 65536)) {
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                out.write(buf, 0, n);
+            }
+        }
     }
 
     private static final class GuardedInput extends FilterInputStream {

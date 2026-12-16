@@ -15,9 +15,54 @@ class UnifiedStorage {
   static const channel = MethodChannel('langbai.novelai/storage');
   static const agentChannel = MethodChannel('langbai.novelai/local_agent');
   static Directory? active;
+  static Directory? privateKvDir;
   static String? candidate;
   static Future<void>? _loading;
   static bool migrating = false;
+  static const privateKvPrefix = '__langbai_private_kv_v1__:';
+  static const privateKvPriorityThresholdBytes = 16 * 1024;
+  static const privateKvDefaultThresholdBytes = 64 * 1024;
+  static const privateKvPriorityKeys = <String>{
+    'agent_workspace_v1',
+    'gen_params',
+    'history_index_v2',
+    'history_groups',
+    'local_favorites_v1',
+    'reference_preset_library_v1',
+    'character_prompts_v1',
+    'comic_project_v2',
+    'comic_project_agent_backup_v1',
+    'comic_run_v1',
+    'japanese_comic_project_v1',
+    'japanese_comic_project_backup_v1',
+    'japanese_comic_run_v1',
+    'comic_prompt_draft_japanese_v1',
+    'comic_prompt_draft_convert_v1',
+    'batch_redraw_project_v1',
+    'batch_run_v1',
+    'texttool_convert_history_v1',
+    'texttool_reverse_history_v1',
+    'app_settings',
+    'online-gallery-favorites.v1',
+    'artist_lab_popular_pool_v2',
+    'artist_lab_online_cursor_pool_v3',
+    'artist_ranking_count_cache_v1',
+    'artist_identity_index_v1',
+    'artist_lab_random_v1_favorites',
+    'v5_artist_repair_v1_favorites',
+    'v5_artist_draw_v1_favorites',
+  };
+  static String privateKvId(String key) =>
+      sha256.convert(utf8.encode(key)).toString();
+  static bool shouldSpillToPrivateKv(String key, String value) {
+    if (value.startsWith(privateKvPrefix)) return true;
+    final threshold = privateKvPriorityKeys.contains(key)
+        ? privateKvPriorityThresholdBytes
+        : privateKvDefaultThresholdBytes;
+    if (value.length >= threshold) return true;
+    if (value.length * 3 < threshold) return false;
+    return utf8.encode(value).length >= threshold;
+  }
   static const dataKeys = {
     'agent_workspace_v1': 'data/conversations-and-characters.json',
     'gen_params': 'data/generation-parameters.json',
@@ -81,6 +126,8 @@ class UnifiedStorage {
     final info =
         await channel.invokeMapMethod<String, dynamic>('unifiedStorageInfo');
     candidate = info?['target'] as String?;
+    final kvRoot = info?['privateKvRoot'] as String?;
+    privateKvDir = (kvRoot != null && kvRoot.isNotEmpty) ? Directory(kvRoot) : null;
     final path = info?['activeRoot'] as String?;
     if (path != null && path.isNotEmpty) {
       if (!await StoragePermission.hasAllFilesAccess()) {
@@ -132,7 +179,7 @@ class UnifiedStorage {
         await initialize();
         return {'root': active!.path, 'alreadyActive': true};
       }
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await UnifiedStorage.preferences();
       final snapshot = {for (final key in prefs.getKeys()) key: prefs.get(key)};
       final docs = await getApplicationDocumentsDirectory();
       final target = Directory(info['target'] as String);
@@ -377,10 +424,89 @@ class UnifiedPreferences {
   SharedPreferences get private => _private ??
       (throw StateError('Backup preference snapshots are read-only.'));
 
-  Object? get(String key) =>
-      _snapshot == null ? private.get(key) : _snapshot.get(key);
+  Object? _resolvePrivateValue(String key, Object? raw) {
+    if (raw is! String || !raw.startsWith(UnifiedStorage.privateKvPrefix)) {
+      return raw;
+    }
+    final expectedId = UnifiedStorage.privateKvId(key);
+    final actualId = raw.substring(UnifiedStorage.privateKvPrefix.length);
+    if (actualId != expectedId) return raw;
+    final dir = UnifiedStorage.privateKvDir;
+    if (dir == null) {
+      throw FileSystemException('离线私有存储目录未初始化，无法读取已迁出的数据。', key);
+    }
+    final file = File(p.join(dir.path, '$expectedId.val'));
+    if (!file.existsSync()) {
+      throw FileSystemException('已迁出的本地数据文件缺失，未用空资料替代。', file.path);
+    }
+    return file.readAsStringSync();
+  }
+
+  File? _privateKvValFile(String key) {
+    final dir = UnifiedStorage.privateKvDir;
+    if (dir == null) return null;
+    return File(p.join(dir.path, '${UnifiedStorage.privateKvId(key)}.val'));
+  }
+
+  File? _privateKvKeyFile(String key) {
+    final dir = UnifiedStorage.privateKvDir;
+    if (dir == null) return null;
+    return File(p.join(dir.path, '${UnifiedStorage.privateKvId(key)}.key'));
+  }
+
+  Future<void> _deletePrivateKvFiles(String key) async {
+    final valFile = _privateKvValFile(key);
+    final keyFile = _privateKvKeyFile(key);
+    if (valFile != null && await valFile.exists()) {
+      try {
+        await valFile.delete();
+      } on FileSystemException {
+        // Best-effort cleanup after primary preference update succeeded.
+      }
+    }
+    if (keyFile != null && await keyFile.exists()) {
+      try {
+        await keyFile.delete();
+      } on FileSystemException {
+        // Best-effort cleanup after primary preference update succeeded.
+      }
+    }
+  }
+
+  String? _readPrivateString(String key) {
+    final raw = _snapshot == null ? private.get(key) : _snapshot.get(key);
+    final resolved = _snapshot == null ? _resolvePrivateValue(key, raw) : raw;
+    return resolved as String?;
+  }
+
+  Future<bool> _writePrivateString(String key, String value) async {
+    final dir = UnifiedStorage.privateKvDir;
+    if (dir != null && UnifiedStorage.shouldSpillToPrivateKv(key, value)) {
+      final id = UnifiedStorage.privateKvId(key);
+      final valFile = File(p.join(dir.path, '$id.val'));
+      final keyFile = File(p.join(dir.path, '$id.key'));
+      await atomicText(valFile, value);
+      await atomicText(keyFile, key);
+      final sentinel = '${UnifiedStorage.privateKvPrefix}$id';
+      if (private.getString(key) == sentinel) return true;
+      return private.setString(key, sentinel);
+    }
+    final ok = await private.setString(key, value);
+    if (ok && dir != null) {
+      await _deletePrivateKvFiles(key);
+    }
+    return ok;
+  }
+
+  Object? get(String key) {
+    if (_snapshot != null) return _snapshot.get(key);
+    return _resolvePrivateValue(key, private.get(key));
+  }
+
   Set<String> getKeys() =>
       _snapshot == null ? private.getKeys() : _snapshot.getKeys();
+  bool containsKey(String key) =>
+      _snapshot == null ? private.containsKey(key) : _snapshot.getKeys().contains(key);
   File? _file(String key) => UnifiedStorage.active == null ||
           !UnifiedStorage.dataKeys.containsKey(key)
       ? null
@@ -399,7 +525,7 @@ class UnifiedPreferences {
       }
       return null;
     }
-    final raw = get(key) as String?;
+    final raw = _readPrivateString(key);
     if (key != 'app_settings' || UnifiedStorage.active == null) return raw;
     final presets = File(
         p.join(UnifiedStorage.active!.path, 'presets/prompt-presets.json'));
@@ -432,14 +558,14 @@ class UnifiedPreferences {
             for (final k in UnifiedStorage.presetKeys)
               if (settings.containsKey(k)) k: settings[k]
           }));
-      final old = jsonDecode(private.getString(key) ?? '{}') as Map;
+      final old = jsonDecode(_readPrivateString(key) ?? '{}') as Map;
       for (final k in UnifiedStorage.presetKeys) {
         settings.remove(k);
         if (old.containsKey(k)) settings[k] = old[k];
       }
-      return private.setString(key, jsonEncode(settings));
+      return _writePrivateString(key, jsonEncode(settings));
     }
-    return private.setString(key, value);
+    return _writePrivateString(key, value);
   }
 
   static final Map<String, Future<void>> _writes = {};
@@ -458,11 +584,27 @@ class UnifiedPreferences {
     });
   }
 
+  static Future<void> atomicText(File file, String value) {
+    final previous = _writes[file.path] ?? Future<void>.value();
+    final next = previous
+        .catchError((Object _) {})
+        .then((_) => _atomicText(file, value));
+    _writes[file.path] = next;
+    return next.whenComplete(() {
+      if (identical(_writes[file.path], next)) _writes.remove(file.path);
+    });
+  }
+
   static Future<void> _atomicJson(File file, String value) async {
     jsonDecode(value);
+    await _atomicText(file, value);
+  }
+
+  static int _tmpSeq = 0;
+  static Future<void> _atomicText(File file, String value) async {
     await file.parent.create(recursive: true);
-    final temp =
-        File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
+    final temp = File(
+        '${file.path}.${DateTime.now().microsecondsSinceEpoch}-${++_tmpSeq}.tmp');
     await temp.writeAsString(value, flush: true);
     await temp.rename(file.path);
   }
@@ -472,5 +614,17 @@ class UnifiedPreferences {
       private.setStringList(key, value);
   bool? getBool(String key) => get(key) as bool?;
   Future<bool> setBool(String key, bool value) => private.setBool(key, value);
-  Future<bool> remove(String key) => private.remove(key);
+  int? getInt(String key) => get(key) as int?;
+  Future<bool> setInt(String key, int value) => private.setInt(key, value);
+  double? getDouble(String key) => get(key) as double?;
+  Future<bool> setDouble(String key, double value) =>
+      private.setDouble(key, value);
+  Future<void> reload() => private.reload();
+  Future<bool> remove(String key) async {
+    final removed = await private.remove(key);
+    if (UnifiedStorage.privateKvDir != null) {
+      await _deletePrivateKvFiles(key);
+    }
+    return removed;
+  }
 }
