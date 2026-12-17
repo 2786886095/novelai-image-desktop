@@ -17,6 +17,7 @@ import '../i18n/metadata_recovery_text.dart';
 import '../images/png_metadata.dart';
 import '../images/metadata_recovery.dart';
 import '../models/nai_models.dart';
+import '../services/unified_storage.dart';
 import '../state/app_state.dart';
 
 typedef _MetadataText = ({
@@ -572,12 +573,14 @@ class MetadataInspectorScreen extends StatefulWidget {
   final VoidCallback onBack;
   final VoidCallback onOpenGenerate;
   final MetadataRecoveryReader? recoveryReader;
+  final bool? persistRecoveryMode;
 
   const MetadataInspectorScreen({
     super.key,
     required this.onBack,
     required this.onOpenGenerate,
     this.recoveryReader,
+    this.persistRecoveryMode,
   });
 
   @override
@@ -586,9 +589,12 @@ class MetadataInspectorScreen extends StatefulWidget {
 }
 
 class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with WidgetsBindingObserver {
+  static const _recoveryModePrefKey = 'metadata_recovery_mode_v1';
   final _picker = ImagePicker();
   late final MetadataRecoveryReader _reader;
   MetadataRecoveryMode _recoveryMode = MetadataRecoveryMode.online;
+  bool _userChangedMode = false;
+  Future<void>? _modeReady;
   Uint8List? _lastBytes;
   String? _recoveryError;
   int _readRevision = 0;
@@ -604,6 +610,9 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
   String? _historyReadingId;
   int _historyDisplayLimit = 60;
 
+  bool get _persistMode =>
+      widget.persistRecoveryMode ?? (widget.recoveryReader == null);
+
   @override
   void initState() {
     super.initState();
@@ -611,7 +620,35 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
     final appState = context.read<AppState>();
     _reader = widget.recoveryReader ??
         MetadataRecoveryReader(settingsProvider: () => appState.settings);
+    if (_persistMode) {
+      _modeReady = _loadSavedRecoveryMode();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _restoreSnapshot());
+  }
+
+  Future<void> _loadSavedRecoveryMode() async {
+    try {
+      final prefs = await UnifiedStorage.preferences();
+      final saved = prefs.getString(_recoveryModePrefKey);
+      if (!mounted || _userChangedMode) return;
+      final restored = saved == MetadataRecoveryMode.offline.name
+          ? MetadataRecoveryMode.offline
+          : MetadataRecoveryMode.online;
+      if (restored != _recoveryMode) {
+        setState(() => _recoveryMode = restored);
+      }
+    } catch (_) {
+      // Keep default online mode if preference storage is unavailable.
+    }
+  }
+
+  Future<void> _saveRecoveryMode(MetadataRecoveryMode mode) async {
+    try {
+      final prefs = await UnifiedStorage.preferences();
+      await prefs.setString(_recoveryModePrefKey, mode.name);
+    } catch (_) {
+      // Best-effort persistence; never interrupt reading or switch modes.
+    }
   }
 
   @override
@@ -625,6 +662,10 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
   Future<void> _loadBytes(Uint8List bytes, String name,
       {File? existing, String? sourcePath}) async {
     final revision = ++_readRevision;
+    if (_persistMode && !_userChangedMode && _modeReady != null) {
+      await _modeReady;
+      if (!mounted || revision != _readRevision) return;
+    }
     final mode = _recoveryMode;
     setState(() {
       _lastBytes = Uint8List.fromList(bytes);
@@ -669,7 +710,7 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
       if (mounted && revision == _readRevision) {
         final language = context.read<AppState>().settings.language;
         setState(() => _recoveryError = mode == MetadataRecoveryMode.online
-            ? '${metadataRecoveryText(language).onlineFailure} (${error is MetadataRecoveryFailure ? error.code : 'read_failed'})'
+            ? '${metadataRecoveryText(language).onlineFailure} (${error is MetadataRecoveryFailure ? error.displayCode : 'read_failed'})'
             : _metadataTextFor(language).readFailed);
       }
     } finally {
@@ -681,6 +722,7 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
 
   void _changeMode(MetadataRecoveryMode? mode) {
     if (mode == null || mode == _recoveryMode) return;
+    _userChangedMode = true;
     _readRevision++;
     unawaited(_reader.cancel());
     setState(() {
@@ -690,6 +732,9 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
       _reading = false;
       _historyReadingId = null;
     });
+    if (_persistMode) {
+      unawaited(_saveRecoveryMode(mode));
+    }
     if (_lastBytes != null) unawaited(_retrySource());
   }
 
@@ -729,6 +774,10 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
   Future<void> _restoreSnapshot() async {
     final revision = _readRevision;
     try {
+      if (_persistMode && !_userChangedMode && _modeReady != null) {
+        await _modeReady;
+        if (!mounted || revision != _readRevision) return;
+      }
       final snapshot =
           await context.read<AppState>().storage.getMetadataInspectorImage();
       if (snapshot == null || !mounted || revision != _readRevision) return;
@@ -869,11 +918,27 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
                     key: const ValueKey('metadata-recovery-error'),
                     style:
                         TextStyle(color: Theme.of(context).colorScheme.error)),
-                TextButton(
-                    onPressed: _lastBytes == null || _reading
-                        ? null
-                        : _retrySource,
-                    child: Text(recoveryText.retry)),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton(
+                        onPressed: _lastBytes == null || _reading
+                            ? null
+                            : _retrySource,
+                        child: Text(recoveryText.retry)),
+                    if (_recoveryMode == MetadataRecoveryMode.online)
+                      FilledButton.tonal(
+                          key: const ValueKey(
+                              'metadata-recovery-switch-offline'),
+                          onPressed: _reading
+                              ? null
+                              : () => _changeMode(MetadataRecoveryMode.offline),
+                          child: Text(recoveryText.chooseOffline)),
+                  ],
+                ),
               ],
               const SizedBox(height: 12),
               _HistoryMetadataPicker(

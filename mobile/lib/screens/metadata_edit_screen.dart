@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../services/platform_share.dart';
 
+import '../i18n/metadata_recovery_text.dart';
 import '../images/metadata_edit.dart';
 import '../images/metadata_recovery.dart';
 import '../state/app_state.dart';
@@ -127,6 +128,7 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
   MetadataRecoveryMode _mode = MetadataRecoveryMode.online;
   bool _busy = false;
   bool _prefsReady = false;
+  bool _onlineReadFailed = false;
   String _message = '';
   int _done = 0;
 
@@ -173,6 +175,7 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
       _mode = next;
       _draft.clear();
       _message = '';
+      _onlineReadFailed = false;
       _prefsReady = false;
     });
     try {
@@ -192,6 +195,7 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
     setState(() {
       _busy = true;
       _message = '';
+      _onlineReadFailed = false;
       _done = 0;
     });
     try {
@@ -244,10 +248,16 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
             throw const FormatException('Metadata format not found.');
           }
           if (mounted) _draft.text = value;
-        } catch (_) {
+        } catch (error) {
           if (mounted) {
-            setState(() =>
-                _message = mode == MetadataRecoveryMode.online ? l[9] : l[13]);
+            final isOnline = mode == MetadataRecoveryMode.online;
+            final suffix = isOnline && error is MetadataRecoveryFailure
+                ? ' (${error.displayCode})'
+                : '';
+            setState(() {
+              _onlineReadFailed = isOnline;
+              _message = isOnline ? '${l[9]}$suffix' : l[13];
+            });
           }
         }
       });
@@ -326,8 +336,10 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l =
-        _text(context.select<AppState, String>((s) => s.settings.language));
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
+    final l = _text(language);
+    final recoveryText = metadataRecoveryText(language);
     return Scaffold(
       appBar: workbenchAppBar(
           context,
@@ -366,6 +378,7 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
                       _kind = value;
                       _draft.clear();
                       _message = '';
+                      _onlineReadFailed = false;
                     });
                   }
                 },
@@ -418,6 +431,27 @@ class _MetadataEditScreenState extends State<MetadataEditScreen> {
         ],
         if (_message.isNotEmpty)
           Semantics(liveRegion: true, child: Text(_message)),
+        if (_onlineReadFailed &&
+            _kind == MetadataEditKind.novelai &&
+            _mode == MetadataRecoveryMode.online &&
+            !_busy) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.tonal(
+              key: const ValueKey('metadata-edit-switch-offline'),
+              onPressed: !_prefsReady
+                  ? null
+                  : () async {
+                      await _setMode(MetadataRecoveryMode.offline, l);
+                      if (mounted && _files.isNotEmpty) {
+                        await _read(l);
+                      }
+                    },
+              child: Text(recoveryText.chooseOffline),
+            ),
+          ),
+        ],
       ])),
     );
   }

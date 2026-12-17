@@ -159,6 +159,14 @@ describe("metadata recovery mode UI handlers (hook harness, not GUI)", () => {
     expect(file.arrayBuffer).toHaveBeenCalledTimes(2); expect(reportSource()).toBe("offline-result");
   });
 
+  it("surfaces a safe HTTP status suffix on online failure without falling back offline", async () => {
+    harness.read.mockRejectedValueOnce(new Error("Official metadata asset download failed (HTTP 404)"));
+    importFile(fixtureFile("expired-dpl.png")); await settle();
+    const text = metadataRecoveryText("zh-CN");
+    expect(modeSelect().props.value).toBe("online");
+    expect(visibleText()).toContain(`${text.onlineFailed} (HTTP 404)`);
+  });
+
   it("new mode wins when a pending online result resolves later; no old snapshot reload", async () => {
     const online = deferred<Record<string, string>>();
     harness.read.mockImplementation((_buffer, mode) => mode === "online" ? online.promise : Promise.resolve({ Source: "offline-new" }));

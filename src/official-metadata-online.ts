@@ -51,7 +51,7 @@ async function downloadAsset(id: OfficialMetadataAssetId, signal?: AbortSignal):
   const timer = setTimeout(() => abort.abort(), OFFICIAL_METADATA_ASSET_TIMEOUT_MS);
   try {
     const response = await fetch(asset.url, { method: "GET", credentials: "omit", redirect: "error", signal: abort.signal });
-    if (!response.ok || !response.body) throw new Error("官方解析器资源下载失败：" + id);
+    if (!response.ok || !response.body) throw new Error(`官方解析器资源下载失败：${id} (HTTP ${response.status})`);
     const length = response.headers.get("Content-Length");
     if (length && Number(length) > OFFICIAL_METADATA_MAX_ASSET_BYTES) throw new Error("官方解析器资源超过安全大小：" + id);
     const reader = response.body.getReader(), chunks: Uint8Array[] = [];

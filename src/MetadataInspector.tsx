@@ -608,9 +608,11 @@ export default function MetadataInspector({ onBack }: { onBack: () => void }) {
       setReport(next);
       if (persist) void saveMetadataSnapshot(file).catch(() => undefined);
       return true;
-    } catch {
+    } catch (error) {
       if (revision === readRevisionRef.current && mode === recoveryModeRef.current) {
-        const message = mode === "online" ? recoveryText.onlineFailed : recoveryText.offlineFailed;
+        const httpMatch = error instanceof Error ? /\(HTTP (\d{3})\)/.exec(error.message) : null;
+        const base = mode === "online" ? recoveryText.onlineFailed : recoveryText.offlineFailed;
+        const message = mode === "online" && httpMatch ? `${base} (HTTP ${httpMatch[1]})` : base;
         setReadError(message);
         setToast(message);
       }

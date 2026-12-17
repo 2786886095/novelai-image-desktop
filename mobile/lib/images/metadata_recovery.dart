@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -15,12 +16,18 @@ enum MetadataRecoveryMode { online, offline }
 
 class MetadataRecoveryFailure implements Exception {
   final String code;
-  const MetadataRecoveryFailure(this.code);
+  final int? httpStatus;
+  const MetadataRecoveryFailure(this.code, {this.httpStatus});
+  String get displayCode =>
+      httpStatus == null ? code : '$code · HTTP $httpStatus';
   @override
-  String toString() => 'MetadataRecoveryFailure: $code';
+  String toString() => 'MetadataRecoveryFailure: $displayCode';
 }
 
 typedef OfficialMetadataAssetFetcher = Future<Uint8List> Function(String assetId);
+typedef OfficialMetadataHttpResponse = ({int statusCode, Uint8List bytes});
+typedef OfficialMetadataHttpGetter = Future<OfficialMetadataHttpResponse> Function(
+    Uri uri, int maxBytes, int revision);
 typedef OfficialMetadataSandbox = Future<Map<String, dynamic>> Function(
     Uint8List image, List<Map<String, String>> assets, String requestId);
 
@@ -38,8 +45,11 @@ class MetadataRecoveryReader {
   final OfficialMetadataSandbox? sandbox;
   final AppSettings Function()? settingsProvider;
   final Future<Directory?> Function()? cacheDirProvider;
+  final OfficialMetadataHttpGetter? httpGetForTesting;
+  final List<Duration> retryDelays;
   final Map<String, Uint8List> _cache = {};
   final Set<HttpClient> _clients = {};
+  final Set<Completer<void>> _cancelWaiters = {};
   int _revision = 0;
   String? _activeRequest;
 
@@ -48,18 +58,25 @@ class MetadataRecoveryReader {
     this.sandbox,
     this.settingsProvider,
     this.cacheDirProvider,
+    @visibleForTesting this.httpGetForTesting,
+    @visibleForTesting
+    this.retryDelays = const [
+      Duration(milliseconds: 350),
+      Duration(milliseconds: 800),
+    ],
   });
 
   @visibleForTesting
   static void clearSharedCacheForTesting() => _sharedCache.clear();
 
-  bool get _usePersistentCache => fetchAsset == null || cacheDirProvider != null;
+  bool get _usePersistentCache =>
+      (fetchAsset == null && httpGetForTesting == null) || cacheDirProvider != null;
 
   Future<Directory?> _resolveCacheDir() async {
     if (cacheDirProvider != null) {
       try { return await cacheDirProvider!(); } catch (_) { return null; }
     }
-    if (fetchAsset != null) return null;
+    if (fetchAsset != null || httpGetForTesting != null) return null;
     try {
       final support = await getApplicationSupportDirectory();
       return Directory('${support.path}${Platform.pathSeparator}official-metadata-cache');
@@ -113,8 +130,36 @@ class MetadataRecoveryReader {
     }
   }
 
+  void _wakeCancelWaiters() {
+    for (final waiter in _cancelWaiters.toList()) {
+      if (!waiter.isCompleted) waiter.complete();
+    }
+    _cancelWaiters.clear();
+  }
+
+  Future<void> _waitRetryDelay(Duration delay, int revision,
+      {bool Function()? aborted}) async {
+    _current(revision);
+    if (aborted?.call() == true) throw const MetadataRecoveryFailure('cancelled');
+    if (delay <= Duration.zero) return;
+    final waiter = Completer<void>();
+    _cancelWaiters.add(waiter);
+    final timer = Timer(delay, () {
+      if (!waiter.isCompleted) waiter.complete();
+    });
+    try {
+      await waiter.future;
+    } finally {
+      timer.cancel();
+      _cancelWaiters.remove(waiter);
+    }
+    _current(revision);
+    if (aborted?.call() == true) throw const MetadataRecoveryFailure('cancelled');
+  }
+
   Future<void> cancel() async {
     _revision++;
+    _wakeCancelWaiters();
     for (final client in _clients.toList()) { client.close(force: true); }
     _clients.clear();
     final id = _activeRequest;
@@ -172,9 +217,73 @@ class MetadataRecoveryReader {
     return client;
   }
 
+  static const _retryableHttpStatuses = <int>{429, 502, 503, 504};
+
+  Future<OfficialMetadataHttpResponse> _httpGetUri(
+      Uri uri, int maxBytes, int revision) async {
+    if (httpGetForTesting != null) {
+      return httpGetForTesting!(uri, maxBytes, revision);
+    }
+    final client = await _createClient(uri);
+    client.userAgent = 'Langbai-NovelAI-Studio-Mobile/$appVersion';
+    if (_revision != revision) {
+      client.close(force: true);
+      throw const MetadataRecoveryFailure('cancelled');
+    }
+    _clients.add(client);
+    try {
+      final request =
+          await client.getUrl(uri).timeout(const Duration(seconds: 15));
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.acceptHeader, 'application/octet-stream');
+      final response =
+          await request.close().timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        await response.drain<void>().catchError((Object _) {});
+        return (statusCode: response.statusCode, bytes: Uint8List(0));
+      }
+      if (response.contentLength > 2 * 1024 * 1024) {
+        throw const MetadataRecoveryFailure('asset_size_changed');
+      }
+      final out = BytesBuilder(copy: false);
+      await for (final chunk in response.timeout(const Duration(seconds: 15))) {
+        if (out.length + chunk.length > maxBytes) {
+          throw const MetadataRecoveryFailure('asset_size_changed');
+        }
+        out.add(chunk);
+      }
+      return (statusCode: 200, bytes: out.takeBytes());
+    } on MetadataRecoveryFailure {
+      rethrow;
+    } catch (_) {
+      throw const MetadataRecoveryFailure('asset_download_failed');
+    } finally {
+      _clients.remove(client);
+      client.close(force: true);
+    }
+  }
+
+  Future<OfficialMetadataHttpResponse> _fetchUriWithRetry(
+      Uri uri, int maxBytes, int revision, {bool Function()? aborted}) async {
+    for (var attempt = 0;; attempt++) {
+      _current(revision);
+      if (aborted?.call() == true) throw const MetadataRecoveryFailure('cancelled');
+      final result = await _httpGetUri(uri, maxBytes, revision);
+      _current(revision);
+      if (aborted?.call() == true) throw const MetadataRecoveryFailure('cancelled');
+      if (result.statusCode == 200 ||
+          !_retryableHttpStatuses.contains(result.statusCode) ||
+          attempt >= retryDelays.length) {
+        return result;
+      }
+      await _waitRetryDelay(retryDelays[attempt], revision, aborted: aborted);
+    }
+  }
+
   /// No redirects, cookies, authentication, arbitrary URI, request body or AI.
   /// Honors the app's configured NovelAI proxy (HTTP/SOCKS5/auto/direct).
-  Future<Uint8List> _download(String id, int revision) async {
+  Future<Uint8List> _download(String id, int revision,
+      {bool Function()? aborted}) async {
     final asset = assetFor(id);
     final uri = Uri.parse(asset.url);
     final query = uri.queryParameters;
@@ -185,52 +294,49 @@ class MetadataRecoveryReader {
         asset.bytes <= 0 || asset.bytes > 2 * 1024 * 1024) {
       throw const MetadataRecoveryFailure('invalid_asset_source');
     }
-    final client = await _createClient(uri);
-    if (_revision != revision) {
-      client.close(force: true);
-      throw const MetadataRecoveryFailure('cancelled');
+    var result = await _fetchUriWithRetry(uri, asset.bytes, revision, aborted: aborted);
+    if (result.statusCode == 404 && query.containsKey('dpl')) {
+      // If NovelAI retired the pinned ?dpl= skew-protection deployment while
+      // keeping the same content-hashed chunk file, retry the exact same
+      // fixed pathname without ?dpl=. Byte length and SHA-256 are still
+      // strictly enforced by _loadOneAsset before any code executes.
+      final unpinnedUri = Uri(scheme: uri.scheme, host: uri.host, path: uri.path);
+      result = await _fetchUriWithRetry(unpinnedUri, asset.bytes, revision, aborted: aborted);
     }
-    _clients.add(client);
-    try {
-      final request = await client.getUrl(uri).timeout(const Duration(seconds: 20));
-      request.followRedirects = false;
-      request.headers.set(HttpHeaders.acceptHeader, 'application/octet-stream');
-      final response = await request.close().timeout(const Duration(seconds: 20));
-      if (response.statusCode != 200) throw const MetadataRecoveryFailure('asset_http_failed');
-      if (response.contentLength > 2 * 1024 * 1024) throw const MetadataRecoveryFailure('asset_size_changed');
-      final out = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(const Duration(seconds: 20))) {
-        if (out.length + chunk.length > asset.bytes) throw const MetadataRecoveryFailure('asset_size_changed');
-        out.add(chunk);
-      }
-      return out.takeBytes();
-    } on MetadataRecoveryFailure { rethrow; }
-    catch (_) { throw const MetadataRecoveryFailure('asset_download_failed'); }
-    finally { _clients.remove(client); client.close(force: true); }
+    if (result.statusCode != 200) {
+      throw MetadataRecoveryFailure('asset_http_failed',
+          httpStatus: result.statusCode);
+    }
+    return result.bytes;
   }
 
   Future<Map<String, String>> _loadOneAsset(
-      OfficialMetadataAsset asset, int revision, Directory? cacheDir) async {
+      OfficialMetadataAsset asset, int revision, Directory? cacheDir,
+      {bool Function()? aborted}) async {
     _current(revision);
-    var bytes = _cache[asset.id] ?? (fetchAsset == null ? _sharedCache[asset.id] : null);
+    if (aborted?.call() == true) throw const MetadataRecoveryFailure('cancelled');
+    final useSharedCache = fetchAsset == null && httpGetForTesting == null;
+    var bytes = _cache[asset.id] ?? (useSharedCache ? _sharedCache[asset.id] : null);
     if (bytes == null && _usePersistentCache) {
       bytes = await _readDiskCache(cacheDir, asset);
       _current(revision);
       if (bytes != null) {
         _cache[asset.id] = bytes;
-        if (fetchAsset == null) _sharedCache[asset.id] = bytes;
+        if (useSharedCache) _sharedCache[asset.id] = bytes;
       }
     }
     if (bytes == null) {
-      bytes = await (fetchAsset == null ? _download(asset.id, revision) : fetchAsset!(asset.id))
-          .timeout(const Duration(seconds: 20), onTimeout: () => throw const MetadataRecoveryFailure('asset_timeout'));
+      bytes = await (fetchAsset == null
+              ? _download(asset.id, revision, aborted: aborted)
+              : fetchAsset!(asset.id))
+          .timeout(const Duration(seconds: 30), onTimeout: () => throw const MetadataRecoveryFailure('asset_timeout'));
       _current(revision);
       if (bytes.length != asset.bytes || sha256.convert(bytes).toString() != asset.sha256) {
         throw const MetadataRecoveryFailure('asset_integrity_changed');
       }
       bytes = Uint8List.fromList(bytes);
       _cache[asset.id] = bytes;
-      if (fetchAsset == null) _sharedCache[asset.id] = bytes;
+      if (useSharedCache) _sharedCache[asset.id] = bytes;
       if (_usePersistentCache) await _writeDiskCache(cacheDir, asset, bytes);
     }
     return {'id': asset.id, 'base64': base64Encode(bytes)};
@@ -257,11 +363,13 @@ class MetadataRecoveryReader {
         final idx = nextIndex++;
         if (idx >= remaining.length) return;
         try {
-          results[idx] = await _loadOneAsset(remaining[idx], revision, cacheDir);
+          results[idx] = await _loadOneAsset(remaining[idx], revision, cacheDir,
+              aborted: () => firstError != null);
         } catch (error, stack) {
           if (firstError == null) {
             firstError = error;
             firstStack = stack;
+            _wakeCancelWaiters();
             for (final client in _clients.toList()) {
               client.close(force: true);
             }

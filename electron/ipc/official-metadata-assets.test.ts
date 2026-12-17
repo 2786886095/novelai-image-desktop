@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { OFFICIAL_METADATA_ASSETS } from "../../shared/official-metadata-assets";
-import { createOfficialMetadataAssetDownloader } from "./official-metadata-assets";
+import { createOfficialMetadataAssetDownloader, fetchOfficialAssetWithResilience } from "./official-metadata-assets";
 
 describe("official metadata public-asset bridge", () => {
   it.each(["https://example.com/image.png", "../token", "", null, { image: "private" }])("rejects non-allowlisted input %j before requesting", async input => {
@@ -102,5 +102,51 @@ describe("official metadata public-asset bridge", () => {
     } finally {
       fs.rmSync(cacheDir, { recursive: true, force: true });
     }
+  });
+
+  it("includes the HTTP status code in non-200 download errors", async () => {
+    const asset = OFFICIAL_METADATA_ASSETS[0];
+    const request = vi.fn().mockResolvedValue(new Response("not found", { status: 404 }));
+    await expect(createOfficialMetadataAssetDownloader(request as typeof fetch)(asset.id))
+      .rejects.toThrow("Official metadata asset download failed (HTTP 404)");
+  });
+
+  it("retries transient 503/429 responses and succeeds without leaking image data", async () => {
+    const url = OFFICIAL_METADATA_ASSETS[0].url;
+    const baseFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("busy", { status: 429 }))
+      .mockResolvedValueOnce(new Response("gateway", { status: 503 }))
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+    const response = await fetchOfficialAssetWithResilience(baseFetch, url, { method: "GET" }, [0, 0]);
+    expect(response.status).toBe(200);
+    expect(baseFetch).toHaveBeenCalledTimes(3);
+    expect(baseFetch.mock.calls.map((call) => call[0])).toEqual([url, url, url]);
+  });
+
+  it("falls back to the exact same unpinned pathname when a ?dpl= chunk returns 404", async () => {
+    const assetWithDpl = OFFICIAL_METADATA_ASSETS.find((item) => item.url.includes("?dpl="))!;
+    const unpinnedUrl = new URL(assetWithDpl.url);
+    const expectedUnpinned = `${unpinnedUrl.origin}${unpinnedUrl.pathname}`;
+    const baseFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("missing deployment", { status: 404 }))
+      .mockResolvedValueOnce(new Response("ok", { status: 200 }));
+    const response = await fetchOfficialAssetWithResilience(baseFetch, assetWithDpl.url, { method: "GET" }, [0]);
+    expect(response.status).toBe(200);
+    expect(baseFetch.mock.calls.map((call) => call[0])).toEqual([assetWithDpl.url, expectedUnpinned]);
+  });
+
+  it("aborts during transient retry backoff when the caller cancels", async () => {
+    const controller = new AbortController();
+    const baseFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response("busy", { status: 503 }));
+    const pending = fetchOfficialAssetWithResilience(
+      baseFetch,
+      OFFICIAL_METADATA_ASSETS[0].url,
+      { method: "GET", signal: controller.signal },
+      [5000],
+    );
+    await Promise.resolve();
+    controller.abort(new DOMException("cancelled", "AbortError"));
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(baseFetch).toHaveBeenCalledTimes(1);
   });
 });

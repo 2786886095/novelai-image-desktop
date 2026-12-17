@@ -68,12 +68,71 @@ function toAbortError(signal?: AbortSignal): Error {
   return new DOMException("Official parser download cancelled", "AbortError");
 }
 
+const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+const DEFAULT_RETRY_DELAYS_MS = [350, 800];
+
+function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(toAbortError(signal));
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(toAbortError(signal));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Bounded retry for transient 429/5xx statuses and same-path ?dpl= expiry
+ * fallback (404 -> exact same https://novelai.net/_next/static/... pathname
+ * without ?dpl=). Caller still enforces exact byte length and SHA-256.
+ */
+export async function fetchOfficialAssetWithResilience(
+  baseFetch: typeof fetch,
+  urlString: string,
+  init?: RequestInit,
+  retryDelaysMs: readonly number[] = DEFAULT_RETRY_DELAYS_MS,
+): Promise<Response> {
+  const signal = init?.signal ?? undefined;
+  const fetchWithRetries = async (targetUrl: string): Promise<Response> => {
+    for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) throw toAbortError(signal);
+      const response = await baseFetch(targetUrl, init);
+      if (response.status === 200 || !RETRYABLE_HTTP_STATUSES.has(response.status) || attempt >= retryDelaysMs.length) {
+        return response;
+      }
+      await response.body?.cancel().catch(() => undefined);
+      await waitAbortable(retryDelaysMs[attempt], signal);
+    }
+  };
+  const primary = await fetchWithRetries(urlString);
+  if (primary.status === 404) {
+    const parsed = new URL(urlString);
+    if (
+      parsed.protocol === "https:" &&
+      parsed.hostname === "novelai.net" &&
+      parsed.pathname.startsWith("/_next/static/") &&
+      parsed.searchParams.has("dpl")
+    ) {
+      await primary.body?.cancel().catch(() => undefined);
+      const unpinnedUrl = `https://novelai.net${parsed.pathname}`;
+      return fetchWithRetries(unpinnedUrl);
+    }
+  }
+  return primary;
+}
+
 /**
  * Proxy-aware HTTPS GET for fixed public NovelAI parser assets.
  * Honors app manual HTTP/SOCKS5 proxy, Electron system/PAC proxy, or direct/TUN,
  * while strictly sending no cookies, credentials, body, or redirects.
  */
-async function proxiedOfficialAssetFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+async function singleProxiedOfficialAssetFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const urlString = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   const signal = init?.signal ?? undefined;
   if (signal?.aborted) throw toAbortError(signal);
@@ -102,7 +161,11 @@ async function proxiedOfficialAssetFetch(input: string | URL | Request, init?: R
         path: `${parsed.pathname}${parsed.search}`,
         method: "GET",
         agent,
-        headers: { Accept: "application/octet-stream", "Accept-Encoding": "identity" },
+        headers: {
+          Accept: "application/octet-stream",
+          "Accept-Encoding": "identity",
+          "User-Agent": "Langbai-NovelAI-Studio-Desktop",
+        },
       },
       (res) => {
         if (onReqAbort) signal?.removeEventListener("abort", onReqAbort);
@@ -178,6 +241,11 @@ async function proxiedOfficialAssetFetch(input: string | URL | Request, init?: R
   });
 }
 
+async function proxiedOfficialAssetFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const urlString = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  return fetchOfficialAssetWithResilience(singleProxiedOfficialAssetFetch, urlString, init);
+}
+
 export interface OfficialMetadataAssetDownloaderOptions {
   cacheDir?: string | null;
 }
@@ -217,7 +285,9 @@ export function createOfficialMetadataAssetDownloader(
             method: "GET", credentials: "omit", redirect: "error", cache: "no-store",
             headers: { Accept: "application/octet-stream" }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
           });
-          if (response.status !== 200 || !response.body) throw new Error("Official metadata asset download failed");
+          if (response.status !== 200 || !response.body) {
+            throw new Error(`Official metadata asset download failed (HTTP ${response.status})`);
+          }
           const declared = response.headers.get("content-length");
           if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_ASSET_BYTES)) throw new Error("Official metadata asset response is too large");
           const reader = response.body.getReader();

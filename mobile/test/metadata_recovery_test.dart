@@ -102,6 +102,78 @@ void main() {
       expect(text.onlineInfo, contains('PNG')); expect(text.onlineInfo, contains('WebP'));
       expect(text.onlineInfo, contains('JPEG')); expect(text.onlineFailure, isNotEmpty);
       expect(text.offlineInfo, contains('Anlas'));
+      expect(text.chooseOffline, isNotEmpty);
     }
+  });
+  test('online download retries transient 503 and still enforces pinned SHA-256', () async {
+    final requested = <Uri>[];
+    var calls = 0;
+    final reader = MetadataRecoveryReader(
+      retryDelays: const [Duration.zero, Duration.zero],
+      httpGetForTesting: (uri, maxBytes, revision) async {
+        requested.add(uri);
+        calls++;
+        if (calls == 1) return (statusCode: 503, bytes: Uint8List(0));
+        return (statusCode: 200, bytes: Uint8List(maxBytes));
+      },
+    );
+    await expectLater(reader.read(fixture('png-text-plus-stealth.png')),
+        throwsA(failure('asset_integrity_changed')));
+    expect(requested.length, greaterThanOrEqualTo(2));
+    expect(requested[0], requested[1]);
+  });
+  test('online download falls back on 404 from ?dpl= to exact same unpinned pathname and verifies SHA-256', () async {
+    final asset = officialMetadataAssets.firstWhere((a) => a.url.contains('?dpl='));
+    final requested = <Uri>[];
+    final reader = MetadataRecoveryReader(
+      retryDelays: const [Duration.zero],
+      httpGetForTesting: (uri, maxBytes, revision) async {
+        requested.add(uri);
+        if (uri.queryParameters.containsKey('dpl')) {
+          return (statusCode: 404, bytes: Uint8List(0));
+        }
+        return (statusCode: 200, bytes: Uint8List(maxBytes));
+      },
+    );
+    await expectLater(reader.read(fixture('png-text-plus-stealth.png')),
+        throwsA(failure('asset_integrity_changed')));
+    final expectedPinned = Uri.parse(asset.url);
+    final expectedUnpinned =
+        Uri(scheme: expectedPinned.scheme, host: expectedPinned.host, path: expectedPinned.path);
+    expect(requested, containsAllInOrder([expectedPinned, expectedUnpinned]));
+  });
+  test('non-retryable HTTP failure surfaces status code in MetadataRecoveryFailure', () async {
+    final reader = MetadataRecoveryReader(
+      retryDelays: const [Duration.zero],
+      httpGetForTesting: (uri, maxBytes, revision) async =>
+          (statusCode: 403, bytes: Uint8List(0)),
+    );
+    await expectLater(
+      reader.read(fixture('png-text-plus-stealth.png')),
+      throwsA(
+        isA<MetadataRecoveryFailure>()
+            .having((e) => e.code, 'code', 'asset_http_failed')
+            .having((e) => e.httpStatus, 'httpStatus', 403)
+            .having((e) => e.displayCode, 'displayCode', 'asset_http_failed · HTTP 403'),
+      ),
+    );
+  });
+  test('cancelling during transient retry backoff aborts without a second attempt', () async {
+    final firstDone = Completer<void>();
+    var calls = 0;
+    final reader = MetadataRecoveryReader(
+      retryDelays: const [Duration(seconds: 5)],
+      httpGetForTesting: (uri, maxBytes, revision) async {
+        calls++;
+        if (!firstDone.isCompleted) firstDone.complete();
+        return (statusCode: 503, bytes: Uint8List(0));
+      },
+    );
+    final pending = reader.read(fixture('png-text-plus-stealth.png'));
+    final cancelled = expectLater(pending, throwsA(failure('cancelled')));
+    await firstDone.future;
+    await reader.cancel();
+    await cancelled;
+    expect(calls, 1);
   });
 }
