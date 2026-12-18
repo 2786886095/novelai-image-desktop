@@ -18,8 +18,8 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Major mobile responsiveness optimization**: removed UI-thread batch file existence scans and eager full-history image lists on Generate, switched previews and favorites lightboxes to lazy builders, cached O(N) daily gallery grouping, narrowed high-frequency listeners with `context.select`, debounced slider persistence, throttled streaming previews, moved offline tag GBK/CSV decoding off the UI thread, and added `cacheWidth` thumbnail decoding across grids.
-- **Fixed Android boot OOM "factory reset" look and encrypted backup UX**: added `StudioApplication` to run constant-memory streaming SAX offload (with XML 1.0 illegal-character sanitization) before any plugin loads; surfaced a five-language read-only boot recovery banner with write guards so failed reads never overwrite existing data; enabled low-memory mobile backups by default and clarified the encrypted backup password dialog (minimum 12 characters, no need to fill 128).
+- **Choose from history for Positive Prompt Preset reference images**: added the same five-language "Choose from history" picker as Style Presets to both desktop and mobile Positive Prompt Presets so you can attach generated history images directly without exporting or browsing local folders.
+- **Includes recent mobile performance & storage recovery fixes**: retains lazy preview builders, O(N) daily gallery caching, off-main-thread tag decoding, thumbnail `cacheWidth` scaling, and Android boot OOM streaming offload with read-only data protection.
 
 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

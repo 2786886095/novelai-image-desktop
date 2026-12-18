@@ -15290,9 +15290,25 @@ html.motion-reduced .random-custom-tag-random-range input[type="number"] { trans
   transition: border-color .14s var(--ease-out), background .14s var(--ease-out);
 }
 .positive-preset-images.dragging { border-color: var(--accent); background: var(--accent-soft); }
-.positive-preset-images > header { grid-column: 1 / -1; }
+.positive-preset-images > header { grid-column: 1 / -1; flex-wrap: wrap; }
 .positive-preset-images > header > div { display: flex; align-items: baseline; gap: 8px; }
+.positive-preset-images > header > .positive-preset-image-actions { align-items: center; gap: 6px; flex-wrap: wrap; }
 .positive-preset-images > header small { color: var(--text-muted); font-size: 11px; }
+.positive-preset-history-picker { grid-column: 1 / -1; min-width: 0; }
+.positive-preset-history-picker > section { display: grid; gap: 10px; }
+.positive-preset-history-picker > section > div:first-child { justify-content: space-between; }
+.positive-preset-history-picker > section > div > button[aria-label] {
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  cursor: pointer;
+  transition: border-color .12s var(--ease-out);
+}
+.positive-preset-history-picker > section > div > button[aria-label]:hover,
+.positive-preset-history-picker > section > div > button[aria-label]:focus-visible {
+  border-color: var(--accent);
+}
 .positive-preset-large-preview,
 .positive-preset-image-empty {
   position: relative;

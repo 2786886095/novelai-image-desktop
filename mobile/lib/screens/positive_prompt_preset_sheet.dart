@@ -28,6 +28,8 @@ typedef _PresetText = ({
   String images,
   String imageHint,
   String addImages,
+  String chooseFromHistory,
+  String historyEmpty,
   String edit,
   String delete,
   String save,
@@ -59,6 +61,8 @@ _PresetText _textFor(String language) {
         images: '參考查看圖',
         imageHint: '最多 3 張；只供辨認和對照，不會加入生成參數。',
         addImages: '加入圖片',
+        chooseFromHistory: '從歷史記錄選擇',
+        historyEmpty: '尚無歷史記錄圖片',
         edit: '編輯',
         delete: '刪除',
         save: '儲存',
@@ -89,6 +93,8 @@ _PresetText _textFor(String language) {
         imageHint:
             'Up to 3. Images are for visual reference only and never enter generation parameters.',
         addImages: 'Add images',
+        chooseFromHistory: 'Choose from history',
+        historyEmpty: 'No history images yet',
         edit: 'Edit',
         delete: 'Delete',
         save: 'Save',
@@ -117,6 +123,8 @@ _PresetText _textFor(String language) {
         images: '参照画像',
         imageHint: '最大3枚。確認用のみで生成パラメータには追加されません。',
         addImages: '画像を追加',
+        chooseFromHistory: '履歴から選択',
+        historyEmpty: '履歴画像がまだありません',
         edit: '編集',
         delete: '削除',
         save: '保存',
@@ -145,6 +153,8 @@ _PresetText _textFor(String language) {
         images: '참고 이미지',
         imageHint: '최대 3장. 확인용이며 생성 매개변수에는 추가되지 않습니다.',
         addImages: '이미지 추가',
+        chooseFromHistory: '기록에서 선택',
+        historyEmpty: '기록 이미지가 아직 없습니다',
         edit: '편집',
         delete: '삭제',
         save: '저장',
@@ -173,6 +183,8 @@ _PresetText _textFor(String language) {
         images: '参考查看图',
         imageHint: '最多 3 张；只用于辨认和对照，不会加入生成参数。',
         addImages: '添加图片',
+        chooseFromHistory: '从历史记录选择',
+        historyEmpty: '暂无历史记录图片',
         edit: '编辑',
         delete: '删除',
         save: '保存',
@@ -208,7 +220,9 @@ class PositivePromptPresetButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = _textFor(context.watch<AppState>().settings.language);
+    final text = _textFor(
+      context.select<AppState, String>((s) => s.settings.language),
+    );
     return OutlinedButton.icon(
       onPressed: () => showPositivePromptPresetSheet(
         context,
@@ -426,18 +440,95 @@ class _PositivePromptPresetSheetState
     final picked = await ImagePicker().pickMultiImage(imageQuality: 100);
     if (picked.isEmpty) return;
     setState(() => _busy = true);
-    final imported = await state.importPositivePromptPresetImages(
-      preset: preset,
-      sources: picked
-          .take(available)
-          .map((item) => (path: item.path, name: item.name))
-          .toList(),
+    try {
+      final imported = await state.importPositivePromptPresetImages(
+        preset: preset,
+        sources: picked
+            .take(available)
+            .map((item) => (path: item.path, name: item.name))
+            .toList(),
+      );
+      if (!mounted) return;
+      setState(() {
+        if (imported.isNotEmpty) _activeImageId = imported.first.id;
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _chooseHistoryImage(
+    AppState state,
+    PositivePromptPreset preset,
+    _PresetText text,
+  ) async {
+    final available =
+        positivePromptPresetImageLimit - preset.previewImages.length;
+    if (available <= 0) return;
+    final selected = await showDialog<HistoryItem>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(text.chooseFromHistory),
+        content: SizedBox(
+          width: 480,
+          height: 400,
+          child: state.history.isEmpty
+              ? Center(child: Text(text.historyEmpty))
+              : GridView.builder(
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 140,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemCount: state.history.length,
+                  itemBuilder: (context, index) {
+                    final item = state.history[index];
+                    return InkWell(
+                      onTap: () => Navigator.pop(dialogContext, item),
+                      child: imageFile(
+                        File(item.filePath),
+                        fit: BoxFit.contain,
+                        cacheWidth: 320,
+                        filterQuality: FilterQuality.low,
+                        errorBuilder: (_, __, ___) =>
+                            const Icon(Icons.broken_image_outlined),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(text.cancel),
+          ),
+        ],
+      ),
     );
-    if (!mounted) return;
-    setState(() {
-      if (imported.isNotEmpty) _activeImageId = imported.first.id;
-      _busy = false;
-    });
+    if (selected == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final imported = await state.importPositivePromptPresetImages(
+        preset: preset,
+        sources: [(path: selected.filePath, name: selected.id)],
+      );
+      if (!mounted) return;
+      setState(() {
+        if (imported.isNotEmpty) _activeImageId = imported.first.id;
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   void _showImage(PositivePromptPreset preset, StylePromptPreviewImage image) {
@@ -563,17 +654,31 @@ class _PositivePromptPresetSheetState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(text.imageHint, style: Theme.of(context).textTheme.bodySmall),
-          Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: OutlinedButton.icon(
-              onPressed:
-                  _busy || images.length >= positivePromptPresetImageLimit
-                      ? null
-                      : () => _importImages(state, preset),
-              icon: const Icon(Icons.add_photo_alternate_outlined),
-              label: Text(
-                  '${text.addImages} ${images.length}/$positivePromptPresetImageLimit'),
-            ),
+          const SizedBox(height: 6),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              TextButton.icon(
+                key: const ValueKey('positive-preset-choose-history-image'),
+                onPressed:
+                    _busy || images.length >= positivePromptPresetImageLimit
+                        ? null
+                        : () => _chooseHistoryImage(state, preset, text),
+                icon: const Icon(Icons.history),
+                label: Text(text.chooseFromHistory),
+              ),
+              OutlinedButton.icon(
+                onPressed:
+                    _busy || images.length >= positivePromptPresetImageLimit
+                        ? null
+                        : () => _importImages(state, preset),
+                icon: const Icon(Icons.add_photo_alternate_outlined),
+                label: Text(
+                    '${text.addImages} ${images.length}/$positivePromptPresetImageLimit'),
+              ),
+            ],
           ),
           if (active != null) ...[
             const SizedBox(height: 8),

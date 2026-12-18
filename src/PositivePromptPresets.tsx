@@ -11,6 +11,7 @@ import {
 } from "react";
 import clsx from "clsx";
 import { PreviewImageViewer } from "./components/PreviewImageViewer";
+import { HistoryImagePicker, historyPickerText } from "./components/HistoryImagePicker";
 import { AppPortal, Button } from "./components/ui";
 import { confirmAction } from "./components/confirm";
 import { Icon } from "./components/icons";
@@ -167,6 +168,7 @@ export function PositivePromptPresetControl({
   const [status, setStatus] = useState("");
   const [dragging, setDragging] = useState(false);
   const [activeImageId, setActiveImageId] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [lightbox, setLightbox] = useState<StylePromptPreviewImage | null>(null);
   const [imageAspectRatios, setImageAspectRatios] = useState<Record<string, number>>({});
   const [hoverPreview, setHoverPreview] = useState<{
@@ -217,6 +219,7 @@ export function PositivePromptPresetControl({
 
   useEffect(() => {
     setActiveImageId(selectedImages[0]?.id ?? "");
+    setHistoryOpen(false);
   }, [selected?.id]);
 
   useEffect(() => {
@@ -239,14 +242,16 @@ export function PositivePromptPresetControl({
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (lightbox) setLightbox(null);
+      else if (historyOpen) setHistoryOpen(false);
       else if (editingId !== null) setEditingId(null);
       else setOpen(false);
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [editingId, lightbox, open]);
+  }, [editingId, historyOpen, lightbox, open]);
 
   function startCreate(useCurrent: boolean) {
+    setHistoryOpen(false);
     setEditingId("");
     setDraftCaptions(useCurrent && character ? normalizeCharacterCaptions([{...character,prompt:value}]).map(({id:_,...c})=>c) : []);
     setDraftPrompt(useCurrent ? value : "");
@@ -257,6 +262,7 @@ export function PositivePromptPresetControl({
   }
 
   function startEdit(preset: PositivePromptPreset) {
+    setHistoryOpen(false);
     setEditingId(preset.id);
     setDraftName(preset.name);
     setDraftPrompt(preset.prompt);
@@ -307,6 +313,7 @@ export function PositivePromptPresetControl({
       await persist(next);
       setSelectedId(id);
       setEditingId(null);
+      setHistoryOpen(false);
       setStatus(text.saved);
       setToast(text.saved);
     } finally {
@@ -364,6 +371,8 @@ export function PositivePromptPresetControl({
       await updateImages(preset, [...current, ...imported]);
       setActiveImageId(imported[0].id);
       setStatus(formatText(text.imageCount, { count: current.length + imported.length }));
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }
@@ -434,6 +443,8 @@ export function PositivePromptPresetControl({
     setHoverPreview({ presetId: preset.id, left, top });
   }
 
+  const showHistoryPicker =
+    historyOpen && selectedImages.length < POSITIVE_PROMPT_PRESET_IMAGE_LIMIT;
   const imagePanel = selected ? (
     <section
       className={clsx("positive-preset-images", dragging && "dragging")}
@@ -456,14 +467,30 @@ export function PositivePromptPresetControl({
     >
       <header>
         <div><strong>{text.images}</strong><small>{formatText(text.imageCount, { count: selectedImages.length })}</small></div>
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={busy || selectedImages.length >= POSITIVE_PROMPT_PRESET_IMAGE_LIMIT}
-          onClick={() => void importImages(selected)}
-        ><Icon name="plus" />{text.addImages}</Button>
+        <div className="positive-preset-image-actions">
+          <Button
+            type="button"
+            variant="secondary"
+            aria-pressed={showHistoryPicker}
+            disabled={busy || selectedImages.length >= POSITIVE_PROMPT_PRESET_IMAGE_LIMIT}
+            onClick={() => setHistoryOpen((current) => !current)}
+          ><Icon name="history" />{historyPickerText(language)[0]}</Button>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy || selectedImages.length >= POSITIVE_PROMPT_PRESET_IMAGE_LIMIT}
+            onClick={() => void importImages(selected)}
+          ><Icon name="plus" />{text.addImages}</Button>
+        </div>
       </header>
-      {activeImage ? (
+      {showHistoryPicker ? (
+        <div className="positive-preset-history-picker">
+          <HistoryImagePicker
+            onChoose={(paths) => void importImages(selected, paths)}
+            onClose={() => setHistoryOpen(false)}
+          />
+        </div>
+      ) : activeImage ? (
         <button
           type="button"
           className={clsx("positive-preset-large-preview", `is-${activeImageShape}`)}
@@ -489,7 +516,7 @@ export function PositivePromptPresetControl({
           <span>{text.dropImages}</span>
         </button>
       )}
-      {selectedImages.length > 0 && <div className="positive-preset-thumbnails">
+      {!showHistoryPicker && selectedImages.length > 0 && <div className="positive-preset-thumbnails">
         {selectedImages.map((image) => (
           <article key={image.id} className={clsx(image.id === activeImage?.id && "active")}>
             <button
@@ -523,6 +550,7 @@ export function PositivePromptPresetControl({
       onClick={() => {
         setOpen(true);
         setEditingId(null);
+        setHistoryOpen(false);
         setHoverPreview(null);
         setStatus("");
       }}
