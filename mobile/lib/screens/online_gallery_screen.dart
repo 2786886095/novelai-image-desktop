@@ -521,16 +521,20 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   }
 
   Future<void> _restoreArtistRankingPageSize() async {
-    final preferences = await SharedPreferences.getInstance();
-    final saved = preferences.getInt(_artistRankingPageSizeKey);
-    if (!mounted || !_artistRankingPageSizes.contains(saved)) return;
-    setState(() => artistRankingPageSize = saved!);
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final saved = preferences.getInt(_artistRankingPageSizeKey);
+      if (!mounted || !_artistRankingPageSizes.contains(saved)) return;
+      setState(() => artistRankingPageSize = saved!);
+    } catch (_) {}
   }
 
   Future<void> _setArtistRankingPageSize(int value) async {
     if (!_artistRankingPageSizes.contains(value)) return;
-    await SharedPreferences.getInstance().then(
-        (preferences) => preferences.setInt(_artistRankingPageSizeKey, value));
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setInt(_artistRankingPageSizeKey, value);
+    } catch (_) {}
     if (!mounted) return;
     await _loadArtistRanking(page: 1, pageSize: value);
   }
@@ -1496,7 +1500,8 @@ class _GalleryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     final coverAspectRatio = item.cover.width > 0 && item.cover.height > 0
         ? item.cover.width / item.cover.height
         : 4 / 3;
@@ -1525,6 +1530,7 @@ class _GalleryCard extends StatelessWidget {
                             url: item.cover.previewUrl,
                             source: item.source,
                             fit: BoxFit.contain,
+                            cacheWidth: 480,
                           ),
                           PositionedDirectional(
                             top: 7,
@@ -1590,11 +1596,13 @@ class _NetworkGalleryImage extends StatelessWidget {
   final String url;
   final OnlineGallerySource source;
   final BoxFit fit;
+  final int? cacheWidth;
 
   const _NetworkGalleryImage({
     required this.url,
     required this.source,
     required this.fit,
+    this.cacheWidth,
   });
 
   @override
@@ -1606,6 +1614,8 @@ class _NetworkGalleryImage extends StatelessWidget {
     return Image.network(
       url,
       fit: fit,
+      cacheWidth: cacheWidth,
+      filterQuality: cacheWidth != null ? FilterQuality.low : FilterQuality.medium,
       headers: {
         'Referer': '${source.siteUrl}/',
         'User-Agent': 'Langbai-NovelAI-Studio-Mobile'
@@ -2079,8 +2089,10 @@ class _DetailInfo extends StatelessWidget {
                   .map((tag) => InputChip(
                         label: Text(
                             item.source == OnlineGallerySource.tagsGallery
-                                ? localizedGalleryTag(tag,
-                                    context.watch<AppState>().settings.language)
+                                ? localizedGalleryTag(
+                                    tag,
+                                    context.select<AppState, String>(
+                                        (s) => s.settings.language))
                                 : tag.replaceAll('_', ' ')),
                         onPressed: () => onCopy(tag, text),
                       ))

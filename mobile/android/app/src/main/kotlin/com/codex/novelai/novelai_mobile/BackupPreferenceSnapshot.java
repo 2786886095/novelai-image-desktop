@@ -44,6 +44,30 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
         long bytes = selected.length(), modified = selected.lastModified();
         if (!selected.isFile() || bytes <= 0 || bytes > MAX_SOURCE)
             throw new IOException("Legacy preferences source unavailable or too large");
+        try {
+            parseIntoStage(selected, privateKvDir, stage, false);
+        } catch (SAXParseException | NulByteInPreferencesException parseError) {
+            clearStage(stage);
+            parseIntoStage(selected, privateKvDir, stage, true);
+        }
+        if (!source(root).equals(selected) || selected.length() != bytes
+            || selected.lastModified() != modified) {
+            throw new IOException("Legacy preferences changed while reading");
+        }
+    }
+
+    private static void clearStage(File stage) throws IOException {
+        File[] files = stage.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isFile() && !f.delete()) {
+                throw new IOException("Unable to clear temporary snapshot stage");
+            }
+        }
+    }
+
+    private static void parseIntoStage(File selected, File privateKvDir, File stage, boolean sanitizeXml10)
+            throws Exception {
         XMLReader reader = SAXParserFactory.newInstance().newSAXParser().getXMLReader();
         // SharedPreferences XML never needs declarations beyond <?xml ...?>.
         // The input guard rejects all <! constructs before the parser sees
@@ -51,8 +75,11 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
         reader.setEntityResolver((publicId, systemId) -> {
             throw new SAXException("Unexpected external entity");
         });
-        try (InputStream input = new GuardedInput(
-                 new BufferedInputStream(new FileInputStream(selected), 65536));
+        try (InputStream raw = new BufferedInputStream(new FileInputStream(selected), 65536);
+             InputStream sanitized = sanitizeXml10
+                 ? new LegacyPreferenceOffloader.Xml10SanitizingInputStream(raw)
+                 : raw;
+             InputStream input = new GuardedInput(sanitized);
              Writer index = writer(new File(stage, "index.tsv"))) {
             BackupPreferenceSnapshot handler = new BackupPreferenceSnapshot(stage, privateKvDir, index);
             reader.setContentHandler(handler);
@@ -64,10 +91,6 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
             } finally {
                 if (handler.value != null) handler.value.close();
             }
-        }
-        if (!source(root).equals(selected) || selected.length() != bytes
-            || selected.lastModified() != modified) {
-            throw new IOException("Legacy preferences changed while reading");
         }
     }
 
@@ -109,7 +132,7 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
             try { value = writer(file); }
             catch (IOException e) { throw new SAXException(e); }
         } else if (!("int".equals(type) || "long".equals(type)
-            || "float".equals(type) || "boolean".equals(type))) {
+            || "float".equals(type) || "double".equals(type) || "boolean".equals(type))) {
             type = "unsupported";
         }
     }
@@ -200,13 +223,21 @@ public final class BackupPreferenceSnapshot extends DefaultHandler {
         }
     }
 
+    private static final class NulByteInPreferencesException extends IOException {
+        NulByteInPreferencesException() {
+            super("Unexpected NUL byte in preferences");
+        }
+    }
+
     private static final class GuardedInput extends FilterInputStream {
         private int previous = -1;
         private long bytes;
         GuardedInput(InputStream in) { super(in); }
         private void accept(int b) throws IOException {
-            if (++bytes > MAX_SOURCE || b == 0 || (previous == '<' && b == '!'))
+            if (++bytes > MAX_SOURCE || (previous == '<' && b == '!'))
                 throw new IOException("Unexpected markup or non-UTF-8 preferences");
+            if (b == 0)
+                throw new NulByteInPreferencesException();
             previous = b;
         }
         @Override public int read() throws IOException {

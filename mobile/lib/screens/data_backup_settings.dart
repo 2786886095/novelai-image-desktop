@@ -1,6 +1,7 @@
 import '../i18n/artist_pool_text.dart';
 import '../ui/global_typography.dart';
 import '../ui/studio_dropdown.dart';
+import 'dart:convert';
 import 'dart:io';
 
 import '../services/segmented_preference_archive.dart';
@@ -511,53 +512,23 @@ class _DataBackupSettingsPanelState extends State<DataBackupSettingsPanel>
 
   Future<void> _segmentedExport(Map<String, String> text) async {
     if (!mounted) return;
-    final locale = normalizeAppLocaleCode(context.read<AppState>().settings.language);
+    final language = context.read<AppState>().settings.language;
+    final locale = normalizeAppLocaleCode(language);
     final zh = locale == 'zh-CN';
     final tw = locale == 'zh-TW';
     String tr(String simplified, String traditional, String english) =>
         zh ? simplified : tw ? traditional : english;
-    var first = '', second = '';
-    final password = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          title: Text(tr('仅保全旧偏好文件', '僅保全舊偏好檔',
-              'Legacy preferences rescue only')),
-          content: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(tr(
-                  '将加密导出本机旧版设置与记录文件，不包含原图或其他独立文件。救援包不是常规备份，不会覆盖任何原数据。请妥善保存密码。',
-                  '將加密匯出本機舊版設定與記錄檔，不包含原圖或其他獨立檔案。救援包不是一般備份，不會覆蓋任何原始資料。請妥善保存密碼。',
-                  'Encrypt and export legacy preferences only, not image originals or separate files. This rescue archive is not a normal backup and never replaces your data. Keep the password.')),
-              TextField(
-                obscureText: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                maxLength: 128,
-                onChanged: (value) => update(() => first = value),
-                decoration: InputDecoration(labelText: tr('密码（至少 12 个字符）',
-                    '密碼（至少 12 個字元）', 'Password (at least 12 characters)')),
-              ),
-              TextField(
-                obscureText: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                maxLength: 128,
-                onChanged: (value) => update(() => second = value),
-                decoration: InputDecoration(labelText: tr('确认密码', '確認密碼', 'Confirm password')),
-              ),
-            ]),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(text['cancel']!)),
-            FilledButton(
-              onPressed: first.runes.length < 12 || first != second
-                  ? null : () => Navigator.pop(dialogContext, first),
-              child: Text(tr('加密导出', '加密匯出', 'Export encrypted')),
-            ),
-          ],
-        ),
-      ),
+    final password = await showEncryptedBackupPasswordDialog(
+      context,
+      language: language,
+      title: tr('仅保全旧偏好文件', '僅保全舊偏好檔', 'Legacy preferences rescue only'),
+      description: tr(
+          '将加密导出本机旧版设置与记录文件，不包含原图或其他独立文件。救援包不是常规备份，不会覆盖任何原数据。请妥善保存密码。',
+          '將加密匯出本機舊版設定與記錄檔，不包含原圖或其他獨立檔案。救援包不是一般備份，不會覆蓋任何原始資料。請妥善保存密碼。',
+          'Encrypt and export legacy preferences only, not image originals or separate files. This rescue archive is not a normal backup and never replaces your data. Keep the password.'),
+      requireConfirmation: true,
+      confirmLabel: tr('加密导出', '加密匯出', 'Export encrypted'),
+      cancelLabel: text['cancel']!,
     );
     if (password == null || !mounted) return;
     try {
@@ -581,34 +552,25 @@ class _DataBackupSettingsPanelState extends State<DataBackupSettingsPanel>
     return locale == 'zh-CN' ? zh : locale == 'zh-TW' ? tw : en;
   }
 
-  Future<String?> _fullBackupPassword({required bool forExport}) async {
-    var password = '', repeat = '';
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(builder: (context, update) {
-        final label = _segmentText('备份密码', '備份密碼', 'Backup password');
-        final accept = password.runes.length >= 12 && (!forExport || repeat == password);
-        return AlertDialog(
-          title: Text(forExport
-              ? _segmentText('加密分段备份', '加密分段備份', 'Encrypted segmented backup')
-              : _segmentText('解锁分段备份', '解鎖分段備份', 'Unlock segmented backup')),
-          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (forExport) Text(_segmentText('包含所选类别及普通备份支持的文件，可用原密码在本页导入。', '包含所選類別及一般備份支援的檔案，可用原密碼在本頁匯入。', 'Contains the selected categories and their supported files. Use the same password to import here.')),
-            TextField(obscureText: true, autocorrect: false, enableSuggestions: false,
-              maxLength: 128, decoration: InputDecoration(labelText: label),
-              onChanged: (value) => update(() => password = value)),
-            if (forExport) TextField(obscureText: true, autocorrect: false, enableSuggestions: false,
-              maxLength: 128, decoration: InputDecoration(labelText: _segmentText('确认密码', '確認密碼', 'Confirm password')),
-              onChanged: (value) => update(() => repeat = value)),
-          ])),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext),
-              child: Text(_segmentText('取消', '取消', 'Cancel'))),
-            FilledButton(onPressed: accept ? () => Navigator.pop(dialogContext, password) : null,
-              child: Text(forExport ? _segmentText('导出', '匯出', 'Export') : _segmentText('解锁', '解鎖', 'Unlock'))),
-          ],
-        );
-      }),
+  Future<String?> _fullBackupPassword({required bool forExport}) {
+    final language = context.read<AppState>().settings.language;
+    return showEncryptedBackupPasswordDialog(
+      context,
+      language: language,
+      title: forExport
+          ? _segmentText('加密分段备份', '加密分段備份', 'Encrypted segmented backup')
+          : _segmentText('解锁分段备份', '解鎖分段備份', 'Unlock segmented backup'),
+      description: forExport
+          ? _segmentText(
+              '包含所选类别及普通备份支持的文件，可用原密码在本页导入。',
+              '包含所選類別及一般備份支援的檔案，可用原密碼在本頁匯入。',
+              'Contains the selected categories and their supported files. Use the same password to import here.')
+          : null,
+      requireConfirmation: forExport,
+      confirmLabel: forExport
+          ? _segmentText('导出', '匯出', 'Export')
+          : _segmentText('解锁', '解鎖', 'Unlock'),
+      cancelLabel: _segmentText('取消', '取消', 'Cancel'),
     );
   }
 
@@ -826,11 +788,16 @@ class _DataBackupSettingsPanelState extends State<DataBackupSettingsPanel>
       });
     } catch (error) {
       if (!mounted) return;
-      final message = kind == SegmentedPreferenceArchive.fullMagic
-          ? _segmentText('无法读取分段备份。请检查密码、文件是否完整及可用空间；未导入数据。',
-              '無法讀取分段備份。請檢查密碼、檔案是否完整及可用空間；未匯入資料。',
-              'Cannot open segmented backup. Check the password, file integrity and free space. Nothing was imported.')
-          : error is FormatException ? error.message : error.toString();
+      final message = isBackupMemoryFailure(error)
+          ? _segmentText(
+              '本机旧配置内存不足导致无法读取/写入，原数据未损坏，请勿卸载或清除应用数据。请更新至最新版覆盖安装并重启应用后再试。',
+              '本機舊設定記憶體不足導致無法讀取/寫入，原始資料未損毀，請勿解除安裝或清除應用程式資料。請更新至最新版覆蓋安裝並重啟應用後再試。',
+              'Not enough memory to access legacy preferences. Your data was not damaged—do not uninstall or clear app data. Update to the latest version and restart before retrying.')
+          : kind == SegmentedPreferenceArchive.fullMagic
+              ? _segmentText('无法读取分段备份。请检查密码、文件是否完整及可用空间；未导入数据。',
+                  '無法讀取分段備份。請檢查密碼、檔案是否完整及可用空間；未匯入資料。',
+                  'Cannot open segmented backup. Check the password, file integrity and free space. Nothing was imported.')
+              : error is FormatException ? error.message : error.toString();
       setState(() => inspectionError = message);
       _message(message);
     } finally {
@@ -883,7 +850,12 @@ class _DataBackupSettingsPanelState extends State<DataBackupSettingsPanel>
           .replaceAll('{r}', '${report.renamed}'));
       await _refreshStatus();
     } catch (error) {
-      _message(error.toString());
+      _message(isBackupMemoryFailure(error)
+          ? _segmentText(
+              '本机旧配置内存不足导致无法导入，原数据未损坏，请勿卸载或清除应用数据。请更新至最新版覆盖安装并重启应用后再试。',
+              '本機舊設定記憶體不足導致無法匯入，原始資料未損毀，請勿解除安裝或清除應用程式資料。請更新至最新版覆蓋安裝並重啟應用後再試。',
+              'Not enough memory to import into legacy preferences. Your data was not damaged—do not uninstall or clear app data. Update to the latest version and restart before retrying.')
+          : error.toString());
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -1299,4 +1271,179 @@ class IncomingBackupImportScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+typedef _BackupPasswordCopy = ({
+  String label,
+  String confirmLabel,
+  String emptyHint,
+  String Function(int len, int remain) shortHint,
+  String Function(int len) readyHint,
+  String bytesTooLong,
+  String mismatch,
+  String showPassword,
+  String hidePassword,
+});
+
+_BackupPasswordCopy _backupPasswordCopy(Object? language) =>
+    switch (normalizeAppLocaleCode(language)) {
+      'zh-TW' => (
+          label: '備份密碼（至少 12 位）',
+          confirmLabel: '確認密碼',
+          emptyHint: '請輸入 12～128 位密碼（滿 12 位即可，無需填滿 128 位）',
+          shortHint: (len, remain) => '還差 $remain 位（目前 $len/12 位，滿 12 位即可）',
+          readyHint: (len) => '密碼長度已符合（目前 $len 位）',
+          bytesTooLong: '密碼長度超過上限（最多 512 位元組）',
+          mismatch: '兩次輸入的密碼不一致',
+          showPassword: '顯示密碼',
+          hidePassword: '隱藏密碼',
+        ),
+      'en-US' => (
+          label: 'Backup password (at least 12 chars)',
+          confirmLabel: 'Confirm password',
+          emptyHint: 'Enter 12–128 characters (12 is enough; no need to fill 128)',
+          shortHint: (len, remain) => '$remain more needed ($len/12 minimum)',
+          readyHint: (len) => 'Password length met ($len chars)',
+          bytesTooLong: 'Password exceeds the 512-byte limit',
+          mismatch: 'Passwords do not match',
+          showPassword: 'Show password',
+          hidePassword: 'Hide password',
+        ),
+      'ja-JP' => (
+          label: 'バックアップパスワード（12文字以上）',
+          confirmLabel: 'パスワード確認',
+          emptyHint: '12〜128文字で入力してください（12文字以上で可、128文字不要）',
+          shortHint: (len, remain) => 'あと $remain 文字必要です（現在 $len/12 文字）',
+          readyHint: (len) => '文字数条件を満たしています（現在 $len 文字）',
+          bytesTooLong: 'パスワードは 512 バイト以内で入力してください',
+          mismatch: '確認用パスワードが一致しません',
+          showPassword: 'パスワードを表示',
+          hidePassword: 'パスワードを隠す',
+        ),
+      'ko-KR' => (
+          label: '백업 비밀번호(12자 이상)',
+          confirmLabel: '비밀번호 확인',
+          emptyHint: '12~128자로 입력하세요(12자 이상이면 충분하며 128자를 채울 필요 없음)',
+          shortHint: (len, remain) => '$remain자 더 필요합니다(현재 $len/12자)',
+          readyHint: (len) => '비밀번호 길이 조건 충족(현재 $len자)',
+          bytesTooLong: '비밀번호가 512바이트 제한을 초과했습니다',
+          mismatch: '비밀번호가 일치하지 않습니다',
+          showPassword: '비밀번호 보기',
+          hidePassword: '비밀번호 숨기기',
+        ),
+      _ => (
+          label: '备份密码（至少 12 位）',
+          confirmLabel: '确认密码',
+          emptyHint: '请设置 12～128 位密码（满 12 位即可，无需填满 128 位）',
+          shortHint: (len, remain) => '还差 $remain 位（当前 $len/12 位，满 12 位即可）',
+          readyHint: (len) => '密码长度已满足（当前 $len 位）',
+          bytesTooLong: '密码超过上限（最多 512 字节）',
+          mismatch: '两次输入的密码不一致',
+          showPassword: '显示密码',
+          hidePassword: '隐藏密码',
+        ),
+    };
+
+Future<String?> showEncryptedBackupPasswordDialog(
+  BuildContext context, {
+  required String language,
+  required String title,
+  String? description,
+  required bool requireConfirmation,
+  required String confirmLabel,
+  required String cancelLabel,
+}) {
+  final copy = _backupPasswordCopy(language);
+  var password = '';
+  var repeat = '';
+  var obscure = true;
+  return showDialog<String>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, update) {
+        final runeLen = password.runes.length;
+        final utf8Bytes = utf8.encode(password).length;
+        final tooLong = utf8Bytes > 512;
+        final lengthReady = runeLen >= 12 && !tooLong;
+        final mismatch =
+            requireConfirmation && repeat.isNotEmpty && repeat != password;
+        final accept = lengthReady && (!requireConfirmation || repeat == password);
+        final helper = runeLen == 0
+            ? copy.emptyHint
+            : runeLen < 12
+                ? copy.shortHint(runeLen, 12 - runeLen)
+                : copy.readyHint(runeLen);
+        return AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (description != null && description.isNotEmpty) ...[
+                  Text(description),
+                  const SizedBox(height: 16),
+                ],
+                TextField(
+                  key: const ValueKey('backup-password-input'),
+                  obscureText: obscure,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  maxLength: 128,
+                  decoration: InputDecoration(
+                    labelText: copy.label,
+                    counterText: '',
+                    helperText: tooLong ? null : helper,
+                    helperMaxLines: 2,
+                    errorText: tooLong ? copy.bytesTooLong : null,
+                    errorMaxLines: 2,
+                    suffixIcon: IconButton(
+                      key: const ValueKey('backup-password-toggle-visibility'),
+                      tooltip: obscure ? copy.showPassword : copy.hidePassword,
+                      onPressed: () => update(() => obscure = !obscure),
+                      icon: Icon(
+                        obscure
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                      ),
+                    ),
+                  ),
+                  onChanged: (value) => update(() => password = value),
+                ),
+                if (requireConfirmation) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    key: const ValueKey('backup-password-confirm'),
+                    obscureText: obscure,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    maxLength: 128,
+                    decoration: InputDecoration(
+                      labelText: copy.confirmLabel,
+                      counterText: '',
+                      errorText: mismatch ? copy.mismatch : null,
+                      errorMaxLines: 2,
+                    ),
+                    onChanged: (value) => update(() => repeat = value),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(cancelLabel),
+            ),
+            FilledButton(
+              key: const ValueKey('backup-password-submit'),
+              onPressed:
+                  accept ? () => Navigator.pop(dialogContext, password) : null,
+              child: Text(confirmLabel),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }

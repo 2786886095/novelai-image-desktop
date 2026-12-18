@@ -14,9 +14,15 @@ class AiLogScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
+    final (_, _, language) = context.select<AppState, (int, DateTime?, String)>(
+      (s) => (
+        s.aiCallLog.length,
+        s.aiCallLog.isEmpty ? null : s.aiCallLog.last.time,
+        s.settings.language,
+      ),
+    );
+    final state = context.read<AppState>();
     final logs = state.aiCallLog;
-    final language = state.settings.language;
     String t(String key) => mobileUiTextFor(language, key);
     return Scaffold(
       appBar: workbenchAppBar(context, AppBar(
@@ -58,7 +64,8 @@ class _LogCard extends StatelessWidget {
     final color = entry.ok
         ? Theme.of(context).colorScheme.primary
         : Theme.of(context).colorScheme.error;
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     return Card(
       child: ExpansionTile(
@@ -114,7 +121,8 @@ class _LogSection extends StatelessWidget {
                     ),
                     IconButton(
                       tooltip: mobileUiTextFor(
-                          context.watch<AppState>().settings.language,
+                          context.select<AppState, String>(
+                              (s) => s.settings.language),
                           'aiLog.copy'),
                       visualDensity: VisualDensity.compact,
                       onPressed: () =>

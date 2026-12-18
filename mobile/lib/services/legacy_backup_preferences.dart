@@ -125,6 +125,7 @@ class LegacyBackupPreferences {
         case 'long':
           return int.parse(value);
         case 'float':
+        case 'double':
           return double.parse(value);
       }
     } on FormatException {

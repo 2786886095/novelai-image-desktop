@@ -104,6 +104,50 @@ class _GalleryScreenState extends State<GalleryScreen> with WidgetsBindingObserv
   bool groupInitialized = false;
   final groupCtrl = TextEditingController();
 
+  List<HistoryItem>? _cachedSourceHistory;
+  int _cachedSourceLength = -1;
+  String? _cachedSourceHeadId;
+  String? _cachedGroupFilter;
+  String? _cachedDateFilter;
+  List<String> _cachedDates = const [];
+  List<HistoryItem> _cachedFilteredHistory = const [];
+  List<String> _cachedDays = const [];
+  Map<String, List<HistoryItem>> _cachedByDay = const {};
+
+  void _ensureFilteredHistory(List<HistoryItem> source) {
+    final headId = source.isEmpty ? null : source.first.id;
+    if (identical(_cachedSourceHistory, source) &&
+        _cachedSourceLength == source.length &&
+        _cachedSourceHeadId == headId &&
+        _cachedGroupFilter == group &&
+        _cachedDateFilter == date) {
+      return;
+    }
+    _cachedSourceHistory = source;
+    _cachedSourceLength = source.length;
+    _cachedSourceHeadId = headId;
+    _cachedGroupFilter = group;
+    _cachedDateFilter = date;
+    final dateSet = <String>{};
+    final filtered = <HistoryItem>[];
+    final byDay = <String, List<HistoryItem>>{};
+    for (final item in source) {
+      dateSet.add(item.date);
+      final matchesGroup = group.isEmpty ||
+          (group == _ungroupedFilter
+              ? item.groupId == null || item.groupId!.isEmpty
+              : item.groupId == group);
+      if (matchesGroup && (date.isEmpty || item.date == date)) {
+        filtered.add(item);
+        (byDay[item.date] ??= <HistoryItem>[]).add(item);
+      }
+    }
+    _cachedDates = dateSet.toList()..sort((a, b) => b.compareTo(a));
+    _cachedFilteredHistory = filtered;
+    _cachedDays = byDay.keys.toList()..sort((a, b) => b.compareTo(a));
+    _cachedByDay = byDay;
+  }
+
   @override
   void dispose() {
     _reconcileTimer?.cancel();_reconcileContinuation?.cancel();WidgetsBinding.instance.removeObserver(this);
@@ -113,30 +157,52 @@ class _GalleryScreenState extends State<GalleryScreen> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final language = state.settings.language;
+    final (rawHistory, _, _, groups, _, language, selectedGroupId) =
+        context.select<
+            AppState,
+            (
+              List<HistoryItem>,
+              int,
+              String?,
+              List<HistoryGroup>,
+              int,
+              String,
+              String,
+            )>(
+      (s) => (
+        s.history,
+        s.history.length,
+        s.history.isEmpty ? null : s.history.first.id,
+        s.groups,
+        s.groups.length,
+        s.settings.language,
+        s.selectedGroupId,
+      ),
+    );
+    final state = context.read<AppState>();
     String t(String key) => mobileUiTextFor(language, key);
     if (!groupInitialized) {
-      group = state.selectedGroupId;
+      group = selectedGroupId;
       groupInitialized = true;
     }
 
     String feature(String k)=>platformFeatureText(language,k);
-    final groups = state.groups;
-    final dates = state.history.map((item) => item.date).toSet().toList()
-      ..sort((a, b) => b.compareTo(a));
-    final history = state.history
-        .where((item) =>
-            (group.isEmpty ||
-                (group == _ungroupedFilter
-                    ? item.groupId == null || item.groupId!.isEmpty
-                    : item.groupId == group)) &&
-            (date.isEmpty || item.date == date))
-        .toList();
+    _ensureFilteredHistory(rawHistory);
+    final dates = _cachedDates;
+    final history = _cachedFilteredHistory;
     // A hidden item is never a target of a visible batch action.
-    selected.retainAll(history.map((h)=>h.id).toSet());
+    if (selected.isNotEmpty) {
+      selected.retainAll(history.map((h)=>h.id).toSet());
+    }
     if (_usesAndroidGallery(context)) {
-      return _buildAndroidGallery(context, state, history, dates);
+      return _buildAndroidGallery(
+        context,
+        state,
+        history,
+        dates,
+        _cachedDays,
+        _cachedByDay,
+      );
     }
     return Scaffold(
       appBar: workbenchAppBar(context, AppBar(title: studioAppBarTitle(context, Text(t('gallery.title'))),actions:[
@@ -307,14 +373,17 @@ class _GalleryScreenState extends State<GalleryScreen> with WidgetsBindingObserv
   bool _usesAndroidGallery(BuildContext context) =>
       widget.onOpenCreate != null && isAndroidRedesign(context);
 
-  Widget _buildAndroidGallery(BuildContext context, AppState state,
-      List<HistoryItem> history, List<String> dates) {
+  Widget _buildAndroidGallery(
+      BuildContext context,
+      AppState state,
+      List<HistoryItem> history,
+      List<String> dates,
+      List<String> days,
+      Map<String, List<HistoryItem>> byDay) {
     final language = state.settings.language;
     String t(String key) => mobileUiTextFor(language, key);
     String feature(String key) => platformFeatureText(language, key);
     final tokens = LangbaiAndroidTokens.of(context);
-    final days = history.map((item) => item.date).toSet().toList()
-      ..sort((a, b) => b.compareTo(a));
     return Scaffold(
       key: const ValueKey('android-gallery-grid'),
       backgroundColor: tokens.canvas,
@@ -435,9 +504,9 @@ class _GalleryScreenState extends State<GalleryScreen> with WidgetsBindingObserv
                           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                           sliver: SliverGrid.builder(
                             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: columns, mainAxisExtent: cell * 1.1 + (largeText ? 80 : 52), mainAxisSpacing: 12, crossAxisSpacing: 12),
-                            itemCount: history.where((item) => item.date == day).length,
+                            itemCount: byDay[day]!.length,
                             itemBuilder: (context, index) {
-                              final item = history.where((item) => item.date == day).elementAt(index);
+                              final item = byDay[day]![index];
                               return _HistoryTile(item, (context, item) => _openDetail(context, item, history),
                                   androidStyle: true,
                                   selecting: editing,
@@ -639,8 +708,11 @@ class _GalleryScreenState extends State<GalleryScreen> with WidgetsBindingObserv
                     height: 420,
                     child: ZoomableImage(
                       image: imageFile(file, fit: BoxFit.contain),
-                      gallery: navigation.map((i) => imageFile(
-                          File(i.filePath), fit: BoxFit.contain)).toList(),
+                      galleryCount: navigation.length,
+                      galleryBuilder: (_, index) => imageFile(
+                        File(navigation[index].filePath),
+                        fit: BoxFit.contain,
+                      ),
                       imagePaths: navigation.map((i) => i.filePath).toList(),
                       initialIndex: navigation.indexWhere((i) => i.id == item.id),
                     ),
@@ -982,7 +1054,8 @@ class _HistoryTile extends StatelessWidget {
     // until it can find a converted counterpart or confirm removal; never queue
     // another deletion from every rebuild/error frame.
     final available = ImageFiles.keepVisible(file.path);
-    return Material(
+    return RepaintBoundary(
+      child: Material(
       color: androidStyle ? LangbaiAndroidTokens.of(context).card : Theme.of(context).colorScheme.surfaceContainerLow,
       borderRadius: BorderRadius.circular(androidStyle ? 16 : 8),
       clipBehavior: Clip.antiAlias,
@@ -1016,6 +1089,7 @@ class _HistoryTile extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }

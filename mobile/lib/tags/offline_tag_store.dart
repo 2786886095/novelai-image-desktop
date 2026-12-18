@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -16,16 +17,21 @@ const _minimumRecords = 10000;
 
 class OfflineTagHit {
   final String tag;
+  final String? _normalizedTag;
   final List<String> chinese;
   final int postCount;
   final int category;
 
   const OfflineTagHit({
     required this.tag,
+    String? normalizedTag,
     required this.chinese,
     required this.postCount,
     required this.category,
-  });
+  }) : _normalizedTag = normalizedTag;
+
+  String get normalizedTag =>
+      _normalizedTag ?? tag.toLowerCase().replaceAll('_', ' ');
 }
 
 class OfflineTagStatus {
@@ -53,6 +59,7 @@ class OfflineArtistStyleCatalog {
 class OfflineTagStore {
   static const _channel = MethodChannel('langbai.novelai/native_text');
   List<OfflineTagHit>? _index;
+  Future<List<OfflineTagHit>>? _loading;
 
   Future<Directory> _directory() async {
     final root = await getApplicationSupportDirectory();
@@ -102,7 +109,9 @@ class OfflineTagStore {
       throw Exception('Downloaded content exceeds the 20 MB limit');
     }
     final decoded = await decodeGbk(bytes);
-    final parsed = parseTagCsv(decoded);
+    final parsed = decoded.length > 64 * 1024
+        ? await compute(parseTagCsv, decoded)
+        : parseTagCsv(decoded);
     if (parsed.length < _minimumRecords) {
       throw Exception(
           'Tag data validation failed: only ${parsed.length} records parsed');
@@ -144,7 +153,7 @@ class OfflineTagStore {
           }
         }
       } else {
-        final name = hit.tag.toLowerCase().replaceAll('_', ' ');
+        final name = hit.normalizedTag;
         if (name == normalized) {
           score = 3;
         } else if (name.startsWith(normalized)) {
@@ -192,8 +201,7 @@ class OfflineTagStore {
           : hit.category == 0 && hit.tag.toLowerCase().endsWith('_(style)');
       if (!inScope) return false;
       if (needle.isEmpty) return true;
-      final name = hit.tag.toLowerCase().replaceAll('_', ' ');
-      if (name.contains(needle)) return true;
+      if (hit.normalizedTag.contains(needle)) return true;
       return isChinese && hit.chinese.any((alias) =>
           alias.toLowerCase().replaceAll('_', ' ').contains(needle));
     }).toList();
@@ -218,7 +226,7 @@ class OfflineTagStore {
     final scored = <({OfflineTagHit hit, int score})>[];
     for (final hit in index) {
       if (hit.category == 1 || hit.category == 5) continue;
-      final name = hit.tag.toLowerCase().replaceAll('_', ' ').trim();
+      final name = hit.normalizedTag.trim();
       var score = 0;
       if (name.length >= 3 && english.contains(name)) {
         score = 80 + (name.length * 4).clamp(0, 80);
@@ -240,12 +248,19 @@ class OfflineTagStore {
     return scored.take(limit).map((item) => item.hit).toList();
   }
 
-  Future<List<OfflineTagHit>> _load() async {
+  Future<List<OfflineTagHit>> _load() {
     final cached = _index;
-    if (cached != null) return cached;
+    if (cached != null) return Future.value(cached);
+    return _loading ??= _loadUncached().whenComplete(() => _loading = null);
+  }
+
+  Future<List<OfflineTagHit>> _loadUncached() async {
     final file = await _dataFile();
-    if (!file.existsSync()) return const [];
-    final parsed = parseTagCsv(await decodeGbk(await file.readAsBytes()));
+    if (!await file.exists()) return const [];
+    final decoded = await decodeGbk(await file.readAsBytes());
+    final parsed = decoded.length > 64 * 1024
+        ? await compute(parseTagCsv, decoded)
+        : parseTagCsv(decoded);
     _index = parsed;
     return parsed;
   }
@@ -283,6 +298,7 @@ List<OfflineTagHit> parseTagCsv(String text) {
     if (chinese.isEmpty) continue;
     result.add(OfflineTagHit(
       tag: name,
+      normalizedTag: name.toLowerCase().replaceAll('_', ' '),
       chinese: chinese,
       postCount: columns.length > 3 ? int.tryParse(columns[3]) ?? 0 : 0,
       category: columns.length > 4 ? int.tryParse(columns[4]) ?? 0 : 0,

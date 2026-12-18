@@ -409,12 +409,19 @@ class _HomeShellState extends State<HomeShell> {
           selectedIcon: _destinationIcons[i].selectedIcon,
         ),
     ];
+    final bootReadFailed =
+        context.select<AppState, bool>((s) => s.bootReadFailed);
+    final bootReadError =
+        context.select<AppState, String?>((s) => s.bootReadError);
     final needsOnboarding =
         context.select<AppState, bool>((s) => s.needsNetworkOnboarding);
     final handlingIncomingBackup = !_incomingBackupInitialChecked ||
         _incomingBackupRouteScheduled ||
         _pendingIncomingBackups.isNotEmpty;
-    if (!handlingIncomingBackup && needsOnboarding && !_onboardingScheduled) {
+    if (!bootReadFailed &&
+        !handlingIncomingBackup &&
+        needsOnboarding &&
+        !_onboardingScheduled) {
       _onboardingScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _showNetworkOnboarding();
@@ -422,7 +429,8 @@ class _HomeShellState extends State<HomeShell> {
     }
     final currentModelIsV5 =
         context.select<AppState, bool>((s) => s.params.isV5);
-    if (!handlingIncomingBackup &&
+    if (!bootReadFailed &&
+        !handlingIncomingBackup &&
         !needsOnboarding &&
         !currentModelIsV5 &&
         !_v5NoticeScheduled) {
@@ -432,40 +440,66 @@ class _HomeShellState extends State<HomeShell> {
         finally { if (mounted) setState(() => _v5NoticeCompleted = true); }
       });
     }
-    if (isAndroidRedesign(context)) {
-      return StartupUpdatePrompt(ready: !handlingIncomingBackup && !needsOnboarding && (currentModelIsV5 || _v5NoticeCompleted), child: AndroidStudioShell(
-        selectedIndex: _index,
-        recommendation: const NovelAiRelayRecommendation(iconOnly: true),
-        accountControls: const NovelAiAccountSelector(),
-        onDestinationSelected: (index) {
-          FocusManager.instance.primaryFocus?.unfocus();
-          setState(() => _index = index);
-        },
-        destinations: destinations,
-        pages: [
-          ..._pages.take(12),
-          _settingsPage(active: _index == 12),
-          ..._pages.skip(13),
-        ],
-        language: language,
-        nestedDetailActive: _index == 12 && _androidSettingsDetailOpen,
-        destinationOrder: _navigationOrder,
-        onDestinationOrderChanged: _saveNavigationOrder,
-      ));
-    }
-    return StartupUpdatePrompt(ready: !handlingIncomingBackup && !needsOnboarding && (currentModelIsV5 || _v5NoticeCompleted), child: StudioAdaptiveShell(
-      selectedIndex: _index,
-      onDestinationSelected: (index) {
-        FocusManager.instance.primaryFocus?.unfocus();
-        setState(() => _index = index);
-      },
-      destinations: destinations,
-      pages: _pages,
-      moreLabel: shellText.moreLabel,
-      allFeaturesLabel: shellText.allFeatures,
-      destinationOrder: _navigationOrder,
-      onDestinationOrderChanged: _saveNavigationOrder,
-    ));
+    final promptReady = !bootReadFailed &&
+        !handlingIncomingBackup &&
+        !needsOnboarding &&
+        (currentModelIsV5 || _v5NoticeCompleted);
+    final Widget shell = isAndroidRedesign(context)
+        ? StartupUpdatePrompt(
+            ready: promptReady,
+            child: AndroidStudioShell(
+              selectedIndex: _index,
+              recommendation: const NovelAiRelayRecommendation(iconOnly: true),
+              accountControls: const NovelAiAccountSelector(),
+              onDestinationSelected: (index) {
+                FocusManager.instance.primaryFocus?.unfocus();
+                setState(() => _index = index);
+              },
+              destinations: destinations,
+              pages: [
+                ..._pages.take(12),
+                _settingsPage(active: _index == 12),
+                ..._pages.skip(13),
+              ],
+              language: language,
+              nestedDetailActive: _index == 12 && _androidSettingsDetailOpen,
+              destinationOrder: _navigationOrder,
+              onDestinationOrderChanged: _saveNavigationOrder,
+            ),
+          )
+        : StartupUpdatePrompt(
+            ready: promptReady,
+            child: StudioAdaptiveShell(
+              selectedIndex: _index,
+              onDestinationSelected: (index) {
+                FocusManager.instance.primaryFocus?.unfocus();
+                setState(() => _index = index);
+              },
+              destinations: destinations,
+              pages: _pages,
+              moreLabel: shellText.moreLabel,
+              allFeaturesLabel: shellText.allFeatures,
+              destinationOrder: _navigationOrder,
+              onDestinationOrderChanged: _saveNavigationOrder,
+            ),
+          );
+    if (!bootReadFailed) return shell;
+    return Column(
+      children: [
+        BootReadFailureBanner(
+          language: language,
+          errorSummary: bootReadError ?? '',
+          onRetry: () => context.read<AppState>().load(),
+          onOpenSettings: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            setState(() => _index = 12);
+          },
+          loadDiagnostics: () =>
+              context.read<AppState>().readAndroidStorageDiagnostics(),
+        ),
+        Expanded(child: shell),
+      ],
+    );
   }
 
   Future<void> _showNetworkOnboarding() async {
@@ -526,6 +560,197 @@ typedef _V5MigrationCopy = ({
   String keep,
   String go
 });
+
+typedef _BootReadFailureCopy = ({
+  String title,
+  String body,
+  String retry,
+  String settings,
+  String details,
+  String detailsTitle,
+  String close,
+});
+
+const Map<String, _BootReadFailureCopy> _bootReadFailureCopy = {
+  'zh-CN': (
+    title: '启动读取本机数据失败（原数据未删除）',
+    body: '请勿卸载或清除应用数据。已暂停自动写入以保护原资料，请点击重新读取或前往设置备份。',
+    retry: '重新读取',
+    settings: '设置 / 备份',
+    details: '详情',
+    detailsTitle: '本机存储诊断信息',
+    close: '关闭',
+  ),
+  'zh-TW': (
+    title: '啟動讀取本機資料失敗（原始資料未刪除）',
+    body: '請勿解除安裝或清除應用程式資料。已暫停自動寫入以保護原資料，請點擊重新讀取或前往設定備份。',
+    retry: '重新讀取',
+    settings: '設定 / 備份',
+    details: '詳情',
+    detailsTitle: '本機儲存診斷資訊',
+    close: '關閉',
+  ),
+  'en-US': (
+    title: 'Failed to load local data (your data was not deleted)',
+    body: 'Do not uninstall or clear app data. Writes are paused to protect your data. Retry loading or open Settings to back up.',
+    retry: 'Retry',
+    settings: 'Settings / Backup',
+    details: 'Details',
+    detailsTitle: 'Local storage diagnostics',
+    close: 'Close',
+  ),
+  'ja-JP': (
+    title: '起動時の端末データ読込に失敗しました（元データは未削除）',
+    body: 'アンインストールやデータ消去を行わないでください。保護のため自動保存を停止中です。再読込または設定からバックアップをお試しください。',
+    retry: '再読込',
+    settings: '設定 / バックアップ',
+    details: '詳細',
+    detailsTitle: '端末ストレージ診断情報',
+    close: '閉じる',
+  ),
+  'ko-KR': (
+    title: '시작 시 로컬 데이터를 읽지 못했습니다(원본 데이터 유지됨)',
+    body: '앱을 삭제하거나 데이터를 초기화하지 마세요. 보호를 위해 자동 저장이 중지되었습니다. 다시 읽거나 설정에서 백업하세요.',
+    retry: '다시 읽기',
+    settings: '설정 / 백업',
+    details: '상세',
+    detailsTitle: '로컬 저장소 진단 정보',
+    close: '닫기',
+  ),
+};
+
+class BootReadFailureBanner extends StatelessWidget {
+  final String language;
+  final String errorSummary;
+  final Future<void> Function() onRetry;
+  final VoidCallback onOpenSettings;
+  final Future<Map<String, dynamic>?> Function()? loadDiagnostics;
+
+  const BootReadFailureBanner({
+    super.key,
+    required this.language,
+    required this.errorSummary,
+    required this.onRetry,
+    required this.onOpenSettings,
+    this.loadDiagnostics,
+  });
+
+  Future<void> _showDetails(
+      BuildContext context, _BootReadFailureCopy copy) async {
+    final diag = loadDiagnostics == null ? null : await loadDiagnostics!();
+    if (!context.mounted) return;
+    final lines = <String>[
+      if (errorSummary.isNotEmpty) 'Error: $errorSummary',
+      if (diag != null) ...[
+        'prefsXmlBytes: ${diag['prefsXmlBytes'] ?? 0}',
+        'prefsBakBytes: ${diag['prefsBakBytes'] ?? 0}',
+        'privateKvCount: ${diag['privateKvCount'] ?? 0}',
+        if ('${diag['offloadError'] ?? ''}'.isNotEmpty)
+          'offloadError: ${diag['offloadError']}',
+        if ('${diag['lastCrash'] ?? ''}'.isNotEmpty)
+          'lastCrash:\n${diag['lastCrash']}',
+      ],
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(copy.detailsTitle),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            lines.isEmpty ? copy.body : lines.join('\n'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(copy.close),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final locale = normalizeAppLocaleCode(language);
+    final copy =
+        _bootReadFailureCopy[locale] ?? _bootReadFailureCopy['zh-CN']!;
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      key: const ValueKey('boot-read-failure-banner'),
+      color: scheme.errorContainer,
+      elevation: 2,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.warning_amber_rounded,
+                      color: scheme.onErrorContainer, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          copy.title,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleSmall
+                              ?.copyWith(
+                                color: scheme.onErrorContainer,
+                                fontWeight: FontWeight.w700,
+                              ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          copy.body,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(color: scheme.onErrorContainer),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  FilledButton.tonal(
+                    key: const ValueKey('boot-read-failed-retry'),
+                    onPressed: onRetry,
+                    child: Text(copy.retry),
+                  ),
+                  OutlinedButton(
+                    key: const ValueKey('boot-read-failed-settings'),
+                    onPressed: onOpenSettings,
+                    child: Text(copy.settings),
+                  ),
+                  TextButton(
+                    key: const ValueKey('boot-read-failed-details'),
+                    onPressed: () => _showDetails(context, copy),
+                    child: Text(copy.details),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 const Map<String, _V5MigrationCopy> _v5MigrationCopy = {
   'zh-CN': (

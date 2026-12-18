@@ -1340,6 +1340,9 @@ class _ResultCard extends StatelessWidget {
                   : imageFile(
                       File(selected.outputPath),
                       fit: BoxFit.contain,
+                      cacheWidth: 640,
+                      filterQuality: FilterQuality.low,
+                      gaplessPlayback: true,
                       errorBuilder: (_, __, ___) =>
                           Center(child: Text(t('comic.imageMissing'))),
                     ),
@@ -1378,6 +1381,8 @@ class _ResultCard extends StatelessWidget {
                           clipBehavior: Clip.antiAlias,
                           child: imageFile(
                             File(candidate.outputPath),
+                            cacheWidth: 180,
+                            filterQuality: FilterQuality.low,
                             fit: BoxFit.cover,
                           ),
                         ),

@@ -17,8 +17,10 @@ class _StartupUpdatePromptState extends State<StartupUpdatePrompt> {
   final gate=UpdatePromptGate();
   bool scheduled=false;
   @override Widget build(BuildContext context){
-    final app=context.watch<AppState>();
-    if(widget.ready && app.booted && !app.updateTaskBusy && app.updateInfo?.hasUpdate==true && !scheduled &&
+    final canOffer = context.select<AppState, bool>(
+      (app) => app.booted && !app.updateTaskBusy && app.updateInfo?.hasUpdate == true,
+    );
+    if(widget.ready && canOffer && !scheduled &&
         (ModalRoute.of(context)?.isCurrent ?? true)) {
       scheduled=true;
       WidgetsBinding.instance.addPostFrameCallback((_)=>unawaited(_offer()));

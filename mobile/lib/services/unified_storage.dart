@@ -49,8 +49,11 @@ class UnifiedStorage {
     'artist_ranking_count_cache_v1',
     'artist_identity_index_v1',
     'artist_lab_random_v1_favorites',
+    'artist_lab_random_v1_results',
     'v5_artist_repair_v1_favorites',
+    'v5_artist_repair_v1_results',
     'v5_artist_draw_v1_favorites',
+    'v5_artist_draw_v1_results',
   };
   static String privateKvId(String key) =>
       sha256.convert(utf8.encode(key)).toString();
@@ -500,13 +503,30 @@ class UnifiedPreferences {
 
   Object? get(String key) {
     if (_snapshot != null) return _snapshot.get(key);
+    final file = _file(key);
+    if (file != null) return getString(key);
     return _resolvePrivateValue(key, private.get(key));
   }
 
-  Set<String> getKeys() =>
-      _snapshot == null ? private.getKeys() : _snapshot.getKeys();
-  bool containsKey(String key) =>
-      _snapshot == null ? private.containsKey(key) : _snapshot.getKeys().contains(key);
+  Set<String> getKeys() {
+    if (_snapshot != null) return _snapshot.getKeys();
+    final keys = Set<String>.of(private.getKeys());
+    if (UnifiedStorage.active != null) {
+      for (final entry in UnifiedStorage.dataKeys.entries) {
+        if (File(p.join(UnifiedStorage.active!.path, entry.value)).existsSync()) {
+          keys.add(entry.key);
+        }
+      }
+    }
+    return keys;
+  }
+
+  bool containsKey(String key) {
+    if (_snapshot != null) return _snapshot.getKeys().contains(key);
+    final file = _file(key);
+    if (file != null) return file.existsSync();
+    return private.containsKey(key);
+  }
   File? _file(String key) => UnifiedStorage.active == null ||
           !UnifiedStorage.dataKeys.containsKey(key)
       ? null

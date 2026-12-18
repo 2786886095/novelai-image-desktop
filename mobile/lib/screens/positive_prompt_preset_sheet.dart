@@ -588,6 +588,9 @@ class _PositivePromptPresetSheetState
                   child: imageFile(
                     File(active.filePath),
                     fit: BoxFit.contain,
+                    cacheWidth: 720,
+                    filterQuality: FilterQuality.low,
+                    gaplessPlayback: true,
                     errorBuilder: (_, __, ___) => const Center(
                       child: Icon(Icons.broken_image_outlined, size: 42),
                     ),
@@ -626,6 +629,8 @@ class _PositivePromptPresetSheetState
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: imageFile(File(image.filePath),
+                              cacheWidth: 240,
+                              filterQuality: FilterQuality.low,
                               fit: BoxFit.cover),
                         ),
                       ),

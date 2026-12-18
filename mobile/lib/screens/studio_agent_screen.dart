@@ -1059,6 +1059,8 @@ class _StudioAgentScreenState extends State<StudioAgentScreen> {
                                         borderRadius: BorderRadius.circular(12),
                                         child: imageFile(File(image.filePath),
                                             height: 240,
+                                            cacheWidth: 640,
+                                            filterQuality: FilterQuality.low,
                                             errorBuilder: (_, __, ___) =>
                                                 Text(_t('missingImage'))))))),
                         if (message.role == 'assistant')

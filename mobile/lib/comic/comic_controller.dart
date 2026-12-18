@@ -252,6 +252,7 @@ class ComicController extends ChangeNotifier {
     statusDetail = detail;
     notifyListeners();
     _saveTimer?.cancel();
+    if (loadError != null) return;
     _saveTimer = Timer(
       const Duration(milliseconds: 250),
       () {
@@ -261,6 +262,7 @@ class ComicController extends ChangeNotifier {
   }
 
   void createNewProject() {
+    if (queueRunning || _editing || loadError != null) return;
     project = ComicProject.empty(app.params);
     activePanelId = '';
     step = ComicStep.importTags;

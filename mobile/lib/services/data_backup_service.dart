@@ -209,6 +209,14 @@ class DataBackupService {
     'agent_workspace_v1',
     'agent_always_allowed_tools_v1',
   };
+  static const _disposableCacheKeys = <String>{
+    'artist_lab_popular_pool_v2',
+    'artist_lab_popular_pool_saved_at_v2',
+    'artist_lab_online_cursor_pool_v3',
+    'artist_lab_online_cursor_saved_at_v3',
+    'artist_ranking_count_cache_v1',
+    'artist_identity_index_v1',
+  };
   static const _apiSettingKeys = <String>{
     'imageProvider',
     'compatibleImage',
@@ -966,7 +974,8 @@ class DataBackupService {
       final batch = snapshot == null ? prefs.getString(batchKey) : null;
       for (final key in {...prefs.getKeys(), if(batch != null) batchKey}) {
         if (_canonicalPreferenceKeys.contains(key) ||
-            _artistPreferenceKeys.values.contains(key)) {
+            _artistPreferenceKeys.values.contains(key) ||
+            _disposableCacheKeys.contains(key)) {
           continue;
         }
         if (snapshot != null &&
@@ -1941,7 +1950,11 @@ class DataBackupService {
             (jsonDecode(prefs.getString(entry.value) ?? '[]') as List)
                 .whereType<Map>()
                 .map((item) => Map<String, dynamic>.from(item)));
-      } catch (_) {}
+      } on FormatException {
+        // Malformed legacy artist favorites JSON falls back to incoming records.
+      } on TypeError {
+        // Non-list legacy artist favorites value falls back to incoming records.
+      }
       final identities = current.map(_favoriteIdentity).toSet();
       for (final value in collections[entry.key] as List? ?? const []) {
         if (value is! Map) continue;
@@ -1985,6 +1998,7 @@ class DataBackupService {
       if (key.isEmpty ||
           _canonicalPreferenceKeys.contains(key) ||
           _artistPreferenceKeys.values.contains(key) ||
+          _disposableCacheKeys.contains(key) ||
           prefs.containsKey(key)) {
         counters.skipped++;
         continue;
@@ -2127,6 +2141,23 @@ class DataBackupService {
     BatchRestorePolicy batchPolicy = BatchRestorePolicy.keep,
     String? inspectedBatchDigest,
     String? password,
+  }) =>
+      storage.runExplicitRestore(() => _importBackupUnlocked(
+            filePath,
+            requested,
+            confirmConfigurationOverwrite: confirmConfigurationOverwrite,
+            batchPolicy: batchPolicy,
+            inspectedBatchDigest: inspectedBatchDigest,
+            password: password,
+          ));
+
+  Future<DataBackupImportReport> _importBackupUnlocked(
+    String filePath,
+    Set<DataBackupCategory> requested, {
+    required bool confirmConfigurationOverwrite,
+    BatchRestorePolicy batchPolicy = BatchRestorePolicy.keep,
+    String? inspectedBatchDigest,
+    String? password,
   }) async {
     if (requested.isEmpty) throw ArgumentError('Select at least one category.');
     if ((requested.contains(DataBackupCategory.configuration) ||
@@ -2200,6 +2231,7 @@ class DataBackupService {
     final rescue = await createBackup(
       DataBackupCategory.values.toSet(),
       includeAssets: true,
+      lowMemory: Platform.isAndroid || Platform.isIOS,
       prefix: 'before-import',
       internal: true,
     );
@@ -2511,6 +2543,7 @@ class DataBackupService {
     final file = await createBackup(
       DataBackupCategory.values.toSet(),
       includeAssets: settings.autoBackupIncludeImages,
+      lowMemory: Platform.isAndroid || Platform.isIOS,
       prefix: 'auto',
       internal: true,
     );

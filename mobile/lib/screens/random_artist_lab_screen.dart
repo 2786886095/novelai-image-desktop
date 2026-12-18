@@ -241,6 +241,10 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
   bool _running = false;
   bool _cancelled = false;
   bool _showFavorites = false;
+  bool _favoritesLoaded = false;
+  bool _resultsLoaded = false;
+  bool _favoritesLoadFailed = false;
+  bool _resultsLoadFailed = false;
   String _customTagCategory = 'quality';
   final Map<String, String> _customTagModes = {};
   List<OfflineTagHit> _customTagCatalogItems = const [];
@@ -924,6 +928,8 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
       await _restoreToolState();
     } catch (error, stack) {
       debugPrint('Artist tool restore failed: $error\n$stack');
+      _favoritesLoadFailed = true;
+      _resultsLoadFailed = true;
       if (mounted) {
         setState(() {
           _loading = false;
@@ -1072,7 +1078,29 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
         entry.$2
           ..clear()
           ..addAll(restored);
-      } catch (_) {}
+        if (entry.$1 == 'favorites') {
+          _favoritesLoaded = true;
+          _favoritesLoadFailed = false;
+        }
+        if (entry.$1 == 'results') {
+          _resultsLoaded = true;
+          _resultsLoadFailed = false;
+        }
+      } catch (error) {
+        if (error is! FormatException && error is! TypeError) {
+          if (entry.$1 == 'favorites') _favoritesLoadFailed = true;
+          if (entry.$1 == 'results') _resultsLoadFailed = true;
+        } else {
+          if (entry.$1 == 'favorites') {
+            _favoritesLoaded = true;
+            _favoritesLoadFailed = false;
+          }
+          if (entry.$1 == 'results') {
+            _resultsLoaded = true;
+            _resultsLoadFailed = false;
+          }
+        }
+      }
     }
     await _loadPool(false);
     if(mounted&&_showFavorites) _resumeFavorite();
@@ -1181,10 +1209,14 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
     await prefs.setDouble(
         '${_prefsPrefix}weightSoftBalance', _weightDistribution.softBalance);
     await prefs.setBool('${_prefsPrefix}showFavorites', _showFavorites);
-    await prefs.setString('${_prefsPrefix}results',
-        jsonEncode(_results.map((item) => item.toJson()).toList()));
-    await prefs.setString('${_prefsPrefix}favorites',
-        jsonEncode(_favorites.map((item) => item.toJson()).toList()));
+    if (_resultsLoaded && !_resultsLoadFailed) {
+      await prefs.setString('${_prefsPrefix}results',
+          jsonEncode(_results.map((item) => item.toJson()).toList()));
+    }
+    if (_favoritesLoaded && !_favoritesLoadFailed) {
+      await prefs.setString('${_prefsPrefix}favorites',
+          jsonEncode(_favorites.map((item) => item.toJson()).toList()));
+    }
   }
 
   int _poolLimit() => _positive(_poolSize, 1000).clamp(1, artistCatalogMaxSelection).toInt();
@@ -1676,6 +1708,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
                                           );
                                         },
                                         child: imageFile(File(i.image!.filePath), width: 112, height: 128,
+                                          cacheWidth: 280, filterQuality: FilterQuality.low,
                                           fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image)),
                                       )),
                                     Expanded(

@@ -675,6 +675,8 @@ class _V5ArtistWeightRepairScreenState
       const WeightDistributionConfig();
   final List<_RepairDrawResult> _results = [];
   final List<_RepairDrawResult> _favorites = [];
+  bool _favoritesLoaded = false;
+  bool _favoritesLoadFailed = false;
   final Set<String> _drawStyleTags = <String>{};
   String _drawTagCategory = 'quality';
 
@@ -697,6 +699,7 @@ class _V5ArtistWeightRepairScreenState
       await _restoreToolState();
     } catch (error, stack) {
       debugPrint('Artist draw restore failed: $error\n$stack');
+      _favoritesLoadFailed = true;
       if (mounted) {
         setState(() {
           _message = '抽卡设置读取失败，请恢复默认后重试；收藏文件已保留。';
@@ -766,17 +769,24 @@ class _V5ArtistWeightRepairScreenState
       ..stylePrompt = '';
     _syncGenerationControllers();
     try {
-      final decoded = jsonDecode(
-        prefs.getString(_favoritesKey) ?? '[]',
-      ) as List;
+      final raw = prefs.getString(_favoritesKey);
+      final decoded = jsonDecode(raw ?? '[]') as List;
       _favorites
         ..clear()
         ..addAll(
             decoded.whereType<Map>().map((item) => _RepairDrawResult.fromJson(
                   Map<String, dynamic>.from(item),
                 )));
-    } catch (_) {
-      _favorites.clear();
+      _favoritesLoaded = true;
+      _favoritesLoadFailed = false;
+    } catch (error) {
+      if (error is! FormatException && error is! TypeError) {
+        _favoritesLoadFailed = true;
+      } else {
+        _favorites.clear();
+        _favoritesLoaded = true;
+        _favoritesLoadFailed = false;
+      }
     }
     try {
       final view=jsonDecode(prefs.getString('${_prefsPrefix}favoriteView')??'{}') as Map;
@@ -866,6 +876,7 @@ class _V5ArtistWeightRepairScreenState
   }
 
   Future<void> _saveFavorites() async {
+    if (!_favoritesLoaded || _favoritesLoadFailed) return;
     final prefs = await UnifiedStorage.preferences();
     await prefs.setString(
       _favoritesKey,
@@ -1356,6 +1367,9 @@ class _V5ArtistWeightRepairScreenState
                         imageFile(
                           File(result.image!.filePath),
                           fit: BoxFit.contain,
+                          cacheWidth: 540,
+                          filterQuality: FilterQuality.low,
+                          gaplessPlayback: true,
                           errorBuilder: (_, __, ___) => const Icon(
                             Icons.broken_image_outlined,
                             size: 42,

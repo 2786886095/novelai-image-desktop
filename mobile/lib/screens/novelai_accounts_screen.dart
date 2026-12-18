@@ -163,8 +163,19 @@ class NovelAiAccountSelector extends StatelessWidget {
   final bool showManage;
   @override
   Widget build(BuildContext context) {
-    String t(String key) => _accountText(context, key);
-    final state = context.watch<AppState>(),
+    final (_, _, _, language) =
+        context.select<AppState, (String?, String, bool, String)>(
+      (s) => (
+        s.naiAccounts.active?.profile.id,
+        s.naiAccounts.profiles
+            .map((p) => '${p.id}:${p.label}:${p.method}')
+            .join('|'),
+        s.naiAccountLocked,
+        s.settings.language,
+      ),
+    );
+    String t(String key) => studioAgentText(language, key);
+    final state = context.read<AppState>(),
         profiles = state.naiAccounts.profiles;
     final active = state.naiAccounts.active?.profile,
         color = Theme.of(context).colorScheme;

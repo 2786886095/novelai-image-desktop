@@ -155,14 +155,15 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
         File('${library!.directory}${Platform.pathSeparator}${item.fileName}')
     ];
     showGalleryImagePreview(context,
-        images: [
-          for (final file in files)
-            ImageFiles.keepVisible(file.path)
-                ? imageFile(file, fit: BoxFit.contain)
-                : Center(
-                    child: Text(localFavoritesText(language, 'missing'),
-                        style: const TextStyle(color: Colors.white)))
-        ],
+        imageCount: files.length,
+        imageBuilder: (_, i) {
+          final file = files[i];
+          return ImageFiles.keepVisible(file.path)
+              ? imageFile(file, fit: BoxFit.contain)
+              : Center(
+                  child: Text(localFavoritesText(language, 'missing'),
+                      style: const TextStyle(color: Colors.white)));
+        },
         initialIndex: index,
         imagePaths: files.map((file) => file.path).toList(),
         captions: [for (final item in items) item.fileName],
@@ -186,7 +187,8 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => localFavoritesText(language, key);
     final current = library;
     final dates =

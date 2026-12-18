@@ -142,6 +142,104 @@ class LegacyPreferenceOffloaderTest {
         assertFalse(File(sharedPrefs, "FlutterSharedPreferences.xml.offload.tmp").exists())
     }
 
+    @Test
+    fun sanitizesIllegalXml10ControlCharsAndLoneSurrogatesOnFallbackAndOffloads() {
+        val sharedPrefs = temp.newFolder("shared_prefs_ctrl")
+        val privateKv = temp.newFolder("private_kv_ctrl")
+        val errorLog = File(temp.root, "offload-ctrl-error.txt")
+
+        val pad = "测试画风提示词".repeat(1200) // > 20 KiB UTF-8
+        // Include raw illegal XML 1.0 control bytes (0x00, 0x0B, 0x1B), illegal numeric ref &#11;,
+        // lone surrogate ref &#55357;, valid numeric ref &#10;, and a <double> entry.
+        val rawXml = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n" +
+            "<map>\n" +
+            "    <string name=\"flutter.artist_lab_random_v1_results\">" +
+            "head\u0000\u000B\u001B&#11;&#55357;&#10;mid$pad" +
+            "</string>\n" +
+            "    <double name=\"native_double\" value=\"2.5\" />\n" +
+            "</map>\n"
+
+        val xmlFile = File(sharedPrefs, "FlutterSharedPreferences.xml")
+        xmlFile.writeBytes(rawXml.toByteArray(StandardCharsets.UTF_8))
+
+        val result = LegacyPreferenceOffloader.offload(sharedPrefs, privateKv, errorLog)
+        assertFalse("Sanitizing fallback should succeed instead of failing offload", result.failed)
+        assertEquals(1, result.offloadedCount)
+        assertFalse(errorLog.exists())
+
+        val slim = xmlFile.readText(StandardCharsets.UTF_8)
+        val id = LegacyPreferenceOffloader.sha256Hex("artist_lab_random_v1_results")
+        assertTrue(slim.contains("<string name=\"flutter.artist_lab_random_v1_results\">${LegacyPreferenceOffloader.SENTINEL_PREFIX}$id</string>"))
+        assertTrue(slim.contains("<double name=\"native_double\" value=\"2.5\" />"))
+
+        val offloaded = File(privateKv, "$id.val").readText(StandardCharsets.UTF_8)
+        assertTrue(offloaded.startsWith("head     \nmid"))
+        assertTrue(offloaded.contains(pad))
+    }
+
+    @Test
+    fun sanitizesUtf8LoneSurrogatesAndNonCharactersInOffloaderAndBackupSnapshot() {
+        val sharedPrefs = temp.newFolder("shared_prefs_surrogate")
+        val privateKv = temp.newFolder("private_kv_surrogate")
+        val snapshotStage = temp.newFolder("snapshot_stage")
+        val errorLog = File(temp.root, "offload-surrogate-error.txt")
+
+        val pad = "测试画风提示词".repeat(1200) // > 20 KiB UTF-8
+        val prefixBytes = ("<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n" +
+            "<map>\n" +
+            "    <string name=\"flutter.artist_lab_random_v1_results\">head").toByteArray(StandardCharsets.UTF_8)
+        // Raw CESU-8 / UTF-8 lone surrogate U+D800 (ED A0 80) + U+FFFE (EF BF BE) + NUL (00)
+        val badBytes = byteArrayOf(
+            0xED.toByte(), 0xA0.toByte(), 0x80.toByte(),
+            0xEF.toByte(), 0xBF.toByte(), 0xBE.toByte(),
+            0x00.toByte(),
+        )
+        val suffixBytes = ("tail$pad</string>\n" +
+            "    <double name=\"flutter.weight_ratio\" value=\"0.75\" />\n" +
+            "</map>\n").toByteArray(StandardCharsets.UTF_8)
+
+        val xmlFile = File(sharedPrefs, "FlutterSharedPreferences.xml")
+        xmlFile.writeBytes(prefixBytes + badBytes + suffixBytes)
+
+        // First verify read-only BackupPreferenceSnapshot handles both the illegal bytes and <double>.
+        BackupPreferenceSnapshot.write(sharedPrefs, privateKv, snapshotStage)
+        val indexText = File(snapshotStage, "index.tsv").readText(StandardCharsets.UTF_8)
+        assertTrue(indexText.contains("artist_lab_random_v1_results\tstring\tvalue-0"))
+        assertTrue(indexText.contains("weight_ratio\tdouble\t0.75"))
+        val snapVal = File(snapshotStage, "value-0").readText(StandardCharsets.UTF_8)
+        assertTrue(snapVal.startsWith("head   tail"))
+
+        // Next verify LegacyPreferenceOffloader also offloads the same file cleanly.
+        val result = LegacyPreferenceOffloader.offload(sharedPrefs, privateKv, errorLog)
+        assertFalse(result.failed)
+        assertEquals(1, result.offloadedCount)
+        assertFalse(errorLog.exists())
+        val id = LegacyPreferenceOffloader.sha256Hex("artist_lab_random_v1_results")
+        val offloaded = File(privateKv, "$id.val").readText(StandardCharsets.UTF_8)
+        assertTrue(offloaded.startsWith("head   tail"))
+        assertTrue(offloaded.contains(pad))
+    }
+
+    @Test
+    fun backupSnapshotStillRejectsDoctypeEvenWithIllegalBytesPresent() {
+        val sharedPrefs = temp.newFolder("shared_prefs_xxe")
+        val snapshotStage = temp.newFolder("snapshot_stage_xxe")
+        val xmlFile = File(sharedPrefs, "FlutterSharedPreferences.xml")
+        xmlFile.writeBytes(
+            ("<?xml version='1.0' encoding='utf-8'?>\n" +
+                "<!DOCTYPE map [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>\n" +
+                "<map><string name=\"flutter.a\">\u0000&xxe;</string></map>\n")
+                .toByteArray(StandardCharsets.UTF_8)
+        )
+        var failed = false
+        try {
+            BackupPreferenceSnapshot.write(sharedPrefs, null, snapshotStage)
+        } catch (_: Exception) {
+            failed = true
+        }
+        assertTrue("DOCTYPE/XXE must remain strictly rejected", failed)
+    }
+
     private fun xmlEscape(text: String): String = text
         .replace("&", "&amp;")
         .replace("<", "&lt;")

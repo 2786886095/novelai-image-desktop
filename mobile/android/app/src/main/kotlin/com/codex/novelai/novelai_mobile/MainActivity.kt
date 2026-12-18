@@ -229,6 +229,8 @@ class MainActivity : FlutterActivity() {
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "langbai.novelai/native_text",
+            io.flutter.plugin.common.StandardMethodCodec.INSTANCE,
+            flutterEngine.dartExecutor.binaryMessenger.makeBackgroundTaskQueue(),
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "decodeGbk" -> {
@@ -314,6 +316,23 @@ class MainActivity : FlutterActivity() {
                     } catch (_: Exception) {
                         result.error("rescue_picker_failed", "Unable to open the rescue save dialog.", null)
                     }
+                }
+                "storageDiagnostics" -> {
+                    val sharedPrefs = File(applicationInfo.dataDir, "shared_prefs")
+                    val xml = File(sharedPrefs, "FlutterSharedPreferences.xml")
+                    val bak = File(sharedPrefs, "FlutterSharedPreferences.xml.bak")
+                    val kvDir = File(filesDir, "private_kv")
+                    val kvCount = kvDir.listFiles()?.count { it.isFile && it.name.endsWith(".val") } ?: 0
+                    fun readBounded(file: File): String = runCatching {
+                        if (!file.isFile) "" else file.readText().take(1500)
+                    }.getOrDefault("")
+                    result.success(mapOf(
+                        "offloadError" to readBounded(File(filesDir, "last-storage-offload-error.txt")),
+                        "lastCrash" to readBounded(File(filesDir, "last-native-crash.txt")),
+                        "prefsXmlBytes" to if (xml.isFile) xml.length() else 0L,
+                        "prefsBakBytes" to if (bak.isFile) bak.length() else 0L,
+                        "privateKvCount" to kvCount,
+                    ))
                 }
                 "unifiedStorageInfo" -> {
                     val control=java.io.File(filesDir,"unified-storage.json")

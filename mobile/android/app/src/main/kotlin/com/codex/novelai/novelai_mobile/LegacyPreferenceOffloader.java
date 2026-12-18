@@ -61,8 +61,11 @@ public final class LegacyPreferenceOffloader {
         "artist_ranking_count_cache_v1",
         "artist_identity_index_v1",
         "artist_lab_random_v1_favorites",
+        "artist_lab_random_v1_results",
         "v5_artist_repair_v1_favorites",
-        "v5_artist_draw_v1_favorites"
+        "v5_artist_repair_v1_results",
+        "v5_artist_draw_v1_favorites",
+        "v5_artist_draw_v1_results"
     )));
 
     public static final class OffloadResult {
@@ -148,58 +151,94 @@ public final class LegacyPreferenceOffloader {
             File xmlTmp = new File(sharedPrefsDir, "FlutterSharedPreferences.xml.offload.tmp");
             if (xmlTmp.exists()) xmlTmp.delete();
 
-            List<File[]> pendingCommits = new ArrayList<>();
             try {
-                XMLReader reader = newSafeXmlReader();
-                Handler handler;
-                try (FileOutputStream xmlFos = new FileOutputStream(xmlTmp);
-                     Writer xmlWriter = new BufferedWriter(
-                         new OutputStreamWriter(xmlFos, StandardCharsets.UTF_8), 65536);
-                     InputStream input = new BufferedInputStream(new FileInputStream(source), 65536)) {
-                    handler = new Handler(privateKvDir, xmlWriter, pendingCommits);
-                    reader.setContentHandler(handler);
-                    reader.setErrorHandler(handler);
-                    try {
-                        reader.parse(new InputSource(input));
-                    } finally {
-                        handler.closeActiveSpillQuietly();
-                    }
-                    if (!handler.rootSeen || handler.depth != 0) {
-                        throw new IOException("Incomplete preferences XML");
-                    }
-                    xmlWriter.flush();
-                    xmlFos.getFD().sync();
-                }
-
-                if (handler.offloadedCount == 0) {
-                    xmlTmp.delete();
-                    ensureMarker(privateKvDir, marker);
-                    return new OffloadResult(0, false, false);
-                }
-
-                validateSlimXml(xmlTmp, handler.topLevelEntryCount);
-
-                // Commit every offloaded value file BEFORE swapping the slimmed XML so a crash
-                // mid-commit never leaves a dangling sentinel pointing at a missing payload.
-                for (File[] pair : pendingCommits) {
-                    replaceFile(pair[0], pair[1]);
-                }
-                replaceFile(xmlTmp, main);
-                if (bak.exists()) {
-                    bak.delete();
-                }
-                ensureMarker(privateKvDir, marker);
+                OffloadResult strict = runOffloadPass(source, main, bak, privateKvDir, marker, xmlTmp, false);
                 if (errorLogFile != null && errorLogFile.isFile()) errorLogFile.delete();
-                return new OffloadResult(handler.offloadedCount, false, false);
+                return strict;
+            } catch (SAXParseException parseError) {
+                xmlTmp.delete();
+                cleanupStaleTemps(privateKvDir);
+                // Android's FastXmlSerializer can emit XML 1.0 illegal control bytes or
+                // lone surrogate numeric character references (e.g. from pasted logs/prompts).
+                // Retry once with a streaming XML 1.0 sanitizer so an isolated bad byte in a
+                // huge preferences file never aborts offloading and triggers a boot OOM loop.
+                try {
+                    OffloadResult sanitized = runOffloadPass(source, main, bak, privateKvDir, marker, xmlTmp, true);
+                    if (errorLogFile != null && errorLogFile.isFile()) errorLogFile.delete();
+                    return sanitized;
+                } catch (Throwable retryError) {
+                    xmlTmp.delete();
+                    cleanupStaleTemps(privateKvDir);
+                    writeError(errorLogFile, retryError);
+                    return new OffloadResult(0, false, true);
+                }
             } catch (Throwable error) {
                 xmlTmp.delete();
-                for (File[] pair : pendingCommits) {
-                    if (pair[0] != null && pair[0].exists()) pair[0].delete();
-                }
                 cleanupStaleTemps(privateKvDir);
                 writeError(errorLogFile, error);
                 return new OffloadResult(0, false, true);
             }
+        }
+    }
+
+    private static OffloadResult runOffloadPass(
+            File source,
+            File main,
+            File bak,
+            File privateKvDir,
+            File marker,
+            File xmlTmp,
+            boolean sanitizeXml10) throws Exception {
+        List<File[]> pendingCommits = new ArrayList<>();
+        try {
+            XMLReader reader = newSafeXmlReader();
+            Handler handler;
+            try (FileOutputStream xmlFos = new FileOutputStream(xmlTmp);
+                 Writer xmlWriter = new BufferedWriter(
+                     new OutputStreamWriter(xmlFos, StandardCharsets.UTF_8), 65536);
+                 InputStream rawInput = new BufferedInputStream(new FileInputStream(source), 65536);
+                 InputStream input = sanitizeXml10 ? new Xml10SanitizingInputStream(rawInput) : rawInput) {
+                handler = new Handler(privateKvDir, xmlWriter, pendingCommits);
+                reader.setContentHandler(handler);
+                reader.setErrorHandler(handler);
+                try {
+                    reader.parse(new InputSource(input));
+                } finally {
+                    handler.closeActiveSpillQuietly();
+                }
+                if (!handler.rootSeen || handler.depth != 0) {
+                    throw new IOException("Incomplete preferences XML");
+                }
+                xmlWriter.flush();
+                xmlFos.getFD().sync();
+            }
+
+            if (handler.offloadedCount == 0 && !sanitizeXml10) {
+                xmlTmp.delete();
+                ensureMarker(privateKvDir, marker);
+                return new OffloadResult(0, false, false);
+            }
+
+            validateSlimXml(xmlTmp, handler.topLevelEntryCount);
+
+            // Commit every offloaded value file BEFORE swapping the slimmed XML so a crash
+            // mid-commit never leaves a dangling sentinel pointing at a missing payload.
+            for (File[] pair : pendingCommits) {
+                replaceFile(pair[0], pair[1]);
+            }
+            replaceFile(xmlTmp, main);
+            if (bak.exists()) {
+                bak.delete();
+            }
+            ensureMarker(privateKvDir, marker);
+            return new OffloadResult(handler.offloadedCount, false, false);
+        } catch (Throwable error) {
+            xmlTmp.delete();
+            for (File[] pair : pendingCommits) {
+                if (pair[0] != null && pair[0].exists()) pair[0].delete();
+            }
+            if (error instanceof Exception) throw (Exception) error;
+            throw new IOException(String.valueOf(error), error);
         }
     }
 
@@ -456,7 +495,7 @@ public final class LegacyPreferenceOffloader {
                         writeOpenTag(tag, attrs, false);
                         xmlOut.write('\n');
                     } else if ("int".equals(tag) || "long".equals(tag) || "float".equals(tag)
-                            || "boolean".equals(tag) || "null".equals(tag)) {
+                            || "double".equals(tag) || "boolean".equals(tag) || "null".equals(tag)) {
                         writeOpenTag(tag, attrs, true);
                         xmlOut.write('\n');
                     } else {
@@ -636,6 +675,146 @@ public final class LegacyPreferenceOffloader {
                 xmlOut.write('"');
             }
             xmlOut.write(selfClosing ? " />" : ">");
+        }
+    }
+
+    /**
+     * O(1)-memory streaming filter used ONLY as a fallback when strict XML 1.0
+     * parsing fails. Replaces XML 1.0 illegal C0 control bytes and illegal numeric
+     * character references (e.g. &#0;..&#31; except tab/LF/CR, or lone surrogates
+     * &#55296;..&#57343;) with space (0x20) while leaving all valid UTF-8, entities
+     * and markup untouched.
+     */
+    static final class Xml10SanitizingInputStream extends InputStream {
+        private final PushbackInputStream in;
+
+        Xml10SanitizingInputStream(InputStream in) {
+            this.in = new PushbackInputStream(in, 24);
+        }
+
+        private static boolean isIllegalRawByte(int b) {
+            return b >= 0 && b < 0x20 && b != 0x09 && b != 0x0A && b != 0x0D;
+        }
+
+        private static boolean isIllegalXml10CodePoint(long cp) {
+            return cp <= 0L
+                || (cp < 0x20L && cp != 0x09L && cp != 0x0AL && cp != 0x0DL)
+                || (cp >= 0xD800L && cp <= 0xDFFFL)
+                || cp == 0xFFFEL
+                || cp == 0xFFFFL
+                || cp > 0x10FFFFL;
+        }
+
+        @Override public int read() throws IOException {
+            int b = in.read();
+            if (b < 0) return -1;
+            if (isIllegalRawByte(b)) return 0x20;
+            // Sanitize UTF-8 encoded lone surrogates (ED A0 80 .. ED BF BF,
+            // i.e. U+D800..U+DFFF) and XML 1.0 non-characters U+FFFE / U+FFFF
+            // (EF BF BE / EF BF BF) emitted by legacy Android serializers.
+            if (b == 0xED) {
+                int b2 = in.read();
+                if (b2 < 0) return b;
+                if ((b2 & 0xE0) == 0xA0) {
+                    int b3 = in.read();
+                    if (b3 < 0) {
+                        in.unread(b2);
+                        return b;
+                    }
+                    if ((b3 & 0xC0) == 0x80) {
+                        return 0x20;
+                    }
+                    in.unread(b3);
+                }
+                in.unread(b2);
+                return b;
+            }
+            if (b == 0xEF) {
+                int b2 = in.read();
+                if (b2 < 0) return b;
+                if (b2 == 0xBF) {
+                    int b3 = in.read();
+                    if (b3 < 0) {
+                        in.unread(b2);
+                        return b;
+                    }
+                    if (b3 == 0xBE || b3 == 0xBF) {
+                        return 0x20;
+                    }
+                    in.unread(b3);
+                }
+                in.unread(b2);
+                return b;
+            }
+            if (b != '&') return b;
+
+            int next = in.read();
+            if (next < 0) return '&';
+            if (next != '#') {
+                in.unread(next);
+                return '&';
+            }
+
+            // Read candidate numeric character reference &#...; (up to 16 chars after &#).
+            byte[] buf = new byte[18];
+            int len = 0;
+            buf[len++] = '#';
+            boolean hex = false;
+            boolean endedWithSemi = false;
+            int digitCount = 0;
+            long cp = 0L;
+            boolean validDigits = true;
+
+            while (len < buf.length) {
+                int c = in.read();
+                if (c < 0) break;
+                buf[len++] = (byte) c;
+                if (c == ';') {
+                    endedWithSemi = true;
+                    break;
+                }
+                if (len == 2 && (c == 'x' || c == 'X')) {
+                    hex = true;
+                    continue;
+                }
+                int digit = -1;
+                if (c >= '0' && c <= '9') digit = c - '0';
+                else if (hex && c >= 'a' && c <= 'f') digit = 10 + (c - 'a');
+                else if (hex && c >= 'A' && c <= 'F') digit = 10 + (c - 'A');
+                if (digit < 0) {
+                    validDigits = false;
+                    break;
+                }
+                digitCount++;
+                if (cp <= 0x110000L) {
+                    cp = cp * (hex ? 16L : 10L) + digit;
+                }
+            }
+
+            if (endedWithSemi && validDigits && digitCount > 0 && isIllegalXml10CodePoint(cp)) {
+                return 0x20;
+            }
+
+            in.unread(buf, 0, len);
+            return '&';
+        }
+
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            if (len <= 0) return 0;
+            int first = read();
+            if (first < 0) return -1;
+            b[off] = (byte) first;
+            int count = 1;
+            while (count < len) {
+                int next = read();
+                if (next < 0) break;
+                b[off + count++] = (byte) next;
+            }
+            return count;
+        }
+
+        @Override public void close() throws IOException {
+            in.close();
         }
     }
 }

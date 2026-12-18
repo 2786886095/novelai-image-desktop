@@ -376,6 +376,9 @@ class GenerateScreen extends StatelessWidget {
         label: text.stylePrompt,
         value: p.stylePrompt,
         lockKind: 'style',
+        onTyping: (value) =>
+            state.setTypingParam((params) => params.stylePrompt = value),
+        flushTyping: state.flushPromptTyping,
         onChanged: (value) =>
             state.setParam((params) => params.stylePrompt = value),
       ),
@@ -388,6 +391,9 @@ class GenerateScreen extends StatelessWidget {
         maxLines: 5,
         showRelatedTags: true,
         showTextTools: true,
+        onTyping: (value) =>
+            state.setTypingParam((params) => params.positivePrompt = value),
+        flushTyping: state.flushPromptTyping,
         onChanged: (value) =>
             state.setParam((params) => params.positivePrompt = value),
       ),
@@ -407,6 +413,9 @@ class GenerateScreen extends StatelessWidget {
         value: p.negativePrompt,
         maxLines: 3,
         lockKind: 'negative',
+        onTyping: (value) =>
+            state.setTypingParam((params) => params.negativePrompt = value),
+        flushTyping: state.flushPromptTyping,
         onChanged: (value) =>
             state.setParam((params) => params.negativePrompt = value),
       ),
@@ -1760,6 +1769,8 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                               onTap: () => Navigator.pop(context, item),
                               child: imageFile(File(item.filePath),
                                   fit: BoxFit.contain,
+                                  cacheWidth: 320,
+                                  filterQuality: FilterQuality.low,
                                   errorBuilder: (_, __, ___) =>
                                       const Icon(Icons.broken_image_outlined)));
                         })),
@@ -1905,6 +1916,8 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
                                           child: imageFile(
                                             File(image.filePath),
                                             fit: BoxFit.contain,
+                                            cacheWidth: 480,
+                                            filterQuality: FilterQuality.low,
                                             errorBuilder: (_, __, ___) =>
                                                 const Icon(Icons
                                                     .broken_image_outlined),
@@ -2667,10 +2680,16 @@ class _PreviewCard extends StatelessWidget {
     final previewInput = state.previewInput;
     final path = previewInput?.filePath ?? current?.filePath;
     final livePreview = state.generationPreview;
-    final history = state.generationPreviewHistory;
-    final historyIndex = history.indexWhere((item) => item.filePath == path);
-    final paths = historyIndex < 0 ? <String>[if (path != null) path] :
-        history.map((item) => item.filePath).toList();
+    final history = livePreview != null
+        ? const <HistoryItem>[]
+        : state.generationPreviewHistory;
+    final historyIndex =
+        path == null ? -1 : history.indexWhere((item) => item.filePath == path);
+    final paths = livePreview != null
+        ? const <String>[]
+        : historyIndex < 0
+            ? <String>[if (path != null) path]
+            : history.map((item) => item.filePath).toList(growable: false);
     if (isAndroidRedesign(context)) {
       final width = livePreview != null ? state.params.width : previewInput?.width ?? current?.width ?? 0;
       final height = livePreview != null ? state.params.height : previewInput?.height ?? current?.height ?? 0;
@@ -2691,8 +2710,10 @@ class _PreviewCard extends StatelessWidget {
             : available ? imageFile(File(path), fit: BoxFit.contain, errorBuilder: failure)
             : Center(child: Padding(padding: const EdgeInsets.all(16),
                 child: Text(path == null ? text.previewEmpty : unavailable, textAlign: TextAlign.center))),
-          gallery: livePreview == null && available
-            ? paths.map((p) => imageFile(File(p), fit: BoxFit.contain, errorBuilder: failure)).toList() : null,
+          galleryCount: livePreview == null && available ? paths.length : null,
+          galleryBuilder: livePreview == null && available
+            ? (_, i) => imageFile(File(paths[i]), fit: BoxFit.contain, errorBuilder: failure)
+            : null,
           imagePaths: livePreview == null && available ? paths : null,
           initialIndex: historyIndex < 0 ? 0 : historyIndex,
           onIndexChanged: livePreview != null || historyIndex < 0 ? null
@@ -2724,7 +2745,8 @@ class _PreviewCard extends StatelessWidget {
               ZoomableImage(
                 key: const ValueKey("generate-preview-viewport"),
                 image: imageFile(File(path), fit: BoxFit.contain, errorBuilder: failure),
-                gallery: paths.map((p) => imageFile(File(p), fit: BoxFit.contain, errorBuilder: failure)).toList(),
+                galleryCount: paths.length,
+                galleryBuilder: (_, i) => imageFile(File(paths[i]), fit: BoxFit.contain, errorBuilder: failure),
                 imagePaths: paths,
                 initialIndex: historyIndex < 0 ? 0 : historyIndex,
                 onIndexChanged: historyIndex < 0 ? null :
@@ -3087,7 +3109,8 @@ class _ParamControls extends StatelessWidget {
             min: 1,
             max: 50,
             divisions: 49,
-            onChanged: (v) { if (!p.isMediumEffort) state.setParam((x) => x.steps = v.round()); },
+            onChanged: (v) { if (!p.isMediumEffort) state.setParamTransient((x) => x.steps = v.round()); },
+            onChangeEnd: (_) => state.flushParamPersistence(),
             display: '${p.isMediumEffort ? 14 : p.steps}'),
         _Slider(
             label: 'CFG Scale',
@@ -3095,8 +3118,9 @@ class _ParamControls extends StatelessWidget {
             min: 1,
             max: 10,
             divisions: 45,
-            onChanged: (v) => state.setParam(
+            onChanged: (v) => state.setParamTransient(
                 (x) => x.cfgScale = double.parse(v.toStringAsFixed(1))),
+            onChangeEnd: (_) => state.flushParamPersistence(),
             display: p.cfgScale.toStringAsFixed(1)),
         if (!p.isMediumEffort) _Slider(
             label: 'CFG Rescale',
@@ -3104,8 +3128,9 @@ class _ParamControls extends StatelessWidget {
             min: 0,
             max: 1,
             divisions: 100,
-            onChanged: (v) => state.setParam(
+            onChanged: (v) => state.setParamTransient(
                 (x) { if (!p.isMediumEffort) x.cfgRescale = double.parse(v.toStringAsFixed(2)); }),
+            onChangeEnd: (_) => state.flushParamPersistence(),
             display: p.cfgRescale.toStringAsFixed(2)),
         if (p.supportsNoiseScheduleControl) ...[
           const SizedBox(height: 6),
@@ -4555,7 +4580,7 @@ class _ReferencePresetLibraryPanelState
       if (mounted && stored != null && _presetPageSizes.contains(stored)) {
         setState(() => _presetPageSize = stored);
       }
-    });
+    }).catchError((Object _) {});
   }
 
   String _fromLibrary(String lang)=>const {'zh-CN':'从图库添加','zh-TW':'從圖庫新增','en-US':'Add from workbench gallery','ja-JP':'作品一覧から追加','ko-KR':'작품 갤러리에서 추가'}[lang]??'Add from workbench gallery';
@@ -4621,7 +4646,10 @@ class _ReferencePresetLibraryPanelState
                 children: [
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 220),
-                    child: imageFile(File(sourcePath), fit: BoxFit.contain),
+                    child: imageFile(File(sourcePath),
+                        fit: BoxFit.contain,
+                        cacheWidth: 480,
+                        filterQuality: FilterQuality.low),
                   ),
                   const SizedBox(height: 12),
                   TextField(
@@ -5113,8 +5141,11 @@ class _ReferencePresetLibraryPanelState
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final language = state.settings.language;
+    final (allReferencePresets, _, language) = context.select<AppState,
+        (List<ReferencePreset>, List<String>, String)>(
+      (s) => (s.referencePresets, s.referencePresetGroups, s.settings.language),
+    );
+    final state = context.read<AppState>();
     String t(String key) => mobileUiTextFor(language, key);
     String countText(String key, int count) =>
         t(key).replaceAll('{count}', '$count');
@@ -5122,7 +5153,7 @@ class _ReferencePresetLibraryPanelState
     String groupName(String group) =>
         localizeReferencePresetGroup(group, language);
     final normalizedQuery = _query.trim().toLowerCase();
-    final presets = state.referencePresets.where((preset) {
+    final presets = allReferencePresets.where((preset) {
       final matchesGroup = _group == _allGroups ||
           (_group == _ungrouped
               ? preset.group.isEmpty
@@ -5595,10 +5626,10 @@ class _ReferencePresetLibraryPanelState
                               _presetPageSize = value;
                               _presetPage = 1;
                             });
-                            SharedPreferences.getInstance().then(
-                              (prefs) =>
-                                  prefs.setInt(_presetPageSizeKey, value),
-                            );
+                            SharedPreferences.getInstance()
+                                .then((prefs) =>
+                                    prefs.setInt(_presetPageSizeKey, value))
+                                .catchError((Object _) => false);
                           },
                         ),
                       ],
@@ -5944,6 +5975,7 @@ class _Slider extends StatelessWidget {
   final int divisions;
   final String display;
   final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeEnd;
   const _Slider(
       {required this.label,
       this.help,
@@ -5952,7 +5984,8 @@ class _Slider extends StatelessWidget {
       required this.max,
       required this.divisions,
       required this.display,
-      required this.onChanged});
+      required this.onChanged,
+      this.onChangeEnd});
   @override
   Widget build(BuildContext context) =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -5967,7 +6000,8 @@ class _Slider extends StatelessWidget {
             max: max,
             divisions: divisions,
             label: display,
-            onChanged: onChanged),
+            onChanged: onChanged,
+            onChangeEnd: onChangeEnd),
         if (help?.isNotEmpty == true)
           Padding(
             padding: const EdgeInsets.only(left: 4, right: 4, bottom: 6),

@@ -28,8 +28,8 @@ class _GalleryFavoriteButtonState extends State<GalleryFavoriteButton> {
 
   @override
   Widget build(BuildContext context) {
-    final text =
-            galleryLibraryText(context.watch<AppState>().settings.language),
+    final text = galleryLibraryText(
+            context.select<AppState, String>((s) => s.settings.language)),
         store = GalleryFavoritesStore.instance;
     return AnimatedBuilder(
         animation: store,
@@ -75,7 +75,7 @@ class GalleryFavoritesButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IconButton(
       tooltip: galleryLibraryText(
-          context.watch<AppState>().settings.language)['library'],
+          context.select<AppState, String>((s) => s.settings.language))['library'],
       icon: const Icon(Icons.favorite_border),
       onPressed: () => Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const GalleryFavoritesScreen())));
@@ -98,7 +98,8 @@ class _GalleryFavoritesScreenState extends State<GalleryFavoritesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final language = context.watch<AppState>().settings.language,
+    final language =
+            context.select<AppState, String>((s) => s.settings.language),
         text = galleryLibraryText(language),
         store = GalleryFavoritesStore.instance;
     return AnimatedBuilder(
@@ -220,6 +221,7 @@ class _GalleryFavoritesScreenState extends State<GalleryFavoritesScreen> {
                                                     width: double.infinity,
                                                     child: _FavoriteImage(
                                                         item: item,
+                                                        cacheWidth: 480,
                                                         url: (item.images.firstOrNull?[
                                                                         'thumb'] ??
                                                                     '')
@@ -328,12 +330,16 @@ class _GalleryFavoritesScreenState extends State<GalleryFavoritesScreen> {
 class _FavoriteImage extends StatelessWidget {
   final GalleryFavorite item;
   final String url;
-  const _FavoriteImage({required this.item, required this.url});
+  final int? cacheWidth;
+  const _FavoriteImage({required this.item, required this.url, this.cacheWidth});
   @override
   Widget build(BuildContext context) => url.isEmpty
       ? const Center(child: Icon(Icons.image_not_supported_outlined))
       : Image.network(url,
           fit: BoxFit.contain,
+          cacheWidth: cacheWidth,
+          filterQuality:
+              cacheWidth != null ? FilterQuality.low : FilterQuality.medium,
           headers: item.source == 'aitag'
               ? aitagImageHeaders
               : {
@@ -356,12 +362,12 @@ class _FavoriteDetailState extends State<_FavoriteDetail> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item,
-        text = galleryLibraryText(context.watch<AppState>().settings.language);
+        language = context.select<AppState, String>((s) => s.settings.language),
+        text = galleryLibraryText(language);
     return Scaffold(
         appBar: AppBar(
             title: studioAppBarTitle(context, Text(item.source == 'tags-gallery'
-                ? localizedGalleryTag(
-                    item.title, context.watch<AppState>().settings.language)
+                ? localizedGalleryTag(item.title, language)
                 : item.title)),
             actions: [GalleryFavoriteButton(item: item)]),
         body: SafeArea(

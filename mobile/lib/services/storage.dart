@@ -12,6 +12,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:archive/archive.dart';
 import 'package:gal/gal.dart';
@@ -221,6 +222,20 @@ class Storage {
   ({File file, String name})? _metadataInspectorSession;
   Future<UnifiedPreferences> get _prefs => UnifiedStorage.preferences();
 
+  bool protectExistingDataOnBootFailure = false;
+  static final _explicitRestoreZone = Object();
+
+  Future<T> runExplicitRestore<T>(Future<T> Function() action) =>
+      runZoned(action, zoneValues: {_explicitRestoreZone: true});
+
+  void _assertWritable() {
+    if (protectExistingDataOnBootFailure &&
+        Zone.current[_explicitRestoreZone] != true) {
+      throw StateError(
+          '启动读取本机数据失败，已暂停写入以保护原数据。请先重试读取或通过备份恢复。');
+    }
+  }
+
   /// Sensitive backup hooks. Plain legacy Storage does not silently import a vault.
   Future<Map<String, dynamic>?> exportNovelAiAccountsBackup() async => null;
   Future<Future<void> Function()> prepareNovelAiAccountsRestore(
@@ -418,6 +433,7 @@ class Storage {
 
   Future<Map<String,dynamic>> saveOpenAIEditConfiguration(Map<String,dynamic> config,
       String secret, {required String expectedId}) => _settingsTransaction(() async {
+    _assertWritable();
     final current=await getSettings();
     if((current.openAIEdit['credentialId'] ?? '')!=expectedId) throw StateError('Edit configuration changed');
     imageEditEndpoint(OpenAIEditConfig.fromJson(config).baseUrl);
@@ -451,18 +467,26 @@ class Storage {
   Future<void> setBaiduSecret(String value) =>
       _secure.write(key: 'baidu_secret', value: value);
 
+  static bool _isFatalStorageReadError(Object error) =>
+      error is OutOfMemoryError ||
+      error is FileSystemException ||
+      error is PlatformException;
+
   Future<AppSettings> getSettings() async {
     final raw = (await _prefs).getString(_kSettings);
     if (raw == null) return AppSettings();
     try {
       return AppSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-    } catch (_) {
-      if (UnifiedStorage.active != null || UnifiedStorage.backupSnapshot != null) rethrow;
+    } catch (error) {
+      if (_isFatalStorageReadError(error) ||
+          UnifiedStorage.active != null ||
+          UnifiedStorage.backupSnapshot != null) rethrow;
       return AppSettings();
     }
   }
 
   Future<void> setSettings(AppSettings settings) {
+    _assertWritable();
     final snapshot = AppSettings.fromJson(
         jsonDecode(jsonEncode(settings.toJson())) as Map<String, dynamic>);
     final imageCommit = Zone.current[_imageCommitZone] == true;
@@ -498,8 +522,10 @@ class Storage {
       return AgentWorkspace.fromJson(
         Map<String, dynamic>.from(jsonDecode(raw) as Map),
       );
-    } catch (_) {
-      if (UnifiedStorage.active != null || UnifiedStorage.backupSnapshot != null) rethrow;
+    } catch (error) {
+      if (_isFatalStorageReadError(error) ||
+          UnifiedStorage.active != null ||
+          UnifiedStorage.backupSnapshot != null) rethrow;
       return AgentWorkspace();
     }
   }
@@ -516,6 +542,7 @@ class Storage {
   }
 
   Future<void> setAgentWorkspace(AgentWorkspace workspace) async {
+    _assertWritable();
     workspace.updatedAt = agentNow();
     final saved = await (await _prefs)
         .setString(_kAgentWorkspace, jsonEncode(workspace.toJson()));
@@ -527,11 +554,13 @@ class Storage {
           .where((item) => item.trim().isNotEmpty)
           .toSet();
 
-  Future<void> setAgentAlwaysAllowedTools(Set<String> tools) async =>
-      (await _prefs).setStringList(
-        _kAgentAlwaysAllowedTools,
-        tools.toList()..sort(),
-      );
+  Future<void> setAgentAlwaysAllowedTools(Set<String> tools) async {
+    _assertWritable();
+    await (await _prefs).setStringList(
+      _kAgentAlwaysAllowedTools,
+      tools.toList()..sort(),
+    );
+  }
 
   Future<Directory> agentWorkspaceDirectory() async {
     final documents = await UnifiedStorage.documents();
@@ -705,12 +734,15 @@ class Storage {
       if (valid.length != library.presets.length) {
         final repaired =
             ReferencePresetLibrary(groups: library.groups, presets: valid);
-        await setReferencePresetLibrary(repaired);
+        if (!protectExistingDataOnBootFailure) {
+          await setReferencePresetLibrary(repaired);
+        }
         return repaired;
       }
       return library;
-    } catch (_) {
-      if (UnifiedStorage.backupSnapshot != null) rethrow;
+    } catch (error) {
+      if (_isFatalStorageReadError(error) ||
+          UnifiedStorage.backupSnapshot != null) rethrow;
       return const ReferencePresetLibrary();
     }
   }
@@ -842,6 +874,7 @@ class Storage {
   Future<Set<String>> selectedMetadataFields(Set<String> available) async =>
       available.difference((await _prefs).getStringList(_excludedMetadataFields)?.toSet() ?? {});
   Future<void> rememberMetadataFields(Set<String> available, Set<String> selected) async {
+    _assertWritable();
     if (available.isEmpty) return;
     final prefs = await _prefs;
     final excluded = (prefs.getStringList(_excludedMetadataFields) ?? []).toSet()
@@ -858,6 +891,7 @@ class Storage {
       (await _prefs).getStringList(_importFields)?.toSet() ?? <String>{};
 
   Future<void> setImageImportFields(Set<String> fields) async {
+    _assertWritable();
     if (!await (await _prefs).setStringList(_importFields, fields.toList()..sort())) {
       throw StateError('Could not save image import field selection.');
     }
@@ -868,14 +902,18 @@ class Storage {
     return values?.toSet();
   }
 
-  Future<void> setAitagCompatibleParams(Set<String> values) async =>
-      (await _prefs).setStringList(_kAitagCompatibleParams, values.toList());
+  Future<void> setAitagCompatibleParams(Set<String> values) async {
+    _assertWritable();
+    await (await _prefs).setStringList(_kAitagCompatibleParams, values.toList());
+  }
 
   Future<bool> hasSeenNetworkOnboarding() async =>
       (await _prefs).getBool(_kNetworkOnboarding) ?? false;
 
-  Future<void> markNetworkOnboardingSeen() async =>
-      (await _prefs).setBool(_kNetworkOnboarding, true);
+  Future<void> markNetworkOnboardingSeen() async {
+    _assertWritable();
+    await (await _prefs).setBool(_kNetworkOnboarding, true);
+  }
 
   /// Read before normalizing old params: missing differs from intentionally empty.
   /// Legacy locks are only a migration fallback, not a second live text source.
@@ -922,7 +960,8 @@ class Storage {
       repaired.negativePrompt =
           retained.negativePrompt ?? repaired.negativePrompt;
     }
-    if (UnifiedStorage.backupSnapshot == null &&
+    if (!protectExistingDataOnBootFailure &&
+        UnifiedStorage.backupSnapshot == null &&
         (raw == null || jsonEncode(decoded) != jsonEncode(repaired.toJson()))) {
       await setParams(repaired);
     }
@@ -930,6 +969,7 @@ class Storage {
   }
 
   Future<void> setParams(GenerateParams p) async {
+    _assertWritable();
     if (!await (await _prefs)
         .setString(_kParams, jsonEncode(p.normalized().toJson()))) {
       throw StateError('Generation parameters could not be saved.');
@@ -947,12 +987,14 @@ class Storage {
           .take(32)
           .map((v) => CharCaptionItem.fromJson(Map<String, dynamic>.from(v)))
           .toList();
-    } catch (_) {
+    } catch (error) {
+      if (_isFatalStorageReadError(error)) rethrow;
       return [];
     }
   }
 
   Future<void> setCharacterPrompts(List<CharCaptionItem> captions) {
+    _assertWritable();
     // Snapshot before awaiting preferences so rapid edits cannot mutate an in-flight write.
     final value = jsonEncode(captions.map((c) => c.toJson()).toList());
     return _prefs.then((prefs) async {
@@ -973,6 +1015,7 @@ class Storage {
 
   Future<void> _saveVerifiedString(
       String key, String value, String error) async {
+    _assertWritable();
     final prefs = await _prefs;
     try {
       if (!await prefs.setString(key, value)) throw StateError(error);
@@ -1003,6 +1046,7 @@ class Storage {
   }
 
   Future<void> setComicRun(Map<String, dynamic> run) {
+    _assertWritable();
     final value = jsonEncode(run);
     return _prefs.then((prefs) async {
       if (!await prefs.setString('comic_run_v1', value)) {
@@ -1221,7 +1265,8 @@ class Storage {
         items = list
             .map((e) => HistoryItem.fromJson(e as Map<String, dynamic>))
             .toList();
-      } catch (_) {
+      } catch (error) {
+        if (_isFatalStorageReadError(error)) rethrow;
         items = [];
       }
       // Applies equally to decoded, absent and invalid snapshots. Never tag an
@@ -1234,6 +1279,7 @@ class Storage {
 
   Future<void> writeHistory(List<HistoryItem> items) => historyTransaction(()=>_writeHistory(items));
   Future<void> _writeHistory(List<HistoryItem> items) async {
+    _assertWritable();
     final committed = List<HistoryItem>.of(items);
     final data = committed.map((e) => e.toJson()).toList();
     // Encode off the UI isolate when the list is large enough to matter.
@@ -1290,7 +1336,8 @@ class Storage {
           .toList();
       writeCache(items);
       return List.of(items);
-    } catch (_) {
+    } catch (error) {
+      if (_isFatalStorageReadError(error)) rethrow;
       writeCache([]);
       return [];
     }
@@ -1301,6 +1348,7 @@ class Storage {
     List<TextToolHistoryItem> items,
     void Function(List<TextToolHistoryItem>) writeCache,
   ) async {
+    _assertWritable();
     writeCache(List.of(items));
     final data = items.map((e) => e.toJson()).toList();
     await (await _prefs).setString(key, jsonEncode(data));
@@ -1314,12 +1362,14 @@ class Storage {
       return list
           .map((e) => HistoryGroup.fromJson(e as Map<String, dynamic>))
           .toList();
-    } catch (_) {
+    } catch (error) {
+      if (_isFatalStorageReadError(error)) rethrow;
       return [];
     }
   }
 
   Future<void> writeGroups(List<HistoryGroup> groups) async {
+    _assertWritable();
     final raw = jsonEncode(groups.map((e) => e.toJson()).toList());
     await (await _prefs).setString(_kGroups, raw);
   }

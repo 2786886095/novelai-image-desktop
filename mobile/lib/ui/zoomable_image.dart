@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'image_actions_menu.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -11,19 +12,26 @@ import '../services/image_clipboard.dart';
 import '../i18n/image_actions_text.dart';
 
 Future<void> showGalleryImagePreview(BuildContext context,
-    {required List<Widget> images,
+    {List<Widget> images = const [],
+    int? imageCount,
+    Widget Function(BuildContext context, int index)? imageBuilder,
     int initialIndex = 0,
     List<String>? captions,
     List<String>? imagePaths,
     ValueChanged<int>? onIndexChanged,
     Widget Function(BuildContext, int)? actionsBuilder,
     Widget Function(BuildContext, int)? footerBuilder}) async {
-  if (images.isEmpty) return;
+  final count = imageBuilder != null && (imageCount ?? 0) > 0
+      ? imageCount!
+      : images.length;
+  if (count <= 0) return;
   await showDialog<void>(
       context: context,
       barrierColor: Colors.black,
       builder: (_) => _FullscreenImageViewer(
           images: images,
+          imageCount: imageCount,
+          imageBuilder: imageBuilder,
           initialIndex: initialIndex,
           language: context.read<AppState>().settings.language,
           captions: captions,
@@ -74,10 +82,33 @@ Future<void> _copyImage(BuildContext context, String path) async {
   }
 }
 
+class _LazyGalleryList extends ListBase<Widget> {
+  final int _length;
+  final Widget Function(BuildContext context, int index) _builder;
+  _LazyGalleryList(this._length, this._builder);
+
+  @override
+  int get length => _length;
+
+  @override
+  set length(int value) =>
+      throw UnsupportedError('Lazy gallery list is read-only');
+
+  @override
+  Widget operator [](int index) =>
+      Builder(builder: (context) => _builder(context, index));
+
+  @override
+  void operator []=(int index, Widget value) =>
+      throw UnsupportedError('Lazy gallery list is read-only');
+}
+
 class ZoomableImage extends StatefulWidget {
   final Widget image;
   final Color? backgroundColor;
-  final List<Widget>? gallery;
+  final List<Widget>? _gallery;
+  final int? galleryCount;
+  final Widget Function(BuildContext context, int index)? galleryBuilder;
   final int initialIndex;
   final List<String>? imagePaths;
   final ValueChanged<int>? onIndexChanged;
@@ -90,11 +121,18 @@ class ZoomableImage extends StatefulWidget {
   final Widget? overlay;
   final bool viewEnabled;
 
+  List<Widget>? get gallery => _gallery ??
+      (galleryBuilder != null && (galleryCount ?? 0) > 0
+          ? _LazyGalleryList(galleryCount!, galleryBuilder!)
+          : null);
+
   const ZoomableImage({
     super.key,
     required this.image,
     this.backgroundColor,
-    this.gallery,
+    List<Widget>? gallery,
+    this.galleryCount,
+    this.galleryBuilder,
     this.initialIndex = 0,
     this.imagePaths,
     this.onIndexChanged,
@@ -106,7 +144,7 @@ class ZoomableImage extends StatefulWidget {
     this.onClearInput,
     this.overlay,
     this.viewEnabled = true,
-  });
+  }) : _gallery = gallery;
 
   @override
   State<ZoomableImage> createState() => _ZoomableImageState();
@@ -118,12 +156,24 @@ class _ZoomableImageState extends State<ZoomableImage> {
   final imageKey = GlobalKey();
   Offset? doubleTapPosition;
   late int index;
-  List<Widget> get images =>
-      widget.gallery?.isNotEmpty == true ? widget.gallery! : [widget.image];
+  int get _imageCount {
+    if (widget.galleryBuilder != null && (widget.galleryCount ?? 0) > 0) {
+      return widget.galleryCount!;
+    }
+    return widget.gallery?.isNotEmpty == true ? widget.gallery!.length : 1;
+  }
+
+  Widget _imageAt(BuildContext context, int i) {
+    if (widget.galleryBuilder != null && (widget.galleryCount ?? 0) > 0) {
+      return widget.galleryBuilder!(context, i);
+    }
+    return widget.gallery?.isNotEmpty == true ? widget.gallery![i] : widget.image;
+  }
+
   @override
   void initState() {
     super.initState();
-    index = widget.initialIndex.clamp(0, images.length - 1);
+    index = widget.initialIndex.clamp(0, _imageCount - 1);
   }
 
   @override
@@ -132,16 +182,16 @@ class _ZoomableImageState extends State<ZoomableImage> {
     if (oldWidget.initialIndex != widget.initialIndex ||
         oldWidget.imagePaths?.elementAtOrNull(oldWidget.initialIndex) !=
             widget.imagePaths?.elementAtOrNull(widget.initialIndex)) {
-      index = widget.initialIndex.clamp(0, images.length - 1);
+      index = widget.initialIndex.clamp(0, _imageCount - 1);
       controller.value = Matrix4.identity();
       scale = 1;
     } else {
-      index = index.clamp(0, images.length - 1);
+      index = index.clamp(0, _imageCount - 1);
     }
   }
 
   void move(int next) {
-    if (next < 0 || next >= images.length) return;
+    if (next < 0 || next >= _imageCount) return;
     setState(() {
       index = next;
       controller.value = Matrix4.identity();
@@ -172,7 +222,13 @@ class _ZoomableImageState extends State<ZoomableImage> {
       context: context,
       barrierColor: Colors.black,
       builder: (_) => _FullscreenImageViewer(
-          images: images,
+          images: widget.galleryBuilder != null && (widget.galleryCount ?? 0) > 0
+              ? const <Widget>[]
+              : (widget.gallery?.isNotEmpty == true ? widget.gallery! : [widget.image]),
+          imageCount: widget.galleryBuilder != null && (widget.galleryCount ?? 0) > 0
+              ? widget.galleryCount
+              : null,
+          imageBuilder: widget.galleryBuilder,
           initialIndex: index,
           imagePaths: widget.imagePaths,
           onIndexChanged: move,
@@ -224,7 +280,7 @@ class _ZoomableImageState extends State<ZoomableImage> {
                 key: imageKey,
                 width: constraints.maxWidth,
                 height: constraints.maxHeight,
-                child: images[index],
+                child: _imageAt(context, index),
               ),
             ),
           ),
@@ -273,7 +329,7 @@ class _ZoomableImageState extends State<ZoomableImage> {
                                     style: Theme.of(context)
                                         .textTheme
                                         .labelLarge))),
-                        if (images.length > 1) ...[
+                        if (_imageCount > 1) ...[
                           IconButton(
                               key: const ValueKey('preview-previous'),
                               tooltip: MaterialLocalizations.of(context)
@@ -283,14 +339,14 @@ class _ZoomableImageState extends State<ZoomableImage> {
                               icon: const Icon(Icons.chevron_left)),
                           ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 60),
-                              child: Text('${index + 1}/${images.length}',
+                              child: Text('${index + 1}/$_imageCount',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis)),
                           IconButton(
                               key: const ValueKey('preview-next'),
                               tooltip: MaterialLocalizations.of(context)
                                   .nextPageTooltip,
-                              onPressed: index + 1 < images.length
+                              onPressed: index + 1 < _imageCount
                                   ? () => move(index + 1)
                                   : null,
                               icon: const Icon(Icons.chevron_right)),
@@ -423,7 +479,8 @@ class _ZoomableImageState extends State<ZoomableImage> {
 
   @override
   Widget build(BuildContext context) {
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => runtimeTextFor(language, key);
     if (widget.imageFirstTitle != null) return _imageFirst(context, language);
     return Column(
@@ -435,15 +492,15 @@ class _ZoomableImageState extends State<ZoomableImage> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                if (images.length > 1) ...[
+                if (_imageCount > 1) ...[
                   IconButton(
                       key: const ValueKey('preview-previous'),
                       onPressed: index > 0 ? () => move(index - 1) : null,
                       icon: const Icon(Icons.chevron_left, size: 20)),
-                  Text('${index + 1}/${images.length}'),
+                  Text('${index + 1}/$_imageCount'),
                   IconButton(
                       key: const ValueKey('preview-next'),
-                      onPressed: index + 1 < images.length
+                      onPressed: index + 1 < _imageCount
                           ? () => move(index + 1)
                           : null,
                       icon: const Icon(Icons.chevron_right, size: 20)),
@@ -483,6 +540,8 @@ class _ZoomableImageState extends State<ZoomableImage> {
 /// and a close button.
 class _FullscreenImageViewer extends StatefulWidget {
   final List<Widget> images;
+  final int? imageCount;
+  final Widget Function(BuildContext context, int index)? imageBuilder;
   final int initialIndex;
   final Object? language;
   final List<String>? captions;
@@ -492,6 +551,8 @@ class _FullscreenImageViewer extends StatefulWidget {
   final Widget Function(BuildContext, int)? footerBuilder;
   const _FullscreenImageViewer(
       {required this.images,
+      this.imageCount,
+      this.imageBuilder,
       required this.initialIndex,
       required this.language,
       this.captions,
@@ -507,11 +568,18 @@ class _FullscreenImageViewerState extends State<_FullscreenImageViewer> {
   late int index;
   final controller = TransformationController();
   final imageKey = GlobalKey();
+  int get _total => widget.imageBuilder != null && (widget.imageCount ?? 0) > 0
+      ? widget.imageCount!
+      : widget.images.length;
+  Widget _imageAt(BuildContext context, int i) =>
+      widget.imageBuilder != null && (widget.imageCount ?? 0) > 0
+          ? widget.imageBuilder!(context, i)
+          : widget.images[i];
 
   @override
   void initState() {
     super.initState();
-    index = widget.initialIndex.clamp(0, widget.images.length - 1);
+    index = widget.initialIndex.clamp(0, _total - 1);
   }
 
   @override
@@ -522,7 +590,7 @@ class _FullscreenImageViewerState extends State<_FullscreenImageViewer> {
 
   void move(int delta) {
     final next = index + delta;
-    if (next < 0 || next >= widget.images.length) return;
+    if (next < 0 || next >= _total) return;
     setState(() {
       index = next;
       controller.value = Matrix4.identity();
@@ -569,7 +637,7 @@ class _FullscreenImageViewerState extends State<_FullscreenImageViewer> {
                       maxScale: 10,
                       child: Center(
                           child: SizedBox(
-                              key: imageKey, child: widget.images[index])))),
+                              key: imageKey, child: _imageAt(context, index))))),
               if (widget.captions != null && index < widget.captions!.length)
                 Positioned(
                     top: 8,
@@ -608,7 +676,7 @@ class _FullscreenImageViewerState extends State<_FullscreenImageViewer> {
                     child: SafeArea(
                         child: Center(
                             child: widget.footerBuilder!(context, index)))),
-              if (widget.images.length > 1)
+              if (_total > 1)
                 Positioned(
                     left: 8,
                     right: 8,
@@ -631,7 +699,7 @@ class _FullscreenImageViewerState extends State<_FullscreenImageViewer> {
                               padding:
                                   const EdgeInsets.symmetric(horizontal: 12),
                               child: Text(
-                                  '${index + 1} / ${widget.images.length}',
+                                  '${index + 1} / $_total',
                                   style: const TextStyle(color: Colors.white))),
                           IconButton.filledTonal(
                               tooltip: const {
@@ -641,7 +709,7 @@ class _FullscreenImageViewerState extends State<_FullscreenImageViewer> {
                                     'ko-KR': '다음'
                                   }[widget.language] ??
                                   'Next',
-                              onPressed: index + 1 < widget.images.length
+                              onPressed: index + 1 < _total
                                   ? () => move(1)
                                   : null,
                               icon: const Icon(Icons.chevron_right)),

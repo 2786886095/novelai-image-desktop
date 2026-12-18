@@ -60,6 +60,7 @@ import '../services/nai_api.dart';
 import '../services/nai_stream.dart';
 import '../services/proxy_http_client.dart';
 import '../services/storage.dart';
+import '../services/unified_storage.dart';
 import '../services/update_service.dart';
 import '../services/background_queue_service.dart';
 import '../services/data_backup_service.dart';
@@ -583,7 +584,20 @@ class AppState extends ChangeNotifier {
   }
 
   bool booted = false;
+  bool bootReadFailed = false;
+  String? bootReadError;
   bool needsNetworkOnboarding = false;
+
+  Future<Map<String, dynamic>?> readAndroidStorageDiagnostics() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final info = await UnifiedStorage.channel
+          .invokeMapMethod<String, dynamic>('storageDiagnostics');
+      return info;
+    } catch (_) {
+      return null;
+    }
+  }
   int _workbenchLoadRevision = 0;
   int _reuseHistoryRevision = 0;
   bool _busy = false;
@@ -745,6 +759,9 @@ class AppState extends ChangeNotifier {
           : status;
 
   Future<void> load() async {
+    bootReadFailed = false;
+    bootReadError = null;
+    storage.protectExistingDataOnBootFailure = false;
     try {
       promptTemplates = await PromptTemplateLibrary.load();
       settings = await storage.getSettings();
@@ -864,7 +881,10 @@ class AppState extends ChangeNotifier {
               !legacyReferencePresetGroups.contains(group) ||
               referencePresets.any((preset) => preset.group == group)),
         );
-      } catch (_) {
+      } catch (error) {
+        if (error is OutOfMemoryError ||
+            error is FileSystemException ||
+            error is PlatformException) rethrow;
         // Reference presets are optional user data. A damaged legacy entry
         // must never prevent the generator from reaching its first frame.
         referencePresetGroups =
@@ -902,14 +922,19 @@ class AppState extends ChangeNotifier {
             : const AccountSummary(hasToken: true);
       }
     } catch (error) {
-      status = _rf('status.bootReadFailed', {'error': _cleanError(error)});
+      bootReadFailed = true;
+      bootReadError = _cleanError(error);
+      storage.protectExistingDataOnBootFailure = true;
+      status = _rf('status.bootReadFailed', {'error': bootReadError!});
     } finally {
       booted = true;
       notifyListeners();
       _scheduleGenerationQuote();
       unawaited(checkUpdate());
       unawaited(_finishBootAccountAndRelayImport());
-      _scheduleAutomaticBackup();
+      if (!bootReadFailed) {
+        _scheduleAutomaticBackup();
+      }
     }
   }
 
@@ -1032,6 +1057,10 @@ class AppState extends ChangeNotifier {
   }
 
   Timer? _promptTypingTimer;
+  Timer? _paramPersistTimer;
+  Timer? _previewNotifyTimer;
+  DateTime? _lastPreviewNotifyAt;
+  bool _pendingPreviewNotify = false;
 
   // Keep the model synchronous for generation, tools and input method editors.
   // Only the expensive observers, storage write and quote refresh wait for idle.
@@ -1041,19 +1070,48 @@ class AppState extends ChangeNotifier {
     _promptTypingTimer = Timer(const Duration(milliseconds: 400), flushPromptTyping);
   }
 
+  /// Updates parameters and UI immediately during continuous slider drags while
+  /// debouncing preference serialization and quote requests until drag end.
+  void setParamTransient(void Function(GenerateParams p) update) {
+    _promptTypingTimer?.cancel();
+    _promptTypingTimer = null;
+    update(params);
+    notifyListeners();
+    _paramPersistTimer?.cancel();
+    _paramPersistTimer = Timer(
+      const Duration(milliseconds: 250),
+      flushParamPersistence,
+    );
+  }
+
+  void flushParamPersistence() {
+    if (_paramPersistTimer == null) return;
+    _paramPersistTimer!.cancel();
+    _paramPersistTimer = null;
+    if (_compatibleDisposed) return;
+    if (!bootReadFailed) {
+      storage.setParams(params);
+    }
+    _scheduleGenerationQuote();
+  }
+
   void flushPromptTyping() {
     if (_promptTypingTimer == null) return;
     _promptTypingTimer!.cancel();
     _promptTypingTimer = null;
     if (_compatibleDisposed) return;
     notifyListeners();
-    storage.setParams(params);
+    if (!bootReadFailed) {
+      storage.setParams(params);
+    }
     _scheduleGenerationQuote();
   }
 
   void setParam(void Function(GenerateParams p) update) {
     _promptTypingTimer?.cancel();
     _promptTypingTimer = null;
+    _paramPersistTimer?.cancel();
+    _paramPersistTimer = null;
     final previousQualityPreset = params.qualityPreset;
     final previousQualityToggle = params.qualityToggle;
     update(params);
@@ -1068,7 +1126,9 @@ class AppState extends ChangeNotifier {
       params.transparentBackground = false;
     }
     notifyListeners();
-    storage.setParams(params);
+    if (!bootReadFailed) {
+      storage.setParams(params);
+    }
     _scheduleGenerationQuote();
   }
 
@@ -1087,18 +1147,22 @@ class AppState extends ChangeNotifier {
 
   Future<void> setSettings(void Function(AppSettings s) update) async {
     update(settings);
-    await storage.setSettings(settings);
+    if (!bootReadFailed) {
+      await storage.setSettings(settings);
+    }
     notifyListeners();
     _scheduleGenerationQuote();
   }
 
   void markCharacterChanged() {
-    unawaited(storage
-        .setCharacterPrompts(extras.charCaptions)
-        .catchError((Object error) {
-      status = '$error';
-      notifyListeners();
-    }));
+    if (!bootReadFailed) {
+      unawaited(storage
+          .setCharacterPrompts(extras.charCaptions)
+          .catchError((Object error) {
+        status = '$error';
+        notifyListeners();
+      }));
+    }
     markChanged();
   }
 
@@ -1164,7 +1228,9 @@ class AppState extends ChangeNotifier {
     batchIntervalSeconds = normalizeBatchIntervalSeconds(seconds);
     settings.batchIntervalSeconds = batchIntervalSeconds;
     notifyListeners();
-    unawaited(storage.setSettings(settings));
+    if (!bootReadFailed) {
+      unawaited(storage.setSettings(settings));
+    }
   }
 
   Future<String?> setToken(String token) async {
@@ -1809,11 +1875,35 @@ class AppState extends ChangeNotifier {
   Future<void> importGenerationImage(String path) =>
       setWorkbenchPath(path, applyMetadata: true);
 
-  List<HistoryItem> get generationPreviewHistory => history
-      .where((item) =>
-          (selectedGroupId.isEmpty || item.groupId == selectedGroupId) &&
-          ImageFiles.keepVisible(item.filePath))
-      .toList();
+  List<HistoryItem>? _previewHistoryCache;
+  List<HistoryItem>? _previewHistorySource;
+  int _previewHistorySourceLength = -1;
+  String? _previewHistoryHeadId;
+  String? _previewHistoryGroup;
+
+  // Pure in-memory group filter cached across rebuilds. Never run synchronous
+  // File.existsSync() across thousands of history entries on the UI thread;
+  // missing files are handled by Image.errorBuilder and bounded reconciliation.
+  List<HistoryItem> get generationPreviewHistory {
+    final headId = history.isEmpty ? null : history.first.id;
+    if (identical(_previewHistorySource, history) &&
+        _previewHistorySourceLength == history.length &&
+        _previewHistoryHeadId == headId &&
+        _previewHistoryGroup == selectedGroupId &&
+        _previewHistoryCache != null) {
+      return _previewHistoryCache!;
+    }
+    _previewHistorySource = history;
+    _previewHistorySourceLength = history.length;
+    _previewHistoryHeadId = headId;
+    _previewHistoryGroup = selectedGroupId;
+    _previewHistoryCache = selectedGroupId.isEmpty
+        ? List<HistoryItem>.unmodifiable(history)
+        : List<HistoryItem>.unmodifiable(
+            history.where((item) => item.groupId == selectedGroupId),
+          );
+    return _previewHistoryCache!;
+  }
 
   Future<void> setWorkbenchFromHistory(HistoryItem item) async {
     current = item;
@@ -2590,7 +2680,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _scheduleToolStatePersist() {
-    if (!booted) return;
+    if (!booted || bootReadFailed) return;
     _toolPersistTimer?.cancel();
     _toolPersistTimer =
         Timer(const Duration(milliseconds: 400), persistToolState);
@@ -2612,6 +2702,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> persistToolState() async {
+    if (bootReadFailed) return;
     settings.lastGenerationState = {...settings.lastGenerationState,
       'batchCount': batchCount,
       'i2iParams': {'strength':i2i.strength,'noise':i2i.noise,'extraNoiseSeed':i2i.extraNoiseSeed,'upscaledEnhance':false},
@@ -3238,10 +3329,35 @@ class AppState extends ChangeNotifier {
     generationPreviewProgress = preview.progress.clamp(0, 1).toDouble();
     generationPreviewStep = preview.currentStep;
     generationPreviewTotalSteps = preview.totalSteps;
-    notifyListeners();
+    final now = DateTime.now();
+    final isFinal = generationPreviewProgress >= 1.0 ||
+        (preview.totalSteps > 0 && preview.currentStep >= preview.totalSteps);
+    final elapsedMs = _lastPreviewNotifyAt == null
+        ? 1000
+        : now.difference(_lastPreviewNotifyAt!).inMilliseconds;
+    if (isFinal || elapsedMs >= 80) {
+      _previewNotifyTimer?.cancel();
+      _previewNotifyTimer = null;
+      _pendingPreviewNotify = false;
+      _lastPreviewNotifyAt = now;
+      notifyListeners();
+    } else if (!_pendingPreviewNotify) {
+      _pendingPreviewNotify = true;
+      _previewNotifyTimer = Timer(Duration(milliseconds: 80 - elapsedMs), () {
+        _previewNotifyTimer = null;
+        if (!_pendingPreviewNotify || _compatibleDisposed) return;
+        _pendingPreviewNotify = false;
+        _lastPreviewNotifyAt = DateTime.now();
+        notifyListeners();
+      });
+    }
   }
 
   void _clearGenerationPreview({bool notify = true}) {
+    _previewNotifyTimer?.cancel();
+    _previewNotifyTimer = null;
+    _pendingPreviewNotify = false;
+    _lastPreviewNotifyAt = null;
     generationPreview = null;
     generationPreviewProgress = 0;
     generationPreviewStep = 0;
@@ -3798,7 +3914,7 @@ class AppState extends ChangeNotifier {
       await _preloadCompletedItems(items);
       if (_compatibleDisposed) return;
       if (scope.cancelled) {
-        history.insertAll(0, items);
+        history = [...items, ...history];
         notifyListeners();
       } else if (items.isNotEmpty) {
         if (identical(_directorScope, scope)) _directorScope = null;
@@ -4861,7 +4977,7 @@ class AppState extends ChangeNotifier {
           (index: index, item: history[index]),
     ];
     final previousCurrent = current;
-    history.removeWhere((item) => targets.contains(item.filePath));
+    history = history.where((item) => !targets.contains(item.filePath)).toList();
     if (current != null && targets.contains(current!.filePath)) {
       current = history.isNotEmpty ? history.first : null;
     }
@@ -4869,11 +4985,13 @@ class AppState extends ChangeNotifier {
     try {
       await storage.deleteHistoryFiles(targets);
     } catch (_) {
+      final restored = List<HistoryItem>.of(history);
       for (final entry in removed) {
-        if (!history.any((item) => item.id == entry.item.id)) {
-          history.insert(entry.index.clamp(0, history.length), entry.item);
+        if (!restored.any((item) => item.id == entry.item.id)) {
+          restored.insert(entry.index.clamp(0, restored.length), entry.item);
         }
       }
+      history = restored;
       if (previousCurrent != null &&
           targets.contains(previousCurrent.filePath)) {
         current = previousCurrent;
@@ -4977,7 +5095,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _prependHistory(List<HistoryItem> items, {bool useAsWorkbench = false}) {
-    history.insertAll(0, items);
+    history = [...items, ...history];
     if (items.isNotEmpty) {
       current = items.first;
       _showResultInPreview = true;
@@ -5024,10 +5142,22 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _previewNotifyTimer?.cancel();
+    _previewNotifyTimer = null;
+    _pendingPreviewNotify = false;
+    if (_paramPersistTimer != null) {
+      _paramPersistTimer!.cancel();
+      _paramPersistTimer = null;
+      if (!bootReadFailed) {
+        storage.setParams(params);
+      }
+    }
     if (_promptTypingTimer != null) {
       _promptTypingTimer!.cancel();
       _promptTypingTimer = null;
-      storage.setParams(params);
+      if (!bootReadFailed) {
+        storage.setParams(params);
+      }
     }
     externalMcp.dispose();
     multilingualTags.dispose();

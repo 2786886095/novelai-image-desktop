@@ -1,5 +1,6 @@
 import '../images/coordinated_file_image.dart';
 import 'dart:async';
+import 'dart:io';
 import '../ui/global_typography.dart';
 import 'gallery_favorites_screen.dart';
 import '../services/gallery_favorites.dart';
@@ -792,23 +793,70 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
   }
 }
 
-class _CachedAitagImage extends StatelessWidget {
+class _CachedAitagImage extends StatefulWidget {
   final AitagService service;
   final String url;
   final BoxFit fit;
-  const _CachedAitagImage(
-      {required this.service, required this.url, required this.fit});
+  final int? cacheWidth;
+  const _CachedAitagImage({
+    required this.service,
+    required this.url,
+    required this.fit,
+    this.cacheWidth,
+  });
+
+  @override
+  State<_CachedAitagImage> createState() => _CachedAitagImageState();
+}
+
+class _CachedAitagImageState extends State<_CachedAitagImage> {
+  Future<File>? _future;
+  int? _retentionDays;
+
+  void _ensureFuture() {
+    final days = context.read<AppState>().settings.aitagCacheRetentionDays;
+    if (_future == null || _retentionDays != days) {
+      _retentionDays = days;
+      _future = widget.service.cachedImage(widget.url, retentionDays: days);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _ensureFuture();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CachedAitagImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url || oldWidget.service != widget.service) {
+      _future = null;
+      _ensureFuture();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final days = context.read<AppState>().settings.aitagCacheRetentionDays;
-    return FutureBuilder(
-      future: service.cachedImage(url, retentionDays: days),
+    final cw = widget.cacheWidth;
+    final fq = cw != null ? FilterQuality.low : FilterQuality.medium;
+    return FutureBuilder<File>(
+      future: _future,
       builder: (context, snapshot) {
-        if (snapshot.hasData) return imageFile(snapshot.data!, fit: fit);
+        if (snapshot.hasData) {
+          return imageFile(
+            snapshot.data!,
+            fit: widget.fit,
+            cacheWidth: cw,
+            filterQuality: fq,
+            gaplessPlayback: true,
+          );
+        }
         if (snapshot.hasError) {
-          return Image.network(url,
-              fit: fit,
+          return Image.network(widget.url,
+              fit: widget.fit,
+              cacheWidth: cw,
+              filterQuality: fq,
               headers: aitagImageHeaders,
               errorBuilder: (_, __, ___) =>
                   const Center(child: Icon(Icons.broken_image_outlined)));
@@ -918,7 +966,8 @@ class _WorkCard extends StatelessWidget {
                               child: _CachedAitagImage(
                                   service: service,
                                   url: url,
-                                  fit: BoxFit.fitWidth),
+                                  fit: BoxFit.fitWidth,
+                                  cacheWidth: 480),
                             )
                           else
                             const AspectRatio(

@@ -51,11 +51,11 @@ class StyleSortPicker extends StatelessWidget {
   const StyleSortPicker({super.key});
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>(),
-        t = styleLibraryText(state.settings.language);
-    final value = styleSorts.contains(state.settings.stylePromptPresetSort)
-        ? state.settings.stylePromptPresetSort
-        : 'default';
+    final (language, rawSort) = context.select<AppState, (String, String)>(
+      (s) => (s.settings.language, s.settings.stylePromptPresetSort),
+    );
+    final t = styleLibraryText(language);
+    final value = styleSorts.contains(rawSort) ? rawSort : 'default';
     return StudioDropdownButton<String>(
         value: value,
         isExpanded: true,
@@ -65,7 +65,8 @@ class StyleSortPicker extends StatelessWidget {
             .toList(),
         onChanged: (v) {
           if (v != null) {
-            state
+            context
+                .read<AppState>()
                 .updateStyleLibrary((s) => s.stylePromptPresetSort = v)
                 .catchError((Object e) {
               if (context.mounted) {
@@ -94,8 +95,10 @@ class _SaveGalleryStyleButtonState extends State<SaveGalleryStyleButton> {
   bool busy = false;
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>(),
-        t = styleLibraryText(state.settings.language);
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
+    final state = context.read<AppState>();
+    final t = styleLibraryText(language);
     return FilledButton.tonalIcon(
         icon: const Icon(Icons.bookmark_add_outlined),
         label: Text(busy ? '…' : t['saveStyle']!),
@@ -638,6 +641,8 @@ class _StyleEditorState extends State<_StyleEditor> {
                                 child: imageFile(File(im.filePath),
                                     height: 100,
                                     width: 112,
+                                    cacheWidth: 280,
+                                    filterQuality: FilterQuality.low,
                                     fit: BoxFit.contain)),
                             TextButton(
                                 key: ValueKey('style-set-cover-${im.id}'),
