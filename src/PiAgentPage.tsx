@@ -10,7 +10,7 @@ import { normalizeStudioComposerActions, studioComposerActionLabel } from './age
 import { appendStudioComposerRecovery, createStudioComposerInteractions, studioSendRecoveryDecision, type StudioComposerFlight, type StudioComposerRecovery } from './agent/composer-interaction';
 import {AgentFileAttachments} from './components/AgentFileAttachments';
 import {agentDraftAttachmentIssue} from './agent/attachment-feedback';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -75,11 +75,105 @@ export function AgentMessageFiles({attachments, language}: {attachments: AgentAt
   return <AgentFileAttachments attachments={attachments} language={language} mode="message"/>;
 }
 
+/** Append a streamed text delta idempotently without cloning the entire workspace tree. */
+export function applyMessageDelta(
+  current: AgentWorkspaceData,
+  conversationId: string,
+  messageId: string,
+  delta: string,
+  offset?: number,
+): AgentWorkspaceData | null {
+  if (!delta) return null;
+  const convIndex = current.conversations.findIndex((chat) => chat.id === conversationId);
+  if (convIndex < 0) return null;
+  const conv = current.conversations[convIndex];
+  const msgIndex = conv.messages.findIndex((item) => item.id === messageId);
+  if (msgIndex < 0) return null;
+  const msg = conv.messages[msgIndex];
+  let append = delta;
+  if (typeof offset === "number" && offset >= 0) {
+    if (msg.content.length >= offset + delta.length) return null;
+    if (msg.content.length > offset) append = delta.slice(msg.content.length - offset);
+  }
+  if (!append) return null;
+  const nextMessages = conv.messages.slice();
+  nextMessages[msgIndex] = { ...msg, content: msg.content + append };
+  const nextConversations = current.conversations.slice();
+  nextConversations[convIndex] = { ...conv, messages: nextMessages };
+  return { ...current, conversations: nextConversations };
+}
+
+interface PiAgentMessageRowProps {
+  message: AgentMessage;
+  language: unknown;
+  promptTemplates?: AppSettings['promptTemplates'];
+  controlsBusy: boolean;
+  copiedId: string;
+  hidePreparedPlan: boolean;
+  t: (key: string, name?: string) => string;
+  renderPlan: (value: Record<string, unknown>, actions?: boolean) => ReactNode;
+  onRetryDraft: (messageId: string) => void;
+  onCopy: (value: string, id: string) => void;
+  onOpenSource: (url: string) => void;
+  onPreviewImage: (item: AgentAttachment) => void;
+  onReattach: () => void;
+  onContinueImage: (item: AgentAttachment) => void;
+  onEditRequest: (content: string, actions?: AgentComposerAction[]) => void;
+}
+
+const PiAgentMessageRow = memo(function PiAgentMessageRow({
+  message,
+  language,
+  promptTemplates,
+  controlsBusy,
+  copiedId,
+  hidePreparedPlan,
+  t,
+  renderPlan,
+  onRetryDraft,
+  onCopy,
+  onOpenSource,
+  onPreviewImage,
+  onReattach,
+  onContinueImage,
+  onEditRequest,
+}: PiAgentMessageRowProps) {
+  return <article className={`pi-message pi-message-${message.role}`}>
+    <div className="pi-message-role"><span className="pi-message-avatar">{message.role==='user'?<LuUserRound aria-hidden/>:<LuSparkles aria-hidden/>}</span>{t(message.role === 'user' ? 'you' : 'title')}</div>
+    {message.content && <div className="pi-message-body"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>{message.content}</ReactMarkdown></div>}
+    {message.error && <div role="alert" className="pi-notice pi-notice-error"><strong>{t('statusError')}</strong><p>{message.error}</p><small>{t('errorHint')}</small><button disabled={controlsBusy} onClick={()=>onRetryDraft(message.id)}>{t('retryDraft')}</button><button onClick={()=>onCopy(message.error??'',message.id)}>{t('copy')}</button></div>}
+    {message.status === 'aborted' && <p className="pi-muted">{t('statusStopped')}</p>}
+    {message.tools.length > 0 && <AgentToolGroup message={message} language={language}>{message.tools.map((tool) => {
+      const preview = preparedStudioPreview(tool);
+      const web = studioWebSources(tool);
+      return <div key={tool.id} className="pi-tool"><div className="pi-tool-heading">{['pending','running'].includes(tool.status)?<LuLoaderCircle aria-hidden/>:tool.status==='completed'?<LuCheck aria-hidden/>:<LuX aria-hidden/>}<span>{tool.name === 'langbai_prepare_generation' ? t('planTitle') : tool.title}</span><span className={`pi-status pi-status-${tool.status}`}>{t(studioToolStatus(tool.status))}</span></div>
+        {preview && !hidePreparedPlan && renderPlan(preview)}
+        {tool.status==='error'&&<p role="alert" className="pi-notice pi-notice-error">{tool.error||t('statusError')}</p>}
+        {tool.status === 'denied' && <p>{t('cancelledSafe')}</p>}
+        <AgentWebSources preview={web} language={language} onOpen={onOpenSource}/>
+        {(tool.output || tool.error) && <details><summary>{t('details')}</summary><pre>{tool.error || tool.output}</pre></details>}
+      </div>;
+    })}</AgentToolGroup>}
+    {message.attachments.filter((item) => item.kind === 'image').map((item) => <div key={item.id} className="pi-image-wrap">{item.fileUrl && !item.unavailable ? <button className="pi-image-button" aria-label={t('preview')} onClick={()=>onPreviewImage(item)}><img className="pi-result-image" src={item.fileUrl} alt={item.name}/></button> : <div className="pi-notice"><p>{t('missingImage')}</p><button disabled={controlsBusy} onClick={onReattach}>{t('reattach')}</button></div>}{message.role==='assistant' && <button disabled={controlsBusy||!!item.unavailable} onClick={()=>onContinueImage(item)}><LuPencil/>{t('continueImage')}</button>}</div>)}
+    <AgentMessageFiles attachments={message.attachments} language={language}/>
+    {!!message.actions?.length && <div className="pi-selected-actions pi-message-selections">{message.actions.map((action,index)=><span key={index}><LuWrench aria-hidden/>{studioComposerActionLabel(action,language,promptTemplates)}</span>)}</div>}
+    {message.content && <footer className="pi-message-actions"><button title={t('copy')} onClick={()=>onCopy(message.content,message.id)}><LuCopy/>{t(copiedId===message.id?'copied':'copy')}</button>{message.role==='user' && <button onClick={()=>onEditRequest(message.content,message.actions)}><LuPencil/>{t('editRequest')}</button>}</footer>}
+  </article>;
+}, (prev, next) =>
+  prev.message === next.message &&
+  prev.language === next.language &&
+  prev.promptTemplates === next.promptTemplates &&
+  prev.controlsBusy === next.controlsBusy &&
+  (prev.copiedId === prev.message.id) === (next.copiedId === next.message.id) &&
+  prev.hidePreparedPlan === next.hidePreparedPlan
+);
+
 /** Studio's own tools and durable conversations; no new general Agent powers. */
 export default function PiAgentPage({ active }: { active: boolean }) {
   const settings = useAppStore((state) => state.settings);
   const refreshSettings = useAppStore((state) => state.refreshSettings);
-  const imageParams = useAppStore(state => state.params);
+  const imageModel = useAppStore(state => state.params.model);
+  const imageEffort = useAppStore(state => state.params.effort);
   const setImageParam = useAppStore(state => state.setParam);
   const effortAnchor = useRef<HTMLButtonElement>(null);
   const [effortOpen, setEffortOpen] = useState(false);
@@ -160,23 +254,65 @@ export default function PiAgentPage({ active }: { active: boolean }) {
     void Promise.all([window.naiDesktop.getAgentWorkspace(), window.naiDesktop.getAgentPendingPermissions(),window.naiDesktop.getAgentPendingQuestions?.()??Promise.resolve([])])
       .then(([value, pending, pendingQuestions]) => { if (alive) { updateWorkspace(value); setPermissions(pending);setQuestions(pendingQuestions); setError(''); } })
       .catch((reason) => { if (alive) setError(String(reason)); }).finally(() => { if (alive) setLoading(false); });
+    let pendingDeltas: Array<{ conversationId: string; messageId: string; delta: string; offset?: number }> = [];
+    let deltaRaf = 0;
+    const flushDeltas = () => {
+      if (deltaRaf) {
+        cancelAnimationFrame(deltaRaf);
+        deltaRaf = 0;
+      }
+      if (!alive || !pendingDeltas.length) {
+        pendingDeltas = [];
+        return;
+      }
+      const batch = pendingDeltas;
+      pendingDeltas = [];
+      let next = latestWorkspace.current;
+      if (!next) return;
+      let changed = false;
+      for (const item of batch) {
+        const updated = applyMessageDelta(next, item.conversationId, item.messageId, item.delta, item.offset);
+        if (updated) {
+          next = updated;
+          changed = true;
+        }
+      }
+      if (changed) updateWorkspace(next);
+    };
     const unsubscribe = window.naiDesktop.onAgentEvent((event: AgentEvent) => {
       if (!alive) return;
+      if (event.kind === 'message-delta') {
+        const last = pendingDeltas[pendingDeltas.length - 1];
+        const contiguous =
+          last &&
+          last.conversationId === event.conversationId &&
+          last.messageId === event.messageId &&
+          ((last.offset === undefined && event.offset === undefined) ||
+            (last.offset !== undefined &&
+              event.offset !== undefined &&
+              last.offset + last.delta.length === event.offset));
+        if (contiguous) {
+          last.delta += event.delta;
+        } else {
+          pendingDeltas.push({
+            conversationId: event.conversationId,
+            messageId: event.messageId,
+            delta: event.delta,
+            offset: event.offset,
+          });
+        }
+        if (!deltaRaf) deltaRaf = requestAnimationFrame(flushDeltas);
+        return;
+      }
+      if (pendingDeltas.length) flushDeltas();
       if (event.kind === 'workspace') updateWorkspace(event.workspace);
       if (event.kind === 'error' && (!event.conversationId || event.conversationId === selectedId.current)) setError(event.message);
       if(event.kind==='question')setQuestions(current=>[...current.filter(q=>q.id!==event.request.id),event.request]);
       if(event.kind==='question-resolved')setQuestions(current=>current.filter(q=>q.id!==event.requestId));
       if (event.kind === 'permission') setPermissions((current) => [...current.filter((item) => item.id !== event.request.id), event.request]);
       if (event.kind === 'permission-resolved') setPermissions((current) => current.filter((item) => item.id !== event.permissionId));
-      if (event.kind === 'message-delta') {
-        const current = latestWorkspace.current;
-        if (!current) return;
-        const next = structuredClone(current);
-        const message = next.conversations.find((chat) => chat.id === event.conversationId)?.messages.find((item) => item.id === event.messageId);
-        if (message) { message.content += event.delta; updateWorkspace(next); }
-      }
     });
-    return () => { alive = false; unsubscribe(); };
+    return () => { alive = false; if (deltaRaf) cancelAnimationFrame(deltaRaf); pendingDeltas = []; unsubscribe(); };
   }, [active, updateWorkspace]);
 
   const chat = useMemo(() => workspace?.conversations.find((item) => item.id === workspace.selectedConversationId) ?? workspace?.conversations.find(item=>!item.archivedAt), [workspace]);
@@ -382,27 +518,33 @@ export default function PiAgentPage({ active }: { active: boolean }) {
     {actions && <><p>{t('confirmationHint')}</p><p className="pi-cost">{t('paidWarning')}</p></>}</div>
     {actions && <footer><button disabled={answering} onClick={()=>void respond('reject')}>{t('cancel')}</button><button disabled={answering} onClick={()=>void respond('reject',true)}><LuPencil/>{t('changePlan')}</button><button className="pi-primary" disabled={answering} onClick={()=>void respond('once')}><LuCheck/>{t('confirm')}</button></footer>}
   </section>;
-  const renderMessage = (message: AgentMessage) => <article key={message.id} className={`pi-message pi-message-${message.role}`}>
-    <div className="pi-message-role"><span className="pi-message-avatar">{message.role==='user'?<LuUserRound aria-hidden/>:<LuSparkles aria-hidden/>}</span>{t(message.role === 'user' ? 'you' : 'title')}</div>
-    {message.content && <div className="pi-message-body"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>{message.content}</ReactMarkdown></div>}
-    {message.error && <div role="alert" className="pi-notice pi-notice-error"><strong>{t('statusError')}</strong><p>{message.error}</p><small>{t('errorHint')}</small><button disabled={controlsBusy} onClick={()=>{const index=chat?.messages.findIndex(item=>item.id===message.id)??-1;const request=chat?.messages.slice(0,index).reverse().find(item=>item.role==='user');if(request){prefill(request.content);setChatActions(request.actions??[])}}}>{t('retryDraft')}</button><button onClick={()=>void copy(message.error??'',message.id)}>{t('copy')}</button></div>}
-    {message.status === 'aborted' && <p className="pi-muted">{t('statusStopped')}</p>}
-    {message.tools.length > 0 && <AgentToolGroup message={message} language={settings?.language}>{message.tools.map((tool) => {
-      const preview = preparedStudioPreview(tool);
-      const web = studioWebSources(tool);
-      return <div key={tool.id} className="pi-tool"><div className="pi-tool-heading">{['pending','running'].includes(tool.status)?<LuLoaderCircle aria-hidden/>:tool.status==='completed'?<LuCheck aria-hidden/>:<LuX aria-hidden/>}<span>{tool.name === 'langbai_prepare_generation' ? t('planTitle') : tool.title}</span><span className={`pi-status pi-status-${tool.status}`}>{t(studioToolStatus(tool.status))}</span></div>
-        {preview && !(pending && message.id === chat?.messages.at(-1)?.id) && plan(preview)}
-        {tool.status==='error'&&<p role="alert" className="pi-notice pi-notice-error">{tool.error||t('statusError')}</p>}
-        {tool.status === 'denied' && <p>{t('cancelledSafe')}</p>}
-        <AgentWebSources preview={web} language={settings?.language} onOpen={url=>void openSource(url)}/>
-        {(tool.output || tool.error) && <details><summary>{t('details')}</summary><pre>{tool.error || tool.output}</pre></details>}
-      </div>;
-    })}</AgentToolGroup>}
-    {message.attachments.filter((item) => item.kind === 'image').map((item) => <div key={item.id} className="pi-image-wrap">{item.fileUrl && !item.unavailable ? <button className="pi-image-button" aria-label={t('preview')} onClick={()=>setImage(item)}><img className="pi-result-image" src={item.fileUrl} alt={item.name}/></button> : <div className="pi-notice"><p>{t('missingImage')}</p><button disabled={controlsBusy} onClick={()=>void importAttachments()}>{t('reattach')}</button></div>}{message.role==='assistant' && <button disabled={controlsBusy||!!item.unavailable} onClick={()=>{prefill(t('continueImageDraft'));void importAttachments([item.filePath])}}><LuPencil/>{t('continueImage')}</button>}</div>)}
-    <AgentMessageFiles attachments={message.attachments} language={settings?.language}/>
-    {!!message.actions?.length && <div className="pi-selected-actions pi-message-selections">{message.actions.map((action,index)=><span key={index}><LuWrench aria-hidden/>{studioComposerActionLabel(action,settings?.language,settings?.promptTemplates)}</span>)}</div>}
-    {message.content && <footer className="pi-message-actions"><button title={t('copy')} onClick={()=>void copy(message.content,message.id)}><LuCopy/>{t(copied===message.id?'copied':'copy')}</button>{message.role==='user' && <button onClick={()=>{prefill(message.content);setChatActions(message.actions??[])}}><LuPencil/>{t('editRequest')}</button>}</footer>}
-  </article>;
+  const handleRetryDraft = (messageId: string) => {
+    const index = chat?.messages.findIndex((item) => item.id === messageId) ?? -1;
+    const request = chat?.messages.slice(0, index).reverse().find((item) => item.role === 'user');
+    if (request) {
+      prefill(request.content);
+      setChatActions(request.actions ?? []);
+    }
+  };
+  const lastMessageId = chat?.messages.at(-1)?.id;
+  const renderMessage = (message: AgentMessage) => <PiAgentMessageRow
+    key={message.id}
+    message={message}
+    language={settings?.language}
+    promptTemplates={settings?.promptTemplates}
+    controlsBusy={controlsBusy}
+    copiedId={copied}
+    hidePreparedPlan={Boolean(pending && message.id === lastMessageId)}
+    t={t}
+    renderPlan={plan}
+    onRetryDraft={handleRetryDraft}
+    onCopy={(value, id) => void copy(value, id)}
+    onOpenSource={(url) => void openSource(url)}
+    onPreviewImage={setImage}
+    onReattach={() => void importAttachments()}
+    onContinueImage={(item) => { prefill(t('continueImageDraft')); void importAttachments([item.filePath]); }}
+    onEditRequest={(content, actions) => { prefill(content); setChatActions(actions ?? []); }}
+  />;
   const meter = studioContextMeter(chat?.context);
   const chatListMotion=useStudioRegionMotion(archivedView);
   const chats = workspace?.conversations.filter(item=>!!item.archivedAt===archivedView).filter((item)=>item.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())) ?? [];
@@ -460,7 +602,7 @@ export default function PiAgentPage({ active }: { active: boolean }) {
           <div className="pi-execution-modes" role="group" aria-label={t('approvalMode')}><button disabled={archived||controlsBusy||!chat} aria-pressed={sessionOptions.approvalMode==='confirm'} title={t('confirmModeHint')} onClick={()=>void saveOptions({studioApprovalMode:'confirm'})}><LuShieldCheck/>{t('confirmMode')}</button><button className={sessionOptions.approvalMode==='auto'?'pi-full-auto':''} disabled={archived||controlsBusy||!chat} aria-pressed={sessionOptions.approvalMode==='auto'} title={t('autoModeHint')} onClick={()=>void saveOptions({studioApprovalMode:'auto'})}><LuZap/>{t('autoMode')}</button></div>
           <button className="pi-option-toggle" disabled={archived||controlsBusy||!chat} aria-pressed={sessionOptions.webSearchEnabled} title={t('webToggleHint')} onClick={()=>void saveOptions({studioWebSearchEnabled:!sessionOptions.webSearchEnabled})}><LuSearch/>{t('webQuery')}</button>
           <button className="pi-option-toggle" disabled={archived||controlsBusy||!chat} aria-pressed={sessionOptions.templateEnabled} title={t('presetSwitchHint')} onClick={()=>void saveOptions({studioTemplateEnabled:!sessionOptions.templateEnabled})}><LuFileText/>{t('presetToggle')}</button>
-          {supportsNAIMediumEffort(imageParams.model) && <><button ref={effortAnchor} className="pi-option-toggle" disabled={archived||controlsBusy} aria-expanded={effortOpen} aria-label={effortText(settings?.language).title} onClick={()=>setEffortOpen(value=>!value)}>Effort · {imageParams.effort==='medium'?'Medium':'High'}<LuChevronDown aria-hidden/></button>{effortOpen&&<AnchoredPopover anchor={effortAnchor} onClose={closeEffort} label={effortText(settings?.language).title}><fieldset disabled={archived||controlsBusy} className="pi-image-effort"><EffortControl model={imageParams.model} value={imageParams.effort??'high'} language={settings?.language} onChange={effort=>setImageParam('effort',effort)}/></fieldset></AnchoredPopover>}</>}
+          {supportsNAIMediumEffort(imageModel) && <><button ref={effortAnchor} className="pi-option-toggle" disabled={archived||controlsBusy} aria-expanded={effortOpen} aria-label={effortText(settings?.language).title} onClick={()=>setEffortOpen(value=>!value)}>Effort · {imageEffort==='medium'?'Medium':'High'}<LuChevronDown aria-hidden/></button>{effortOpen&&<AnchoredPopover anchor={effortAnchor} onClose={closeEffort} label={effortText(settings?.language).title}><fieldset disabled={archived||controlsBusy} className="pi-image-effort"><EffortControl model={imageModel} value={imageEffort??'high'} language={settings?.language} onChange={effort=>setImageParam('effort',effort)}/></fieldset></AnchoredPopover>}</>}
           {sessionOptions.approvalMode==='auto'&&<small className="pi-auto-note" role="status">{t('autoCostNote')}</small>}
           <button className="pi-model-chip" disabled={controlsBusy} onClick={()=>setModelPickerOpen(true)} title={t('modelSettings')}><span className={`pi-model-dot ${configured?'is-ready':''}`}/><span>{settings?.agentApiModel||t('missingModel')}</span><LuChevronDown aria-hidden/></button><button ref={contextRef} className="pi-context-trigger" aria-expanded={contextOpen} aria-label={t('context')} onClick={()=>setContextOpen(value=>!value)} title={`${t('context')} · ${meter.used.toLocaleString()} / ${meter.limit.toLocaleString()} ${t(meter.estimated?'tokensEstimated':'tokensReported')}`}><LuGauge aria-hidden/><span>{Math.round(meter.percent)}%</span></button>{contextOpen&&<AnchoredPopover anchor={contextRef} onClose={closeContext} label={t('context')}><div className="pi-context-panel-content"><p>{t('context')} · {meter.used.toLocaleString()} / {meter.limit.toLocaleString()} {t(meter.estimated?'tokensEstimated':'tokensReported')}</p><progress className={chat?.context.danger?'is-danger':undefined} aria-label={t('context')} max={100} value={meter.percent}/><div className="pi-context-controls"><button disabled={archived||controlsBusy||!configured||!chat?.messages.length} onClick={()=>void compact()}>{t(compacting?'statusRunning':'compactNow')}</button><label><input type="checkbox" disabled={controlsBusy} checked={settings?.agentAutoCompact===true} onChange={async event=>{try{await window.naiDesktop.setSetting('agentAutoCompact',event.target.checked);await refreshSettings()}catch(reason){setError(String(reason))}}}/>{t('autoCompact')}</label><label>{t('compactThreshold')}<SelectMenuCompat aria-label={t('compactThreshold')} disabled={controlsBusy} value={clampCompactThreshold(settings?.agentAutoCompactThreshold)} onChange={async event=>{try{await window.naiDesktop.setSetting('agentAutoCompactThreshold',Number(event.target.value));await refreshSettings()}catch(reason){setError(String(reason))}}}>{Array.from(new Set([0.5,0.7,0.8,0.88,0.9,0.95,clampCompactThreshold(settings?.agentAutoCompactThreshold)])).sort((a,b)=>a-b).map(value=><option key={value} value={value}>{Math.round(value*100)}%</option>)}</SelectMenuCompat></label><small>{t('compactHint')}</small></div>{chat?.lastSummary&&<pre>{chat.lastSummary}</pre>}</div></AnchoredPopover>}</div>
         </div>

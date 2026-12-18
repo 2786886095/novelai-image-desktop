@@ -190,11 +190,42 @@ export function refreshSystemProxy(): Promise<void> {
   return refreshInFlight;
 }
 
+const MAX_AGENT_CACHE = 16;
 const agentCache = new Map<string, { http: unknown; https: unknown }>();
+
+function retireAgentEntry(entry: { http: unknown; https: unknown } | undefined): void {
+  if (!entry) return;
+  const seen = new Set<unknown>();
+  for (const agent of [entry.http, entry.https]) {
+    if (!agent || seen.has(agent)) continue;
+    seen.add(agent);
+    try {
+      const typed = agent as {
+        keepAlive?: boolean;
+        freeSockets?: Record<string, Array<{ destroy?: () => void }> | undefined>;
+      };
+      // Stop returning completed sockets to the keep-alive pool and close only
+      // idle free sockets so in-flight requests using this agent finish cleanly.
+      typed.keepAlive = false;
+      if (typed.freeSockets) {
+        for (const list of Object.values(typed.freeSockets)) {
+          if (!Array.isArray(list)) continue;
+          for (const socket of list) {
+            try { socket.destroy?.(); } catch { /* ignore */ }
+          }
+        }
+      }
+    } catch { /* ignore */ }
+  }
+}
 
 function agentsFor(proxy: string): { http: unknown; https: unknown } {
   const cached = agentCache.get(proxy);
-  if (cached) return cached;
+  if (cached) {
+    agentCache.delete(proxy);
+    agentCache.set(proxy, cached);
+    return cached;
+  }
   let result: { http: unknown; https: unknown };
   try {
     if (/^socks/i.test(proxy)) {
@@ -209,6 +240,13 @@ function agentsFor(proxy: string): { http: unknown; https: unknown } {
   } catch (err) {
     console.error("[proxy] invalid proxy url:", proxy, err);
     result = { http: undefined, https: undefined };
+  }
+  while (agentCache.size >= MAX_AGENT_CACHE) {
+    const oldestKey = agentCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = agentCache.get(oldestKey);
+    agentCache.delete(oldestKey);
+    retireAgentEntry(evicted);
   }
   agentCache.set(proxy, result);
   return result;

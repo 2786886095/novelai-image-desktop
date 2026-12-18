@@ -371,7 +371,7 @@ export interface AgentQuestionResult {cancelled:boolean;answers:Array<AgentQuest
 export type AgentEvent =
   | { kind: "workspace"; workspace: AgentWorkspaceData }
   | { kind: "runtime"; status: AgentRuntimeStatus }
-  | { kind: "message-delta"; conversationId: string; messageId: string; delta: string }
+  | { kind: "message-delta"; conversationId: string; messageId: string; delta: string; offset?: number }
   | { kind: "message-reasoning-delta"; conversationId: string; messageId: string; delta: string }
   | { kind: "question"; request: AgentQuestionRequest }
   | { kind: "question-resolved"; requestId:string; conversationId:string; status:"answered"|"cancelled"|"aborted" }

@@ -156,9 +156,29 @@ function headers(referer: string) {
   };
 }
 
+const MAX_REQUEST_CACHE = 64;
+const MAX_QUICK_CODEX_CACHE = 8;
+
+function pruneTimedMap<V extends { expiresAt: number }>(map: Map<string, V>, limit: number): void {
+  const now = Date.now();
+  for (const [key, value] of map) {
+    if (value.expiresAt <= now) map.delete(key);
+  }
+  while (map.size >= limit) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 function cached<T>(key: string, load: () => Promise<T>, ttl = JSON_CACHE_TTL_MS): Promise<T> {
   const existing = requestCache.get(key) as TimedValue<T> | undefined;
-  if (existing && existing.expiresAt > Date.now()) return existing.promise;
+  if (existing && existing.expiresAt > Date.now()) {
+    requestCache.delete(key);
+    requestCache.set(key, existing as TimedValue<unknown>);
+    return existing.promise;
+  }
+  pruneTimedMap(requestCache, MAX_REQUEST_CACHE);
   const value: TimedValue<T> = { expiresAt: Date.now() + ttl, promise: load() };
   requestCache.set(key, value as TimedValue<unknown>);
   value.promise.catch(() => {if(requestCache.get(key)===value)requestCache.delete(key);});
@@ -504,6 +524,7 @@ async function loadQuickCodex(catalog: QuickTagCatalog, id: string): Promise<Qui
       entries: list(parsed.entries).map(record),
     };
   })();
+  pruneTimedMap(quickCodexCache, MAX_QUICK_CODEX_CACHE);
   quickCodexCache.set(cacheKey, { expiresAt: Date.now() + 30 * 60_000, promise });
   promise.catch(() => {if(quickCodexCache.get(cacheKey)?.promise===promise)quickCodexCache.delete(cacheKey);});
   return promise;

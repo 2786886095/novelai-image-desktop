@@ -28,7 +28,7 @@ export function createStudioAgentService(deps:StudioAgentDependencies) {
   let rendererCollections:ReturnType<typeof createRendererCollections>|undefined;
   const collections=()=>rendererCollections??=createRendererCollections({storage:localStorage,getTab:()=>deps.getState().activeTab,setTab:activeTab=>deps.setState({activeTab}),changed:group=>window.dispatchEvent(new CustomEvent('studio:collections-changed',{detail:group}))});
   let fingerprint='',sequence=0,taskFingerprint='',taskSequence=0;
-  function tasks(){const s=deps.getState();const fp=JSON.stringify([s.isGenerating,s.isGenerateQueueRunning,s.queuePaused,s.generationQueue?.map(x=>x.id)]);if(fp!==taskFingerprint){taskFingerprint=fp;taskSequence++;}return {revision:`${instance}:tasks:${taskSequence}`,running:s.isGenerating,queueRunning:s.isGenerateQueueRunning,paused:s.queuePaused,progress:s.queueProgress,items:projectStudioData(s.generationQueue??[]),status:s.statusText,error:s.lastError,scope:'软件生成队列；暂停在当前图片结束后生效，取消不能撤销已完成的收费调用。'};}
+  function tasks(){const s=deps.getState();const fp=JSON.stringify([s.activeGenerationRunId??null,s.isGenerating,s.isGenerateQueueRunning,s.activeBatchKind,s.activeBatchRemaining,s.queuePaused,s.generationQueue?.map(x=>x.id)]);if(fp!==taskFingerprint){taskFingerprint=fp;taskSequence++;}return {revision:`${instance}:tasks:${taskSequence}`,running:s.isGenerating,queueRunning:s.isGenerateQueueRunning,paused:s.queuePaused,progress:s.queueProgress,items:projectStudioData(s.generationQueue??[]),status:s.statusText,error:s.lastError,scope:'软件生成队列；暂停在当前图片结束后生效，取消不能撤销已完成的收费调用。'};}
   const instance=deps.uuid();
   async function current() {
     const settings=await deps.api.getSettings();
@@ -106,7 +106,15 @@ export function createStudioAgentService(deps:StudioAgentDependencies) {
           if(!s.isGenerating||!s.isGenerateQueueRunning)throw Error('当前没有可暂停或继续的生成队列');
           if(s.queuePaused!==(input.action==='pause'))s.togglePause();
         }else if(input.action==='cancel')await s.cancel();
-        else if(input.action==='clear')s.clearQueue();
+        else if(input.action==='clear') {
+          const hasClearableBatch =
+            !s.isGenerating ||
+            s.isGenerateQueueRunning ||
+            (s.generationQueue?.length ?? 0) > 0 ||
+            (s.activeBatchKind === 'i2i' && (s.activeBatchRemaining ?? 0) > 0);
+          if(!hasClearableBatch)throw Error('当前运行的任务不支持清空队列，如需中止请使用 cancel');
+          s.clearQueue();
+        }
         else {if(!s.generationQueue.some(x=>x.id===input.id))throw Error('排队任务已开始或不存在，请重新读取');s.removeQueueJob(input.id!);}
         const after=tasks();
         if(input.action==='remove'&&deps.getState().generationQueue.some(x=>x.id===input.id))throw Error('任务未移除，请回读状态');

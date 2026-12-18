@@ -1,6 +1,8 @@
 import '../i18n/style_library_text.dart';
 import '../images/image_file_access.dart';
 import '../images/coordinated_file_image.dart';
+import '../images/memory_image_cache.dart';
+import '../ui/managed_dialog.dart';
 import '../ui/effort_control.dart';
 import '../ui/global_typography.dart';
 import '../agent/compatible_proposal.dart';
@@ -13,7 +15,6 @@ import '../agent/image_ui.dart';
 import '../agent/style_tag_picker.dart';
 import '../agent/style_draw.dart';
 import '../ui/style_prompt_composer.dart';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -452,8 +453,9 @@ class _AgentScreenState extends State<AgentScreen> {
     Map<String, String> text,
   ) async {
     final field = TextEditingController(text: chat.title);
-    final name = await showDialog<String>(
+    final name = await showManagedDialog<String>(
       context: context,
+      disposables: [field],
       builder: (dialogContext) => AlertDialog(
         title: Text(text['renameChat']!),
         content: TextField(
@@ -482,7 +484,6 @@ class _AgentScreenState extends State<AgentScreen> {
         ],
       ),
     );
-    field.dispose();
     if (name?.trim().isNotEmpty == true) {
       controller.renameConversation(chat.id, name!);
     }
@@ -1430,7 +1431,11 @@ class _AgentScreenState extends State<AgentScreen> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
                 child: imageFile(File(item.filePath),
-                    width: 148, height: 110, fit: BoxFit.cover),
+                    width: 148,
+                    height: 110,
+                    cacheWidth: 320,
+                    filterQuality: FilterQuality.low,
+                    fit: BoxFit.cover),
               ),
             );
           }
@@ -1467,6 +1472,8 @@ class _AgentScreenState extends State<AgentScreen> {
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(14),
                         child: imageFile(File(item.filePath),
+                            cacheWidth: 640,
+                            filterQuality: FilterQuality.low,
                             fit: BoxFit.contain),
                       ),
                     ),
@@ -3162,8 +3169,9 @@ class _AgentScreenState extends State<AgentScreen> {
     String? styleBeforeLibrary;
     String? styleAfterLibrary;
     bool appendPreset = false;
-    final saved = await showDialog<bool>(
+    final saved = await showManagedDialog<bool>(
       context: context,
+      disposables: [negative, style],
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
           title: Text(text['promptOwnership']!),
@@ -3246,8 +3254,9 @@ class _AgentScreenState extends State<AgentScreen> {
                       if (value.isEmpty) return;
                       final name = TextEditingController(
                           text: value.split(',').take(2).join(', ').trim());
-                      final accepted = await showDialog<bool>(
+                      final accepted = await showManagedDialog<bool>(
                         context: dialogContext,
+                        disposables: [name],
                         builder: (nameContext) => AlertDialog(
                           title: Text(text['addStyleTitle']!),
                           content: TextField(
@@ -3273,7 +3282,6 @@ class _AgentScreenState extends State<AgentScreen> {
                             group: text['tavernImageGroup']!);
                         if (mounted) _snack(text['styleAdded']!);
                       }
-                      name.dispose();
                     },
                     icon: const Icon(Icons.add_rounded),
                     label: Text(text['addToList']!),
@@ -3333,8 +3341,6 @@ class _AgentScreenState extends State<AgentScreen> {
         stylePrompt: style.text,
       );
     }
-    negative.dispose();
-    style.dispose();
   }
 
   Future<void> _showLibrarySheet(
@@ -3440,8 +3446,9 @@ class _AgentScreenState extends State<AgentScreen> {
       'negative': TextEditingController(text: character.visual.negativePrompt),
       'style': TextEditingController(text: character.visual.stylePrompt),
     };
-    final saved = await showDialog<bool>(
+    final saved = await showManagedDialog<bool>(
       context: context,
+      disposables: fields.values,
       builder: (dialogContext) => Dialog(
         insetPadding: const EdgeInsets.all(16),
         child: ConstrainedBox(
@@ -3531,17 +3538,15 @@ class _AgentScreenState extends State<AgentScreen> {
         ..stylePrompt = fields['style']!.text;
       await controller.saveWorkspace();
     }
-    for (final field in fields.values) {
-      field.dispose();
-    }
   }
 
   Future<void> _editPersona(AgentController controller, TavernPersona persona,
       Map<String, String> text) async {
     final name = TextEditingController(text: persona.name);
     final description = TextEditingController(text: persona.description);
-    final saved = await showDialog<bool>(
+    final saved = await showManagedDialog<bool>(
       context: context,
+      disposables: [name, description],
       builder: (dialogContext) => AlertDialog(
         title: Text(text['persona']!),
         content: SizedBox(
@@ -3568,8 +3573,6 @@ class _AgentScreenState extends State<AgentScreen> {
         ..updatedAt = tavernNow();
       await controller.saveWorkspace();
     }
-    name.dispose();
-    description.dispose();
   }
 
   Future<void> _editLorebook(AgentController controller, TavernLorebook book,
@@ -3578,8 +3581,9 @@ class _AgentScreenState extends State<AgentScreen> {
     final draft = TavernLorebook.fromJson(book.toJson());
     final name = TextEditingController(text: draft.name);
     final description = TextEditingController(text: draft.description);
-    final saved = await showDialog<bool>(
+    final saved = await showManagedDialog<bool>(
       context: context,
+      disposables: [name, description],
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => Dialog(
           insetPadding: const EdgeInsets.all(16),
@@ -3716,8 +3720,6 @@ class _AgentScreenState extends State<AgentScreen> {
         ..updatedAt = tavernNow();
       await controller.saveWorkspace();
     }
-    name.dispose();
-    description.dispose();
   }
 
   Future<bool> _editLoreEntry(TavernLorebookEntry entry) async {
@@ -3729,8 +3731,9 @@ class _AgentScreenState extends State<AgentScreen> {
     final content = TextEditingController(text: entry.content);
     var constant = entry.constant;
     var selective = entry.selective;
-    final saved = await showDialog<bool>(
+    final saved = await showManagedDialog<bool>(
       context: context,
+      disposables: [comment, keys, secondary, content],
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
           title: Text(text['loreEntry']!),
@@ -3780,10 +3783,6 @@ class _AgentScreenState extends State<AgentScreen> {
         ..constant = constant
         ..selective = selective;
     }
-    comment.dispose();
-    keys.dispose();
-    secondary.dispose();
-    content.dispose();
     return saved == true;
   }
 
@@ -3797,8 +3796,9 @@ class _AgentScreenState extends State<AgentScreen> {
     final steps = TextEditingController(text: '${current.steps ?? 28}');
     final scale = TextEditingController(text: '${current.scale ?? 5}');
     final count = TextEditingController(text: '${current.count}');
-    final saved = await showDialog<bool>(
+    final saved = await showManagedDialog<bool>(
       context: context,
+      disposables: [positive, width, height, steps, scale, count],
       builder: (dialogContext) => AlertDialog(
         title: Text(text['editParams']!),
         content: SizedBox(
@@ -3863,9 +3863,6 @@ class _AgentScreenState extends State<AgentScreen> {
       message.imageProposal = proposal;
       await controller.saveWorkspace();
     }
-    for (final field in [positive, width, height, steps, scale, count]) {
-      field.dispose();
-    }
   }
 
   Future<void> _renameTavernPreset(
@@ -3874,8 +3871,9 @@ class _AgentScreenState extends State<AgentScreen> {
     Map<String, String> text,
   ) async {
     final name = TextEditingController(text: preset.name);
-    final value = await showDialog<String>(
+    final value = await showManagedDialog<String>(
       context: context,
+      disposables: [name],
       builder: (dialogContext) => AlertDialog(
         title: Text(text['renamePreset']!),
         content: TextField(
@@ -3895,7 +3893,6 @@ class _AgentScreenState extends State<AgentScreen> {
         ],
       ),
     );
-    name.dispose();
     if (value != null) await controller.renameTavernPreset(preset.id, value);
   }
 
@@ -3946,8 +3943,9 @@ class _AgentScreenState extends State<AgentScreen> {
         TextEditingController(text: '${settings.agentMaxOutputTokens}');
     List<AgentDiscoveredModel> discovered = [];
     var detecting = false;
-    final saved = await showDialog<bool>(
+    final saved = await showManagedDialog<bool>(
       context: context,
+      disposables: [provider, base, apiKey, model, contextWindow, maxOutput],
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => Dialog(
           insetPadding: const EdgeInsets.all(16),
@@ -4030,13 +4028,16 @@ class _AgentScreenState extends State<AgentScreen> {
                                   protocol: protocol,
                                   baseUrl: base.text,
                                 );
+                                if (!dialogContext.mounted) return;
                                 setDialogState(() {
                                   discovered = models;
                                   detecting = false;
                                 });
                               } catch (error) {
-                                setDialogState(() => detecting = false);
-                                _snack('$error', error: true);
+                                if (dialogContext.mounted) {
+                                  setDialogState(() => detecting = false);
+                                }
+                                if (mounted) _snack('$error', error: true);
                               }
                             },
                       icon: detecting
@@ -4134,16 +4135,6 @@ class _AgentScreenState extends State<AgentScreen> {
         visionEnabled: vision,
       );
     }
-    for (final field in [
-      provider,
-      base,
-      apiKey,
-      model,
-      contextWindow,
-      maxOutput
-    ]) {
-      field.dispose();
-    }
   }
 
   Widget _field(
@@ -4217,14 +4208,14 @@ class _AgentScreenState extends State<AgentScreen> {
 
   Widget _dataImage(String value,
       {required BoxFit fit, required Widget fallback}) {
-    try {
-      final comma = value.indexOf(',');
-      if (!value.startsWith('data:') || comma < 0) return fallback;
-      return Image.memory(base64Decode(value.substring(comma + 1)),
-          fit: fit, errorBuilder: (_, __, ___) => fallback);
-    } catch (_) {
-      return fallback;
-    }
+    final bytes = MemoryImageBytesCache.decodeDataUrl(value);
+    if (bytes == null) return fallback;
+    return Image.memory(bytes,
+        fit: fit,
+        cacheWidth: 256,
+        filterQuality: FilterQuality.low,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => fallback);
   }
 }
 

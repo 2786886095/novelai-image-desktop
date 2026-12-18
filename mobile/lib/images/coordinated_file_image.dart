@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -49,9 +50,66 @@ class CoordinatedImageProvider extends ImageProvider<CoordinatedImageProvider> {
   int get hashCode => Object.hash(path, scale, epoch, identityHashCode(reader));
 }
 
-ImageProvider<Object> imageFileProvider(File file, {double scale = 1}) => Platform.isIOS
-    ? CoordinatedImageProvider(file.path, scale: scale, epoch: _accessEpoch.value)
-    : FileImage(file, scale: scale);
+@visibleForTesting
+int maxTrackedImagePaths = 4096;
+final Map<String, Set<ImageProvider<Object>>> _trackedImageProviders = {};
+
+void _recordImageProvider(String path, ImageProvider<Object> provider) {
+  final existing =
+      _trackedImageProviders.remove(path) ?? <ImageProvider<Object>>{};
+  existing.add(provider);
+  while (_trackedImageProviders.length >= maxTrackedImagePaths) {
+    // Evict dropped LRU path from ImageCache as well so no live cached
+    // provider/ResizeImage variant can ever outlive its tracking entry.
+    final oldest = _trackedImageProviders.keys.first;
+    evictImageFileCache(oldest);
+  }
+  _trackedImageProviders[path] = existing;
+}
+
+@visibleForTesting
+void recordTrackedImageProviderForTest(
+        String path, ImageProvider<Object> provider) =>
+    _recordImageProvider(path, provider);
+
+@visibleForTesting
+void clearTrackedImageProvidersForTest() => _trackedImageProviders.clear();
+
+@visibleForTesting
+bool? forceIosImageProviderForTest;
+
+@visibleForTesting
+void bumpImageAccessEpochForTest() => _accessEpoch.value++;
+
+ImageProvider<Object> _buildImageFileProvider(File file, {double scale = 1}) {
+  final useCoordinated = forceIosImageProviderForTest ?? Platform.isIOS;
+  return useCoordinated
+      ? CoordinatedImageProvider(file.path, scale: scale, epoch: _accessEpoch.value)
+      : FileImage(file, scale: scale);
+}
+
+/// Evicts the current base [_buildImageFileProvider] entry AND every tracked
+/// [ImageProvider] (including [ResizeImage] variants, prior iOS resume epochs,
+/// and custom [ImageFileReader] instances) for [path] from Flutter's image cache
+/// safely (no-op in headless unit tests without an initialized [PaintingBinding]).
+void evictImageFileCache(String path, {double scale = 1}) {
+  final tracked = _trackedImageProviders.remove(path);
+  final toEvict = <ImageProvider<Object>>{
+    _buildImageFileProvider(File(path), scale: scale),
+    ...?tracked,
+  };
+  for (final provider in toEvict) {
+    unawaited(
+      Future<bool>.sync(() => provider.evict()).catchError((Object _) => false),
+    );
+  }
+}
+
+ImageProvider<Object> imageFileProvider(File file, {double scale = 1}) {
+  final provider = _buildImageFileProvider(file, scale: scale);
+  _recordImageProvider(file.path, provider);
+  return provider;
+}
 
 /// A drop-in file widget: original FileImage semantics outside iOS; coordinated
 /// bytes on iOS. Resume changes the cache key and disables gapless stale pixels.
@@ -59,6 +117,12 @@ Widget imageFile(File file, {Key? key, double scale = 1, double? width, double? 
     BoxFit? fit, int? cacheWidth, int? cacheHeight, FilterQuality filterQuality = FilterQuality.medium,
     bool gaplessPlayback = false, ImageErrorWidgetBuilder? errorBuilder}) {
   if (!Platform.isIOS) {
+    final provider = ResizeImage.resizeIfNeeded(
+      cacheWidth,
+      cacheHeight,
+      FileImage(file, scale: scale),
+    );
+    _recordImageProvider(file.path, provider);
     return Image.file(file, key: key, scale: scale, width: width, height: height, fit: fit,
       cacheWidth: cacheWidth, cacheHeight: cacheHeight, filterQuality: filterQuality,
       gaplessPlayback: gaplessPlayback, errorBuilder: errorBuilder ?? (c,e,s) => imageAccessErrorWidget(c,e,s));
@@ -82,14 +146,21 @@ class CoordinatedFileImage extends StatelessWidget {
     this.filterQuality = FilterQuality.medium, this.errorBuilder, this.reader});
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<int>(valueListenable: _accessEpoch,
-    builder: (context, epoch, _) => Image(
-      key: ValueKey((path, epoch)),
-      image: ResizeImage.resizeIfNeeded(cacheWidth, cacheHeight,
-        CoordinatedImageProvider(path, scale: scale, epoch: epoch, reader: reader)),
-      width: width, height: height, fit: fit, filterQuality: filterQuality,
-      gaplessPlayback: false,
-      errorBuilder: (context, error, stack) => imageAccessErrorWidget(context, error, stack,
-        child: errorBuilder?.call(context, error, stack))));
+    builder: (context, epoch, _) {
+      final provider = ResizeImage.resizeIfNeeded(
+        cacheWidth,
+        cacheHeight,
+        CoordinatedImageProvider(path, scale: scale, epoch: epoch, reader: reader),
+      );
+      _recordImageProvider(path, provider);
+      return Image(
+        key: ValueKey((path, epoch)),
+        image: provider,
+        width: width, height: height, fit: fit, filterQuality: filterQuality,
+        gaplessPlayback: false,
+        errorBuilder: (context, error, stack) => imageAccessErrorWidget(context, error, stack,
+          child: errorBuilder?.call(context, error, stack)));
+    });
 }
 
 Widget imageAccessErrorWidget(BuildContext context, Object error, StackTrace? stack, {Widget? child}) {

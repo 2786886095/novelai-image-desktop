@@ -78,12 +78,14 @@ class _StudioAgentScreenState extends State<StudioAgentScreen> {
   String? _chatId, _loadError;
   bool _followLatest = true, _answering = false;
   ScrollDirection _userScrollDirection = ScrollDirection.idle;
-  String get _language => context.read<AppState>().settings.language;
+  String _cachedLanguage = 'zh-CN';
+  String get _language => _cachedLanguage;
   String _t(String key, {String? name}) =>
       studioAgentText(_language, key, name: name);
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _cachedLanguage = context.read<AppState>().settings.language;
     if (_agent != null) return;
     _agent =
         widget.controller ?? AgentController(app: context.read<AppState>());
@@ -112,7 +114,6 @@ class _StudioAgentScreenState extends State<StudioAgentScreen> {
       _drafts[_chatId!] = _input.text;
       _agent?.updateDraft(_chatId!, _input.text);
     }
-    if (mounted) setState(() {});
   }
 
   void _pinLatest() {
@@ -1203,6 +1204,8 @@ class _StudioAgentScreenState extends State<StudioAgentScreen> {
     if (agent == null || !agent.loaded || chat == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    _cachedLanguage =
+        context.select<AppState, String>((s) => s.settings.language);
     final archived = chat.archivedAt != null;
     final wide = MediaQuery.sizeOf(context).width >= 840;
     final color = Theme.of(context).colorScheme;
@@ -1270,35 +1273,59 @@ class _StudioAgentScreenState extends State<StudioAgentScreen> {
                     }
                     return false;
                   },
-                  child: ListView(
+                  child: Builder(builder: (context) {
+                    final visibleMessages = chat.messages
+                        .where((m) => m.role != 'system')
+                        .toList(growable: false);
+                    final showEmpty = chat.messages.isEmpty;
+                    final pendingQ = agent.pendingQuestion;
+                    final showWorking = agent.sending &&
+                        agent.pendingPermission == null &&
+                        pendingQ == null;
+                    final itemCount = (showEmpty ? 1 : 0) +
+                        visibleMessages.length +
+                        (pendingQ != null ? 1 : 0) +
+                        (showWorking ? 1 : 0);
+                    return ListView.builder(
                       controller: _scroll,
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
                       padding: const EdgeInsets.all(16),
-                      children: [
-                        if (chat.messages.isEmpty) _empty(),
-                        for (final message
-                            in chat.messages.where((m) => m.role != 'system'))
-                          _message(message),
-                        if (agent.pendingQuestion case final request?)
-                          StudioQuestionCards(
-                              key: ValueKey(request.id),
-                              request: request,
-                              language: _language,
-                              onRespond: agent.respondQuestion),
-                        if (agent.sending &&
-                            agent.pendingPermission == null &&
-                            agent.pendingQuestion == null)
-                          Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              child: Row(children: [
-                                const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2)),
-                                const SizedBox(width: 12),
-                                Expanded(child: Text(_t('workingBody')))
-                              ]))
-                      ]))),
+                      itemCount: itemCount,
+                      itemBuilder: (context, index) {
+                        var cursor = index;
+                        if (showEmpty) {
+                          if (cursor == 0) return _empty();
+                          cursor -= 1;
+                        }
+                        if (cursor < visibleMessages.length) {
+                          return _message(visibleMessages[cursor]);
+                        }
+                        cursor -= visibleMessages.length;
+                        if (pendingQ != null) {
+                          if (cursor == 0) {
+                            return StudioQuestionCards(
+                                key: ValueKey(pendingQ.id),
+                                request: pendingQ,
+                                language: _language,
+                                onRespond: agent.respondQuestion);
+                          }
+                          cursor -= 1;
+                        }
+                        return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Row(children: [
+                              const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2)),
+                              const SizedBox(width: 12),
+                              Expanded(child: Text(_t('workingBody')))
+                            ]));
+                      },
+                    );
+                  }))),
           if (!_followLatest)
             Positioned(
                 right: 12,
@@ -1356,6 +1383,8 @@ class _StudioAgentScreenState extends State<StudioAgentScreen> {
                           child: InputChip(
                               avatar: file.kind == 'image'
                                   ? imageFile(File(file.filePath),
+                                      cacheWidth: 120,
+                                      filterQuality: FilterQuality.low,
                                       errorBuilder: (_, __, ___) =>
                                           const Icon(Icons.image_outlined))
                                   : const Icon(Icons.attachment),
@@ -1542,20 +1571,23 @@ class _StudioAgentScreenState extends State<StudioAgentScreen> {
                                 border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(16))))),
                     const SizedBox(width: 4),
-                    IconButton.filled(
-                        tooltip: agent.sending ? _t('stop') : _t('send'),
-                        icon: Icon(
-                            agent.sending ? Icons.stop : Icons.arrow_upward),
-                        onPressed: agent.sending
-                            ? agent.abort
-                            : archived ||
-                                    _attachmentBusy ||
-                                    !agent.providerConfigured ||
-                                    (_input.text.trim().isEmpty &&
-                                        _selectedActions.isEmpty &&
-                                        chat.draftAttachments.isEmpty)
-                                ? null
-                                : _send)
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _input,
+                      builder: (_, value, __) => IconButton.filled(
+                          tooltip: agent.sending ? _t('stop') : _t('send'),
+                          icon: Icon(
+                              agent.sending ? Icons.stop : Icons.arrow_upward),
+                          onPressed: agent.sending
+                              ? agent.abort
+                              : archived ||
+                                      _attachmentBusy ||
+                                      !agent.providerConfigured ||
+                                      (value.text.trim().isEmpty &&
+                                          _selectedActions.isEmpty &&
+                                          chat.draftAttachments.isEmpty)
+                                  ? null
+                                  : _send),
+                    )
                   ]),
                   SizedBox(
                       height: 44,

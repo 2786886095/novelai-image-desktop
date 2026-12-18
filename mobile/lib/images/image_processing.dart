@@ -270,16 +270,45 @@ Future<Uint8List> processingImageBytes(Uint8List bytes) async {
 }
 
 (int, int) decodeImageDimensions(Uint8List bytes) {
-  if (isWebpImage(bytes)) {
-    try {
-      final info = image_lib.WebPDecoder().startDecode(bytes);
-      return info == null ? (0, 0) : (info.width, info.height);
-    } catch (_) {
-      return (0, 0);
-    }
+  if (bytes.length >= 24 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47 &&
+      bytes[4] == 0x0D &&
+      bytes[5] == 0x0A &&
+      bytes[6] == 0x1A &&
+      bytes[7] == 0x0A &&
+      bytes[12] == 0x49 &&
+      bytes[13] == 0x48 &&
+      bytes[14] == 0x44 &&
+      bytes[15] == 0x52) {
+    final bd = ByteData.sublistView(bytes, 16, 24);
+    return (bd.getUint32(0, Endian.big), bd.getUint32(4, Endian.big));
   }
-  final decoded = image_lib.decodeImage(bytes, frame: 0);
-  return decoded == null ? (0, 0) : (decoded.width, decoded.height);
+  try {
+    final decoder = image_lib.findDecoderForData(bytes);
+    if (decoder != null) {
+      final info = decoder.startDecode(bytes);
+      if (info != null && info.width > 0 && info.height > 0) {
+        var width = info.width;
+        var height = info.height;
+        // Match full JPEG decoding (which bakes EXIF orientation): orientations
+        // 5..8 transpose/rotate 90° or 270°, swapping display width and height.
+        if (decoder is image_lib.JpegDecoder) {
+          final exif = image_lib.decodeJpgExif(bytes);
+          final orientation = exif?.imageIfd.orientation;
+          if (orientation != null && orientation >= 5 && orientation <= 8) {
+            final swapped = width;
+            width = height;
+            height = swapped;
+          }
+        }
+        return (width, height);
+      }
+    }
+  } catch (_) {}
+  return (0, 0);
 }
 
 PreparedImage prepareImageWithinPixels(
@@ -351,6 +380,38 @@ PreparedDirectorImage prepareDirectorImage(
   );
 }
 
+/// Worker-isolate version of [prepareDirectorImage] so postprocess input
+/// decode, resize, alpha-flatten, and PNG encode stay off the UI isolate.
+Future<PreparedDirectorImage> prepareDirectorImageAsync(
+  Uint8List bytes, {
+  int maxPixels = 1024 * 1024,
+}) async {
+  final transferable = TransferableTypedData.fromList([bytes]);
+  final result = await Isolate.run<
+      (TransferableTypedData, int, int, int, int, bool)>(() {
+    final prepared = prepareDirectorImage(
+      transferable.materialize().asUint8List(),
+      maxPixels: maxPixels,
+    );
+    return (
+      TransferableTypedData.fromList([prepared.bytes]),
+      prepared.width,
+      prepared.height,
+      prepared.originalWidth,
+      prepared.originalHeight,
+      prepared.resized,
+    );
+  });
+  return PreparedDirectorImage(
+    bytes: result.$1.materialize().asUint8List(),
+    width: result.$2,
+    height: result.$3,
+    originalWidth: result.$4,
+    originalHeight: result.$5,
+    resized: result.$6,
+  );
+}
+
 (int, int) _directorReferenceSize(int width, int height, bool v5) {
   if (v5) {
     final aspect = log(width / height);
@@ -409,6 +470,23 @@ Uint8List prepareDirectorReferenceImage(Uint8List bytes, {bool v5 = false}) {
   return Uint8List.fromList(image_lib.encodePng(canvas));
 }
 
+/// Worker-isolate version of [prepareDirectorReferenceImage] so cubic resizing
+/// and PNG encoding for precise reference images never block the UI isolate.
+Future<Uint8List> prepareDirectorReferenceImageAsync(
+  Uint8List bytes, {
+  bool v5 = false,
+}) async {
+  final transferable = TransferableTypedData.fromList([bytes]);
+  final result = await Isolate.run<TransferableTypedData>(() {
+    final output = prepareDirectorReferenceImage(
+      transferable.materialize().asUint8List(),
+      v5: v5,
+    );
+    return TransferableTypedData.fromList([output]);
+  });
+  return result.materialize().asUint8List();
+}
+
 Uint8List resizeImageToSize(Uint8List bytes, int width, int height) {
   final source = image_lib.decodeImage(bytes, frame: 0);
   if (source == null) {
@@ -423,6 +501,44 @@ Uint8List resizeImageToSize(Uint8List bytes, int width, int height) {
     interpolation: image_lib.Interpolation.average,
   );
   return Uint8List.fromList(image_lib.encodePng(resized));
+}
+
+/// Worker-isolate version of [resizeImageToSize] so large images (e.g. 4096×4096)
+/// do not stall the UI thread during decode/resize/PNG re-encode.
+Future<Uint8List> resizeImageToSizeAsync(
+  Uint8List bytes,
+  int width,
+  int height,
+) async {
+  final transferable = TransferableTypedData.fromList([bytes]);
+  final result = await Isolate.run<TransferableTypedData>(() {
+    final input = transferable.materialize().asUint8List();
+    final output = resizeImageToSize(input, width, height);
+    return TransferableTypedData.fromList([output]);
+  });
+  return result.materialize().asUint8List();
+}
+
+/// Worker-isolate version of [prepareInpaintAssets] for large canvas/mask crops,
+/// resizing, and feathered blend-alpha generation.
+Future<PreparedInpaintAssets> prepareInpaintAssetsAsync(
+  Uint8List imageBytes,
+  Uint8List maskBytes, {
+  int? targetWidth,
+  int? targetHeight,
+  InpaintRegion? region,
+}) async {
+  final imgTransfer = TransferableTypedData.fromList([imageBytes]);
+  final maskTransfer = TransferableTypedData.fromList([maskBytes]);
+  return Isolate.run<PreparedInpaintAssets>(() {
+    return prepareInpaintAssets(
+      imgTransfer.materialize().asUint8List(),
+      maskTransfer.materialize().asUint8List(),
+      targetWidth: targetWidth,
+      targetHeight: targetHeight,
+      region: region,
+    );
+  });
 }
 
 PreparedInpaintAssets prepareInpaintAssets(
@@ -741,6 +857,23 @@ Uint8List compositeInpaintResult(
 
   final encoded = Uint8List.fromList(image_lib.encodePng(composited));
   return _copyPngMetadataChunks(generatedBytes, encoded);
+}
+
+/// Worker-isolate version of [compositeInpaintResult] so per-pixel alpha
+/// blending and PNG re-encoding of large outputs never block the UI isolate.
+Future<Uint8List> compositeInpaintResultAsync(
+  Uint8List generatedBytes,
+  PreparedInpaintAssets prepared,
+) async {
+  final genTransfer = TransferableTypedData.fromList([generatedBytes]);
+  final result = await Isolate.run<TransferableTypedData>(() {
+    final output = compositeInpaintResult(
+      genTransfer.materialize().asUint8List(),
+      prepared,
+    );
+    return TransferableTypedData.fromList([output]);
+  });
+  return result.materialize().asUint8List();
 }
 
 const _pngSignature = <int>[137, 80, 78, 71, 13, 10, 26, 10];

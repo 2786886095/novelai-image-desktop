@@ -66,8 +66,23 @@ void main() {
    }
    d.setUint32(end+16,central+offset,Endian.little);
    final f=File('${root.path}/sparse.zip')..createSync();
-   if(Platform.isWindows) { Process.runSync('fsutil',['sparse','setflag',f.path]); }
-   final handle=f.openSync(mode:FileMode.write);handle.setPositionSync(offset);handle.writeFromSync(bytes);handle.closeSync();
+   if(Platform.isWindows) {
+     final sparse=Process.runSync('fsutil',['sparse','setflag',f.path]);
+     if (sparse.exitCode != 0) {
+       markTestSkipped('Filesystem does not support NTFS sparse files (fsutil exit ${sparse.exitCode})');
+       return;
+     }
+   }
+   // On Windows, FileMode.write uses CREATE_ALWAYS which clears the NTFS sparse
+   // flag and triggers a physical 3 GiB zero-fill; FileMode.append uses
+   // OPEN_ALWAYS, preserving the sparse attribute while honoring setPosition.
+   final handle=f.openSync(mode:Platform.isWindows?FileMode.append:FileMode.write);
+   try {
+     handle.setPositionSync(offset);
+     handle.writeFromSync(bytes);
+   } finally {
+     handle.closeSync();
+   }
    final before=ProcessInfo.currentRss;
    final opened=await BoundedBackupArchive.open(f.path);
    try {expect(opened.archive.files.length,2);expect(readBoundedBackupEntry(opened.archive.findFile('data/a.json')!),utf8.encode('{}'));}

@@ -1,6 +1,6 @@
 import axios from "axios";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -232,14 +232,19 @@ async function installedStatus(definition: ResourceDefinition): Promise<Resource
   let version = "";
   let count = 0;
   let message = "";
-  if (installed) {
-    try {
-      const metadata = await validateDatabase(definition, live, false, false);
-      valid = true;
-      version = metadata.data_version ?? definition.dataVersion;
-      count = Number(metadata.tag_count ?? metadata.directed_edge_count ?? definition.expectedTags) || definition.expectedTags;
-    } catch (error) {
-      message = error instanceof Error ? error.message : String(error);
+  if (installed && !installingDatabases.has(definition.id)) {
+    const acquired = enterLiveDatabaseReader(definition.id);
+    if (acquired) {
+      try {
+        const metadata = await validateDatabase(definition, live, false, false);
+        valid = true;
+        version = metadata.data_version ?? definition.dataVersion;
+        count = Number(metadata.tag_count ?? metadata.directed_edge_count ?? definition.expectedTags) || definition.expectedTags;
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      } finally {
+        leaveLiveDatabaseReader(definition.id);
+      }
     }
   }
   const active = activeDownloads.get(definition.id);
@@ -254,7 +259,7 @@ async function installedStatus(definition: ResourceDefinition): Promise<Resource
     sizeBytes: await fileSize(live),
     downloadBytes: definition.downloadSize,
     databaseBytes: definition.databaseSize,
-    downloading: resourceOperations.get(definition.id)==='download'||Boolean(active),
+    downloading: resourceOperations.get(definition.id)==='download'||Boolean(active)||installingDatabases.has(definition.id),
     resumableBytes: await fileSize(partialPath(definition)),
     hasPrevious: await exists(previousPath(definition)),
     replacementRequiresConfirmation: true,
@@ -363,23 +368,32 @@ async function atomicallyInstall(definition: ResourceDefinition, staged: string)
   const live = databasePath(definition);
   const previous = previousPath(definition);
   const rollback = `${live}.rollback`;
-  await fs.rm(rollback, { force: true });
-  if (await exists(live)) {
-    const previousTemp = `${previous}.tmp`;
-    await fs.rm(previousTemp, { force: true });
-    await fs.copyFile(live, previousTemp);
-    await fs.rm(previous, { force: true });
-    await fs.rename(previousTemp, previous);
-    await fs.rename(live, rollback);
-  }
+  installingDatabases.add(definition.id);
   try {
-    await fs.rename(staged, live);
+    // Wait for any in-flight live overview validation reader to close its handle
+    // before closing cached handles and renaming files on Windows.
+    await waitForLiveDatabaseReaders(definition.id);
+    closeResourceDatabases(definition.id);
     await fs.rm(rollback, { force: true });
-  } catch (error) {
-    if (await exists(rollback)) await fs.rename(rollback, live);
-    throw error;
+    if (await exists(live)) {
+      const previousTemp = `${previous}.tmp`;
+      await fs.rm(previousTemp, { force: true });
+      await fs.copyFile(live, previousTemp);
+      await fs.rm(previous, { force: true });
+      await fs.rename(previousTemp, previous);
+      await fs.rename(live, rollback);
+    }
+    try {
+      await fs.rename(staged, live);
+      await fs.rm(rollback, { force: true });
+    } catch (error) {
+      if (await exists(rollback)) await fs.rename(rollback, live);
+      throw error;
+    }
+    bumpDatabaseVersion(definition.id);
+  } finally {
+    installingDatabases.delete(definition.id);
   }
-  queryCache.clear();
 }
 
 export async function downloadResourceDatabase(
@@ -501,12 +515,99 @@ function cacheSet(key: string, value: TagSuggestion[]) {
   return value;
 }
 
-function withDatabase<T>(id: ResourceDatabaseId, callback: (db: DatabaseSync) => T): T | null {
+type OpenResourceHandle = { file: string; identity: string; db: DatabaseSync };
+const openDatabases = new Map<ResourceDatabaseId, OpenResourceHandle>();
+const installingDatabases = new Set<ResourceDatabaseId>();
+const activeLiveReaders = new Map<ResourceDatabaseId, { count: number; waiters: Array<() => void> }>();
+const databaseVersions = new Map<ResourceDatabaseId, number>();
+const lastDatabaseIdentity = new Map<ResourceDatabaseId, string>();
+
+function enterLiveDatabaseReader(id: ResourceDatabaseId): boolean {
+  if (installingDatabases.has(id)) return false;
+  const entry = activeLiveReaders.get(id);
+  if (entry) entry.count += 1;
+  else activeLiveReaders.set(id, { count: 1, waiters: [] });
+  return true;
+}
+
+function leaveLiveDatabaseReader(id: ResourceDatabaseId): void {
+  const entry = activeLiveReaders.get(id);
+  if (!entry) return;
+  entry.count -= 1;
+  if (entry.count <= 0) {
+    activeLiveReaders.delete(id);
+    for (const resolve of entry.waiters) resolve();
+  }
+}
+
+function waitForLiveDatabaseReaders(id: ResourceDatabaseId): Promise<void> {
+  const entry = activeLiveReaders.get(id);
+  if (!entry || entry.count <= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    entry.waiters.push(resolve);
+  });
+}
+
+function bumpDatabaseVersion(id: ResourceDatabaseId) {
+  databaseVersions.set(id, (databaseVersions.get(id) ?? 0) + 1);
+  queryCache.clear();
+}
+
+export function __setInstallingDatabaseForTests(id: ResourceDatabaseId, active: boolean) {
+  if (active) {
+    installingDatabases.add(id);
+    closeResourceDatabases(id);
+  } else {
+    installingDatabases.delete(id);
+  }
+}
+
+export function closeResourceDatabases(id?: ResourceDatabaseId) {
+  const ids = id ? [id] : [...openDatabases.keys()];
+  for (const key of ids) {
+    const entry = openDatabases.get(key);
+    if (!entry) continue;
+    openDatabases.delete(key);
+    try { entry.db.close(); } catch { /* ignore */ }
+  }
+}
+
+function getOrOpenDatabase(id: ResourceDatabaseId): DatabaseSync | null {
+  if (installingDatabases.has(id)) return null;
   const file = databasePath(DEFINITIONS[id]);
   try {
+    const stat = statSync(file, { bigint: true });
+    const identity = [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+    const previousIdentity = lastDatabaseIdentity.get(id);
+    if (previousIdentity !== undefined && previousIdentity !== identity) {
+      closeResourceDatabases(id);
+      bumpDatabaseVersion(id);
+    }
+    lastDatabaseIdentity.set(id, identity);
+    const cached = openDatabases.get(id);
+    if (cached && cached.file === file && cached.identity === identity) {
+      return cached.db;
+    }
+    if (cached) closeResourceDatabases(id);
     const db = new DatabaseSync(file, { readOnly: true });
-    try { return callback(db); } finally { db.close(); }
+    openDatabases.set(id, { file, identity, db });
+    return db;
   } catch {
+    if (openDatabases.has(id)) {
+      closeResourceDatabases(id);
+      bumpDatabaseVersion(id);
+    }
+    return null;
+  }
+}
+
+function withDatabase<T>(id: ResourceDatabaseId, callback: (db: DatabaseSync) => T): T | null {
+  const db = getOrOpenDatabase(id);
+  if (!db) return null;
+  try {
+    return callback(db);
+  } catch {
+    closeResourceDatabases(id);
     return null;
   }
 }
@@ -541,13 +642,19 @@ export function searchResourceTagCatalog(query: string, limit = 20): TagSuggesti
   const normalized = query.trim().slice(0, 255);
   if (!normalized) return [];
   const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
-  const key = `search:${normalized.toLowerCase()}:${safeLimit}`;
+  // Verify file identity and installation lock before consulting queryCache so
+  // external DB replacements invalidate stale results and transient unavailability
+  // is never cached as an empty search result.
+  const db = getOrOpenDatabase("tagCatalog");
+  if (!db) return [];
+  const version = databaseVersions.get("tagCatalog") ?? 0;
+  const key = `search:v${version}:${normalized.toLowerCase()}:${safeLimit}`;
   const hit = cacheGet(key);
   if (hit) return hit;
   const expression = ftsExpression(normalized);
   if (!expression) return [];
-  const result = withDatabase("tagCatalog", (db) => {
-    const rows = db.prepare(`
+  const result = withDatabase("tagCatalog", (activeDb) => {
+    const rows = activeDb.prepare(`
       SELECT f.term, f.kind, t.id, t.name, t.category, t.post_count,
         (SELECT GROUP_CONCAT(alias, ' ') FROM aliases WHERE tag_id = t.id) AS aliases
       FROM tag_search f
@@ -571,7 +678,8 @@ export function searchResourceTagCatalog(query: string, limit = 20): TagSuggesti
       if (output.length >= safeLimit) break;
     }
     return output;
-  }) ?? [];
+  });
+  if (result === null) return [];
   return cacheSet(key, result);
 }
 
@@ -642,12 +750,15 @@ export function relatedResourceTags(tags: string[], limit = 8): TagSuggestion[] 
   const normalized = [...new Set(tags.map((tag) => tag.trim().toLowerCase().replaceAll(" ", "_")).filter(Boolean))].slice(-12);
   if (!normalized.length) return [];
   const safeLimit = Math.max(1, Math.min(50, Math.trunc(limit)));
-  const key = `related:${normalized.join("|")}:${safeLimit}`;
+  const db = getOrOpenDatabase("cooccurrence");
+  if (!db) return [];
+  const version = databaseVersions.get("cooccurrence") ?? 0;
+  const key = `related:v${version}:${normalized.join("|")}:${safeLimit}`;
   const hit = cacheGet(key);
   if (hit) return hit;
-  const result = withDatabase("cooccurrence", (db) => {
+  const result = withDatabase("cooccurrence", (activeDb) => {
     const aggregate = new Map<string, number>();
-    const statement = db.prepare(`
+    const statement = activeDb.prepare(`
       SELECT target.name AS related_tag, edge.count AS count
       FROM tags source
       JOIN edges edge ON edge.source_tag_id = source.id
@@ -667,6 +778,7 @@ export function relatedResourceTags(tags: string[], limit = 8): TagSuggestion[] 
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .slice(0, safeLimit)
       .map(([tag, count]) => ({ tag, count, category: 0, description: "本地共现数据库" }));
-  }) ?? [];
+  });
+  if (result === null) return [];
   return cacheSet(key, result);
 }

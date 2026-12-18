@@ -273,6 +273,8 @@ interface AppState {
   isGenerating: boolean;
   isGenerateQueueRunning: boolean;
   activeGenerationRunId: string | null;
+  activeBatchKind: "t2i" | "i2i" | null;
+  activeBatchRemaining: number;
   generationPreview: GenerationPreviewEvent | null;
   /** Explicit UI phase. Keeping this separate from localized status text avoids
    * rendering the balance/quote preflight as if image sampling had started. */
@@ -1039,6 +1041,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   isGenerating: false,
   isGenerateQueueRunning: false,
   activeGenerationRunId: null,
+  activeBatchKind: null,
+  activeBatchRemaining: 0,
   generationPreview: null,
   generationPhase: "idle",
   queueAdding: false,
@@ -1330,8 +1334,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async downloadUpdate() {
     set({ updateProgress: { kind: "checking" } });
-    const result = await window.naiDesktop.downloadUpdate();
-    if (!result.ok) set({ updateProgress: { kind: "error", message: result.message }, toast: result.message });
+    try {
+      const result = await window.naiDesktop.downloadUpdate();
+      if (!result.ok) set({ updateProgress: { kind: "error", message: result.message }, toast: result.message });
+    } catch (error: any) {
+      const message = compactStoreError(get().settings, error?.message ?? error);
+      set({ updateProgress: { kind: "error", message }, toast: message });
+    }
   },
 
   installUpdate() {
@@ -1340,28 +1349,42 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async setSelectedDate(date) {
     const revision = ++historyReadRevision;
-    const history = await window.naiDesktop.getHistory(date || undefined, get().selectedGroupId || undefined);
-    if (revision !== historyReadRevision) return;
-    set({ selectedDate: date, history, currentImage: history[0] ?? get().currentImage });
+    try {
+      const history = await window.naiDesktop.getHistory(date || undefined, get().selectedGroupId || undefined);
+      if (revision !== historyReadRevision) return;
+      set({ selectedDate: date, history, currentImage: history[0] ?? get().currentImage });
+    } catch (error: any) {
+      if (revision !== historyReadRevision) return;
+      set({ toast: compactStoreError(get().settings, error?.message ?? error) });
+    }
   },
 
   async setSelectedGroupId(groupId) {
     const revision = ++historyReadRevision;
     const selectedDate = get().selectedDate;
-    await window.naiDesktop.setSetting("activeHistoryGroupId", groupId);
-    if (revision !== historyReadRevision) return;
-    const history = await window.naiDesktop.getHistory(selectedDate || undefined, groupId || undefined);
-    if (revision !== historyReadRevision) return;
-    set({ selectedGroupId: groupId, history, currentImage: history[0] ?? get().currentImage });
+    try {
+      await window.naiDesktop.setSetting("activeHistoryGroupId", groupId);
+      if (revision !== historyReadRevision) return;
+      const history = await window.naiDesktop.getHistory(selectedDate || undefined, groupId || undefined);
+      if (revision !== historyReadRevision) return;
+      set({ selectedGroupId: groupId, history, currentImage: history[0] ?? get().currentImage });
+    } catch (error: any) {
+      if (revision !== historyReadRevision) return;
+      set({ toast: compactStoreError(get().settings, error?.message ?? error) });
+    }
   },
 
   async setGenerationGroupId(groupId) {
     const normalized = get().historyGroups.some((group) => group.id === groupId) ? groupId : "";
-    await window.naiDesktop.setSetting("generationGroupId", normalized);
-    set((state) => ({
-      generationGroupId: normalized,
-      settings: state.settings ? { ...state.settings, generationGroupId: normalized } : state.settings,
-    }));
+    try {
+      await window.naiDesktop.setSetting("generationGroupId", normalized);
+      set((state) => ({
+        generationGroupId: normalized,
+        settings: state.settings ? { ...state.settings, generationGroupId: normalized } : state.settings,
+      }));
+    } catch (error: any) {
+      set({ toast: compactStoreError(get().settings, error?.message ?? error) });
+    }
   },
 
   async createGenerationGroup(name) {
@@ -1370,53 +1393,73 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ toast: storeText(get().settings, "group.nameRequired") });
       return;
     }
-    const groups = await window.naiDesktop.createHistoryGroup(trimmed);
-    const group = groups.find((item) => item.name.toLowerCase() === trimmed.toLowerCase());
-    if (!group) return;
-    await window.naiDesktop.setSetting("generationGroupId", group.id);
-    set((state) => ({
-      historyGroups: groups,
-      generationGroupId: group.id,
-      settings: state.settings ? { ...state.settings, generationGroupId: group.id } : state.settings,
-      toast: storeFormat(state.settings, "group.created", { name: group.name }),
-    }));
+    try {
+      const groups = await window.naiDesktop.createHistoryGroup(trimmed);
+      const group = groups.find((item) => item.name.toLowerCase() === trimmed.toLowerCase());
+      if (!group) return;
+      await window.naiDesktop.setSetting("generationGroupId", group.id);
+      set((state) => ({
+        historyGroups: groups,
+        generationGroupId: group.id,
+        settings: state.settings ? { ...state.settings, generationGroupId: group.id } : state.settings,
+        toast: storeFormat(state.settings, "group.created", { name: group.name }),
+      }));
+    } catch (error: any) {
+      set({ toast: compactStoreError(get().settings, error?.message ?? error) });
+    }
   },
 
   async createHistoryGroup(name) {
-    const groups = await window.naiDesktop.createHistoryGroup(name);
-    const settings = get().settings;
-    set({
-      historyGroups: groups,
-      toast: name.trim()
-        ? storeFormat(settings, "group.created", { name: name.trim() })
-        : storeText(settings, "group.nameRequired"),
-    });
+    try {
+      const groups = await window.naiDesktop.createHistoryGroup(name);
+      const settings = get().settings;
+      set({
+        historyGroups: groups,
+        toast: name.trim()
+          ? storeFormat(settings, "group.created", { name: name.trim() })
+          : storeText(settings, "group.nameRequired"),
+      });
+    } catch (error: any) {
+      set({ toast: compactStoreError(get().settings, error?.message ?? error) });
+    }
   },
 
   async renameHistoryGroup(id, name) {
     if (!name.trim()) return;
-    const groups = await window.naiDesktop.renameHistoryGroup(id, name);
-    set({ historyGroups: groups, toast: storeFormat(get().settings, "group.renamed", { name: name.trim() }) });
+    try {
+      const groups = await window.naiDesktop.renameHistoryGroup(id, name);
+      set({ historyGroups: groups, toast: storeFormat(get().settings, "group.renamed", { name: name.trim() }) });
+    } catch (error: any) {
+      set({ toast: compactStoreError(get().settings, error?.message ?? error) });
+    }
   },
 
   async deleteHistoryGroup(id) {
-    const groups = await window.naiDesktop.deleteHistoryGroup(id);
-    const selectedGroupId = get().selectedGroupId === id ? "" : get().selectedGroupId;
-    const generationGroupId = get().generationGroupId === id ? "" : get().generationGroupId;
-    set((state) => ({
-      historyGroups: groups,
-      selectedGroupId,
-      generationGroupId,
-      settings: state.settings ? { ...state.settings, generationGroupId } : state.settings,
-    }));
-    await get().refreshHistory();
-    set({ toast: storeText(get().settings, "group.deleted") });
+    try {
+      const groups = await window.naiDesktop.deleteHistoryGroup(id);
+      const selectedGroupId = get().selectedGroupId === id ? "" : get().selectedGroupId;
+      const generationGroupId = get().generationGroupId === id ? "" : get().generationGroupId;
+      set((state) => ({
+        historyGroups: groups,
+        selectedGroupId,
+        generationGroupId,
+        settings: state.settings ? { ...state.settings, generationGroupId } : state.settings,
+      }));
+      await get().refreshHistory();
+      set({ toast: storeText(get().settings, "group.deleted") });
+    } catch (error: any) {
+      set({ toast: compactStoreError(get().settings, error?.message ?? error) });
+    }
   },
 
   async exportHistoryGroup(groupId) {
     set({ toast: storeText(get().settings, "group.packing") });
-    const result = await window.naiDesktop.exportHistoryGroup(groupId);
-    set({ toast: result.message });
+    try {
+      const result = await window.naiDesktop.exportHistoryGroup(groupId);
+      set({ toast: result.message });
+    } catch (error: any) {
+      set({ toast: compactStoreError(get().settings, error?.message ?? error) });
+    }
   },
 
   async setHistoryItemGroup(id, groupId) {
@@ -1657,6 +1700,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async setInpaintSourceMode(mode) {
     const state = get();
+    if (state.isGenerating) return;
     const latestResult = state.comparisonBeforeImage ? state.currentImage : null;
     const target = mode === "original"
       ? state.i2iOriginalImage ?? state.workbenchImage
@@ -1665,10 +1709,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ inpaintSourceMode: mode });
       return;
     }
+    const loadRevision = ++workbenchLoadRevision;
     let result;
     try {
       result = await window.naiDesktop.loadImageFromPath(target.filePath);
     } catch (error: any) {
+      if (loadRevision !== workbenchLoadRevision) return;
       const message = compactStoreError(
         state.settings,
         error?.message,
@@ -1677,6 +1723,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ toast: message, statusText: message });
       return;
     }
+    if (loadRevision !== workbenchLoadRevision || get().isGenerating) return;
     if (!result.ok || !result.image) {
       const message = compactStoreError(
         state.settings,
@@ -2304,10 +2351,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     const runId = state.activeGenerationRunId;
     const queueVersion = state.queueVersion;
     // Vibes already covered by the active run or earlier queued jobs will only be
-    // encoded once, so don't quote their 2-Anlas encode fee again.
+    // encoded once (up to the main-process pinned vibe cache ceiling of 512), so
+    // don't quote their 2-Anlas encode fee again while within that ceiling.
+    const MAX_COVERED_VIBE_KEYS = 512;
     const coveredVibes = new Set<string>(state.activeVibeKeys);
     for (const job of state.generationQueue) {
-      for (const key of extrasVibeKeys(job.params.model, job.extras)) coveredVibes.add(key);
+      for (const key of extrasVibeKeys(job.params.model, job.extras)) {
+        if (coveredVibes.size >= MAX_COVERED_VIBE_KEYS && !coveredVibes.has(key)) continue;
+        coveredVibes.add(key);
+      }
     }
     let alreadyQueuedVibes = 0;
     const newJobSeen = new Set<string>();
@@ -2347,6 +2399,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         batchCount: 1,
         account: freshAccount,
         alreadyQueuedVibes,
+        queueJobId: jobId,
+        runId: runId ?? undefined,
       });
       let quotedAnlas = 0;
       let quoteWarning = "";
@@ -2371,11 +2425,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         get().queueVersion !== queueVersion
       ) {
         // Cancelled, superseded, or the queue was cleared while we were quoting.
+        void window.naiDesktop.releaseVibePins?.({ ownerId: jobId });
         set({ toast: storeText(get().settings, "toast.queueChanged") });
         return;
       }
       if (!get().generationQueue.some((job) => job.id === jobId)) {
         // The user removed this individual placeholder while the quote was in flight.
+        void window.naiDesktop.releaseVibePins?.({ ownerId: jobId });
         set({ toast: storeText(get().settings, "toast.queueChanged") });
         return;
       }
@@ -2388,6 +2444,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         lastError: "",
       }));
     } catch (error) {
+      void window.naiDesktop.releaseVibePins?.({ ownerId: jobId });
       const message = error instanceof Error ? error.message : String(error);
       set((current) => {
         const stillQueued = current.generationQueue.some((job) => job.id === jobId);
@@ -2412,6 +2469,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   removeQueueJob(id) {
+    void window.naiDesktop.releaseVibePins?.({ ownerId: id });
     set((current) => {
       if (!current.generationQueue.some((job) => job.id === id)) return {};
       const generationQueue = current.generationQueue.filter((job) => job.id !== id);
@@ -2430,6 +2488,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   clearQueue() {
+    const activeRunId = get().activeGenerationRunId;
+    if (activeRunId) {
+      void window.naiDesktop.releaseVibePins?.({ runId: activeRunId });
+    }
     set((current) => {
       // Drop all manually-queued jobs, and signal the run loop to skip the rest
       // of the initial batch. Shrink total to "everything done + the running one"
@@ -2445,6 +2507,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         generationQueue: [],
         queueAdding: false,
         clearQueueRequested: current.isGenerating,
+        activeBatchRemaining: 0,
         queueVersion: current.queueVersion + 1, // invalidate any in-flight enqueue quote
         queueProgress,
         toast: current.isGenerating ? storeText(current.settings, "toast.queueClearedStop") : storeText(current.settings, "toast.queueCleared"),
@@ -2495,12 +2558,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     // carrying embedded parameters. Invalidate that stale load before locking
     // this run's immutable prompt snapshot.
     workbenchLoadRevision += 1;
+    try {
     set({
       isGenerating: true,
       isGenerateQueueRunning: true,
       activeGenerationRunId: runId,
+      activeBatchKind: "t2i",
+      activeBatchRemaining: initialTotal,
       generationPreview: null,
       generationPhase: "preparing",
+      queueAdding: false,
+      generationQueue: [],
+      clearQueueRequested: false,
+      activeVibeKeys: extrasVibeKeys(initialParams.model, initialExtras),
+      queuePaused: false,
+      queueProgress: { done: 0, failed: 0, total: initialTotal },
+      comparisonBeforeImage: null,
+      comparisonAutoOpenRequest: null,
+      currentAnlasSpent: null,
+      lastAnlasSpent: null,
+      lastError: "",
       statusText: storeText(state.settings, "status.preparing"),
     });
     let freshAccount: AccountSummary;
@@ -2516,6 +2593,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           extras: initialExtras,
           batchCount: initialTotal,
           account: freshAccount,
+          runId,
         },
         initialTotal > 1
           ? storeFormat(state.settings, "action.batchGenerate", { count: initialTotal })
@@ -2523,52 +2601,72 @@ export const useAppStore = create<AppState>((set, get) => ({
         state.settings,
       );
     } catch (error) {
+      void window.naiDesktop.releaseVibePins?.({ runId });
       if (get().activeGenerationRunId === runId) {
         const message = compactStoreError(state.settings, error);
-        set({
+        set((current) => ({
           isGenerating: false,
           isGenerateQueueRunning: false,
           activeGenerationRunId: null,
+          activeBatchKind: null,
+          activeBatchRemaining: 0,
           generationPhase: "idle",
+          queueAdding: false,
+          generationQueue: [],
+          clearQueueRequested: false,
+          queuePaused: false,
+          queueProgress: null,
+          activeVibeKeys: [],
+          queueVersion: current.queueVersion + 1,
           statusText: message,
           toast: message,
           lastError: message,
-        });
+        }));
       }
       return;
     }
     if (!quote || get().activeGenerationRunId !== runId) {
+      void window.naiDesktop.releaseVibePins?.({ runId });
       if (get().activeGenerationRunId === runId) {
-        set({
+        set((current) => ({
           isGenerating: false,
           isGenerateQueueRunning: false,
           activeGenerationRunId: null,
+          activeBatchKind: null,
+          activeBatchRemaining: 0,
           generationPhase: "idle",
-        });
+          queueAdding: false,
+          generationQueue: [],
+          clearQueueRequested: false,
+          queuePaused: false,
+          queueProgress: null,
+          activeVibeKeys: [],
+          queueVersion: current.queueVersion + 1,
+        }));
       }
       return;
     }
     const anlasBefore = freshAccount.anlasBalance;
-    set({
+    // Preserve any jobs queued, paused, or cleared by the user while account
+    // refresh and Anlas quoting were in flight.
+    set((current) => ({
       isGenerating: true,
       isGenerateQueueRunning: true,
       activeGenerationRunId: runId,
+      activeBatchKind: "t2i",
+      activeBatchRemaining: initialTotal,
       generationPreview: null,
-      queueAdding: false,
-      generationQueue: [],
-      clearQueueRequested: false,
-      activeVibeKeys: extrasVibeKeys(initialParams.model, initialExtras),
-      queuePaused: false,
-      queueProgress: { done: 0, failed: 0, total: initialTotal },
-      comparisonBeforeImage: null, comparisonAutoOpenRequest: null,
+      comparisonBeforeImage: null,
+      comparisonAutoOpenRequest: null,
       currentAnlasSpent: null,
       lastAnlasSpent: null,
       lastError: "",
+      queueProgress: current.queueProgress ?? { done: 0, failed: 0, total: initialTotal },
       statusText:
         state.settings?.naiPointsAccount ? storeText(state.settings,"status.preparing") : initialTotal > 1
           ? storeFormat(state.settings, "generate.batchQuoteStatus", { total: initialTotal, amount: quote.amount })
           : storeFormat(state.settings, "generate.quoteStatus", { amount: quote.amount }),
-    });
+    }));
 
     let completed = 0;
     let failed = 0;
@@ -2582,15 +2680,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (get().clearQueueRequested) {
         skipInitial = true;
         set({ clearQueueRequested: false });
+        continue;
       }
-      // Honor pause: hold here until resumed or cancelled.
-      while (get().queuePaused && get().isGenerating && get().activeGenerationRunId === runId) {
+      // Honor pause: hold here until resumed, cancelled, or queue cleared.
+      while (get().queuePaused && get().isGenerating && get().activeGenerationRunId === runId && !get().clearQueueRequested) {
         const progressTotal = get().queueProgress?.total ?? initialTotal;
         set({ statusText: [storeFormat(get().settings, "status.paused", { done: completed + failed, total: progressTotal }),routeHold].filter(Boolean).join(" · ") });
         await new Promise((r) => setTimeout(r, 250));
       }
       routeHold="";
       if (!get().isGenerating || get().activeGenerationRunId !== runId) break;
+      if (get().clearQueueRequested) {
+        skipInitial = true;
+        set({ clearQueueRequested: false });
+        continue;
+      }
       if (
         !skipInitial &&
         initialIndex > 0 &&
@@ -2606,19 +2710,39 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
         const shouldContinue = await waitForBatchInterval(
           initialBatchIntervalSeconds,
-          () => get().isGenerating && get().activeGenerationRunId === runId,
+          () => get().isGenerating && get().activeGenerationRunId === runId && !get().clearQueueRequested,
         );
-        if (!shouldContinue) break;
-        while (get().queuePaused && get().isGenerating && get().activeGenerationRunId === runId) {
+        if (!shouldContinue) {
+          if (!get().isGenerating || get().activeGenerationRunId !== runId) break;
+          if (get().clearQueueRequested) {
+            skipInitial = true;
+            set({ clearQueueRequested: false });
+            continue;
+          }
+          break;
+        }
+        while (get().queuePaused && get().isGenerating && get().activeGenerationRunId === runId && !get().clearQueueRequested) {
           const progressTotal = get().queueProgress?.total ?? initialTotal;
           set({ statusText: storeFormat(get().settings, "status.paused", { done: completed + failed, total: progressTotal }) });
           await new Promise((resolve) => setTimeout(resolve, 250));
         }
         if (!get().isGenerating || get().activeGenerationRunId !== runId) break;
+        if (get().clearQueueRequested) {
+          skipInitial = true;
+          set({ clearQueueRequested: false });
+          continue;
+        }
+      }
+
+      if (get().clearQueueRequested) {
+        skipInitial = true;
+        set({ clearQueueRequested: false });
+        continue;
       }
 
       let base: GenerateParams;
       let extras: GenerateExtras;
+      let currentJobId: string | undefined;
       if (!skipInitial && initialIndex < initialTotal) {
         base = initialParams;
         extras = initialExtras;
@@ -2627,6 +2751,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           seed: seedForBatch(initialSeed, initialIndex),
         };
         initialIndex++;
+        set({ activeBatchRemaining: Math.max(0, initialTotal - initialIndex) });
       } else {
         const queued = get().generationQueue[0];
         if (!queued && get().queueAdding) {
@@ -2642,7 +2767,19 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         base = queued.params;
         extras = queued.extras;
+        currentJobId = queued.id;
         set((current) => ({ generationQueue: current.generationQueue.slice(1) }));
+      }
+
+      if (!get().isGenerating || get().activeGenerationRunId !== runId) {
+        if (currentJobId) void window.naiDesktop.releaseVibePins?.({ ownerId: currentJobId });
+        break;
+      }
+      if (get().clearQueueRequested) {
+        if (currentJobId) void window.naiDesktop.releaseVibePins?.({ ownerId: currentJobId });
+        skipInitial = true;
+        set({ clearQueueRequested: false, activeBatchRemaining: 0 });
+        continue;
       }
 
       const progressTotal = get().queueProgress?.total ?? initialTotal;
@@ -2682,6 +2819,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           items: [],
           failureKind: "api",
         };
+      } finally {
+        if (currentJobId) void window.naiDesktop.releaseVibePins?.({ ownerId: currentJobId });
       }
       if (get().activeGenerationRunId !== runId) return;
 
@@ -2721,34 +2860,42 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const cancelled = !get().isGenerating;
+    void window.naiDesktop.releaseVibePins?.({ runId });
     if (get().activeGenerationRunId !== runId) return;
     const settings = get().settings;
+    const clearedEmpty = !cancelled && completed === 0 && failed === 0;
     const finalMessage = (spentText: string) => cancelled
       ? storeFormat(settings, "generate.cancelled", { spent: spentText })
-      : failed > 0 && completed === 0
-        ? imageGenerationFailureMessage(settings, lastError)
-        : failed > 0
-          ? storeFormat(settings, "generate.doneFailed", { done: completed, failed, spent: spentText, error: lastError || storeText(settings, "error.unknown") })
-          : completed > 1
-            ? storeFormat(settings, "generate.batchDone", { done: completed, spent: spentText })
-            : storeFormat(settings, "generate.singleDone", { spent: spentText });
+      : clearedEmpty
+        ? storeText(settings, "toast.queueCleared")
+        : failed > 0 && completed === 0
+          ? imageGenerationFailureMessage(settings, lastError)
+          : failed > 0
+            ? storeFormat(settings, "generate.doneFailed", { done: completed, failed, spent: spentText, error: lastError || storeText(settings, "error.unknown") })
+            : completed > 1
+              ? storeFormat(settings, "generate.batchDone", { done: completed, spent: spentText })
+              : storeFormat(settings, "generate.singleDone", { spent: spentText });
     const finalMsg = finalMessage(storeText(settings, "generate.spentPending"));
     if (!cancelled && completed > 0) void playCompletionSound(settings?.completionSound);
     set({
       isGenerating: false,
       isGenerateQueueRunning: false,
       activeGenerationRunId: null,
+      activeBatchKind: null,
+      activeBatchRemaining: 0,
       generationPreview: null,
       generationPhase: "idle",
       queueAdding: false,
       generationQueue: [],
       queuePaused: false,
+      clearQueueRequested: false,
       currentAnlasSpent: null,
       lastAnlasSpent: null,
       lastError: cancelled ? "" : failed > 0 ? lastError : "",
       statusText: finalMsg,
       toast: finalMsg,
     });
+    if (clearedEmpty) return;
     // Do not hold the completed queue UI behind one final network round-trip.
     // The balance label and exact-spend text settle in the background, guarded
     // by a revision so this old run cannot overwrite a newer one.
@@ -2766,6 +2913,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         toast: settledMessage,
       });
     }).catch(() => undefined);
+    } finally {
+      void window.naiDesktop.releaseVibePins?.({ runId });
+    }
   },
 
   async generateI2I(enhanceMagnitude) {
@@ -2800,12 +2950,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     // clicks cannot start duplicate paid batches. Keep one immutable source and
     // parameter snapshot for the whole run.
     workbenchLoadRevision += 1;
+    try {
     set({
       isGenerating: true,
       activeGenerationRunId: runId,
+      activeBatchKind: "i2i",
+      activeBatchRemaining: initialTotal,
       i2iOriginalImage: originalImage,
       generationPhase: "preparing",
       generationPreview: null,
+      clearQueueRequested: false,
+      queueProgress: initialTotal > 1 ? { done: 0, failed: 0, total: initialTotal } : null,
       currentAnlasSpent: null,
       lastAnlasSpent: null,
       lastError: "",
@@ -2821,6 +2976,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         batchCount: initialTotal,
         i2iParams: initialI2IParams,
         account,
+        runId,
       }),
       initialTotal > 1
         ? storeFormat(state.settings, "action.batchGenerate", { count: initialTotal })
@@ -2828,8 +2984,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       state.settings,
     );
     if (!prepared || get().activeGenerationRunId !== runId) {
+      void window.naiDesktop.releaseVibePins?.({ runId });
       if (get().activeGenerationRunId === runId) {
-        set({ isGenerating: false, activeGenerationRunId: null, generationPhase: "idle" });
+        set({ isGenerating: false, activeGenerationRunId: null, activeBatchKind: null, activeBatchRemaining: 0, generationPhase: "idle", queueProgress: null, clearQueueRequested: false });
       }
       return;
     }
@@ -2848,9 +3005,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     let completed = 0;
     let failed = 0;
     let lastError = "";
+    let clearedEarly = false;
     for (let index = 0; index < initialTotal; index += 1) {
-      while(get().queuePaused && get().isGenerating && get().activeGenerationRunId===runId) await new Promise(r=>setTimeout(r,250));
+      if (get().clearQueueRequested) {
+        set({ clearQueueRequested: false });
+        clearedEarly = true;
+        break;
+      }
+      while(get().queuePaused && get().isGenerating && get().activeGenerationRunId===runId && !get().clearQueueRequested) await new Promise(r=>setTimeout(r,250));
       if (!get().isGenerating || get().activeGenerationRunId !== runId) return;
+      if (get().clearQueueRequested) {
+        set({ clearQueueRequested: false });
+        clearedEarly = true;
+        break;
+      }
       if (index > 0 && initialBatchIntervalSeconds > 0) {
         set({
           statusText: storeFormat(get().settings, "status.batchInterval", {
@@ -2861,14 +3029,32 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
         const shouldContinue = await waitForBatchInterval(
           initialBatchIntervalSeconds,
-          () => get().isGenerating && get().activeGenerationRunId === runId,
+          () => get().isGenerating && get().activeGenerationRunId === runId && !get().clearQueueRequested,
         );
-        if (!shouldContinue) return;
-        while (get().queuePaused && get().isGenerating && get().activeGenerationRunId === runId) {
+        if (!shouldContinue) {
+          if (get().clearQueueRequested && get().isGenerating && get().activeGenerationRunId === runId) {
+            set({ clearQueueRequested: false });
+            clearedEarly = true;
+            break;
+          }
+          return;
+        }
+        while (get().queuePaused && get().isGenerating && get().activeGenerationRunId === runId && !get().clearQueueRequested) {
           set({ statusText: storeFormat(get().settings, "status.paused", { done: completed + failed, total: initialTotal }) });
           await new Promise((resolve) => setTimeout(resolve, 250));
         }
         if (!get().isGenerating || get().activeGenerationRunId !== runId) return;
+        if (get().clearQueueRequested) {
+          set({ clearQueueRequested: false });
+          clearedEarly = true;
+          break;
+        }
+      }
+      if (!get().isGenerating || get().activeGenerationRunId !== runId) return;
+      if (get().clearQueueRequested) {
+        set({ clearQueueRequested: false });
+        clearedEarly = true;
+        break;
       }
       const runParams: GenerateParams = {
         ...initialParams,
@@ -2877,6 +3063,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         negativePrompt: initialParams.preservePromptText ? initialParams.negativePrompt : expandWildcards(initialParams.negativePrompt),
       };
       set({
+        activeBatchRemaining: Math.max(0, initialTotal - index - 1),
         generationPreview: null,
         generationPhase: "requesting",
         statusText: storeFormat(get().settings, "i2i.progress", {
@@ -2931,32 +3118,51 @@ export const useAppStore = create<AppState>((set, get) => ({
           break;
         }
       }
+      if (initialTotal > 1) {
+        set((current) => ({
+          queueProgress: {
+            done: completed,
+            failed,
+            total: current.queueProgress?.total ?? initialTotal,
+          },
+        }));
+      }
     }
 
+    void window.naiDesktop.releaseVibePins?.({ runId });
     if (get().activeGenerationRunId !== runId) return;
     const settings = get().settings;
-    const finalMessage = (spentText: string) => failed > 0
-      ? storeFormat(settings, "i2i.doneFailed", {
-          done: completed,
-          failed,
-          spent: spentText,
-          error: lastError || storeText(settings, "error.unknown"),
-        })
-      : completed > 1
-        ? storeFormat(settings, "i2i.batchDone", { done: completed, spent: spentText })
-        : storeFormat(settings, "i2i.singleDone", { spent: spentText });
+    const clearedEmpty = clearedEarly && completed === 0 && failed === 0;
+    const finalMessage = (spentText: string) => clearedEmpty
+      ? storeText(settings, "toast.queueCleared")
+      : failed > 0
+        ? storeFormat(settings, "i2i.doneFailed", {
+            done: completed,
+            failed,
+            spent: spentText,
+            error: lastError || storeText(settings, "error.unknown"),
+          })
+        : completed > 1
+          ? storeFormat(settings, "i2i.batchDone", { done: completed, spent: spentText })
+          : storeFormat(settings, "i2i.singleDone", { spent: spentText });
     const finalMsg = finalMessage(storeText(settings, "generate.spentPending"));
     set({
       isGenerating: false,
       activeGenerationRunId: null,
+      activeBatchKind: null,
+      activeBatchRemaining: 0,
       generationPreview: null,
       generationPhase: "idle",
+      queuePaused: false,
+      clearQueueRequested: false,
+      queueProgress: null,
       currentAnlasSpent: null,
       lastAnlasSpent: null,
       lastError: failed > 0 ? lastError : "",
       statusText: finalMsg,
       toast: finalMsg,
     });
+    if (clearedEmpty) return;
     void window.naiDesktop.hasToken().then((finalAccount) => {
       if (generationSettlementRevision !== settlementRevision || get().isGenerating || !naiAccountSummaryMatches(finalAccount,get().settings?.naiAccountId)) return;
       const spent = anlasSpent(anlasBefore, finalAccount.anlasBalance);
@@ -2971,6 +3177,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         toast: settledMessage,
       });
     }).catch(() => undefined);
+    } finally {
+      void window.naiDesktop.releaseVibePins?.({ runId });
+    }
   },
 
   async inpaint() {
@@ -3032,6 +3241,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     workbenchLoadRevision += 1;
     set({
       isGenerating: true,
+      activeBatchKind: null,
+      activeBatchRemaining: 0,
       generationPhase: "preparing",
       currentAnlasSpent: null,
       lastAnlasSpent: null,
@@ -3187,6 +3398,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     workbenchLoadRevision += 1;
     set({
       isGenerating: true,
+      activeBatchKind: null,
+      activeBatchRemaining: 0,
       generationPhase: "preparing",
       currentAnlasSpent: null,
       lastAnlasSpent: null,
@@ -3266,6 +3479,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     workbenchLoadRevision += 1;
     set({
       isGenerating: true,
+      activeBatchKind: null,
+      activeBatchRemaining: 0,
       generationPhase: "preparing",
       currentAnlasSpent: null,
       lastAnlasSpent: null,
@@ -3322,6 +3537,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   async cancel() {
     generationSettlementRevision += 1;
+    const activeRunId = get().activeGenerationRunId;
+    if (activeRunId) {
+      void window.naiDesktop.releaseVibePins?.({ runId: activeRunId });
+    }
     const wasGenerateQueue = get().isGenerateQueueRunning;
     const waiting = Boolean(get().relayWait);
     set((current) => ({
@@ -3329,10 +3548,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       isGenerating: false,
       isGenerateQueueRunning: false,
       activeGenerationRunId: null,
+      activeBatchKind: null,
+      activeBatchRemaining: 0,
       generationPreview: null,
       generationPhase: "idle",
       queueAdding: false,
       generationQueue: [],
+      clearQueueRequested: false,
       queueVersion: current.queueVersion + 1, // invalidate any in-flight enqueue quote
       queuePaused: false,
       queueProgress: null,
@@ -3502,15 +3724,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async renameHistoryItem(id, name) {
-    const res = await window.naiDesktop.renameHistoryItem(id, name);
-    if (!res.ok) {
-      set({ toast: res.message ?? storeText(get().settings, "toast.renameFailed") });
-      return;
+    try {
+      const res = await window.naiDesktop.renameHistoryItem(id, name);
+      if (!res.ok) {
+        set({ toast: res.message ?? storeText(get().settings, "toast.renameFailed") });
+        return;
+      }
+      await get().refreshHistory();
+      const current = get().currentImage;
+      if (current?.id === id && res.item) set({ currentImage: res.item });
+      set({ toast: storeText(get().settings, "toast.renamed") });
+    } catch (error: any) {
+      set({
+        toast: compactStoreError(
+          get().settings,
+          error?.message ?? error,
+          storeText(get().settings, "toast.renameFailed"),
+        ),
+      });
     }
-    await get().refreshHistory();
-    const current = get().currentImage;
-    if (current?.id === id && res.item) set({ currentImage: res.item });
-    set({ toast: storeText(get().settings, "toast.renamed") });
   },
 
   clearToast() {

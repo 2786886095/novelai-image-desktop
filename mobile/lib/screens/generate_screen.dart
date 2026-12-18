@@ -1,7 +1,9 @@
 import '../ui/tag_pack_selector.dart';
 import '../ui/compact_workbench.dart';
+import '../ui/managed_dialog.dart';
 import '../images/image_file_access.dart';
 import '../images/coordinated_file_image.dart';
+import '../images/memory_image_cache.dart';
 import '../ui/global_typography.dart';
 import '../ui/negative_prompt_library.dart';
 import '../prompts/negative_prompt_library.dart';
@@ -1638,8 +1640,9 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
     String initialName,
   ) {
     final controller = TextEditingController(text: initialName);
-    return showDialog<String>(
+    return showManagedDialog<String>(
       context: context,
+      disposables: [controller],
       builder: (dialogContext) => AlertDialog(
         title: Text(text.saveStylePreset),
         content: TextField(
@@ -1665,8 +1668,9 @@ class _StylePresetControlsState extends State<_StylePresetControls> {
   Future<String?> _askGroupName(BuildContext context, String language) {
     final labels = _groupText(language);
     final controller = TextEditingController();
-    return showDialog<String>(
+    return showManagedDialog<String>(
       context: context,
+      disposables: [controller],
       builder: (dialogContext) => AlertDialog(
         title: Text(labels.create),
         content: TextField(
@@ -2834,6 +2838,8 @@ class _TagSearchBoxState extends State<_TagSearchBox> {
   final ctrl = TextEditingController();
   late final Future<List<CapsuleCategory>> taxonomy;
   List<TagSuggestion> tags = [];
+  Timer? _debounce;
+  int _searchRevision = 0;
 
   @override
   void initState() {
@@ -2843,17 +2849,47 @@ class _TagSearchBoxState extends State<_TagSearchBox> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
+    _searchRevision++;
     ctrl.dispose();
     super.dispose();
   }
 
-  Future<void> _search(String value) async {
+  void _onQueryChanged(String value) {
+    _debounce?.cancel();
+    // Bump revision immediately so any in-flight suggestion response returning
+    // during the 180ms debounce window cannot overwrite the newer input state.
+    final revision = ++_searchRevision;
     if (value.trim().isEmpty) {
-      setState(() => tags = []);
+      if (tags.isNotEmpty) {
+        setState(() => tags = []);
+      } else {
+        setState(() {});
+      }
       return;
     }
-    final result = await context.read<AppState>().suggestTags(value);
-    if (mounted) setState(() => tags = result);
+    setState(() {});
+    _debounce = Timer(const Duration(milliseconds: 180), () {
+      if (mounted && revision == _searchRevision) {
+        unawaited(_search(value, revision: revision));
+      }
+    });
+  }
+
+  Future<void> _search(String value, {int? revision}) async {
+    final activeRevision = revision ?? ++_searchRevision;
+    if (value.trim().isEmpty) {
+      if (mounted && activeRevision == _searchRevision) setState(() => tags = []);
+      return;
+    }
+    try {
+      final result = await context.read<AppState>().suggestTags(value);
+      if (mounted && activeRevision == _searchRevision) {
+        setState(() => tags = result);
+      }
+    } catch (_) {
+      // Keep previous suggestions if autocomplete lookup fails transiently.
+    }
   }
 
   Future<void> _openCapsules() async {
@@ -2874,9 +2910,9 @@ class _TagSearchBoxState extends State<_TagSearchBox> {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<AppState>();
-    final text = generateScreenTextFor(state.settings.language);
-    final language = state.settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
+    final text = generateScreenTextFor(language);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -2887,10 +2923,19 @@ class _TagSearchBoxState extends State<_TagSearchBox> {
               controller: ctrl,
               decoration: InputDecoration(
                   prefixIcon: const Icon(Icons.search),
+                  suffixIcon: ctrl.text.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.clear),
+                          onPressed: () {
+                            ctrl.clear();
+                            _onQueryChanged('');
+                          },
+                        ),
                   labelText: text.tagSearchLabel,
                   hintText: text.tagSearchHint,
                   border: const OutlineInputBorder()),
-              onChanged: _search,
+              onChanged: _onQueryChanged,
             ),
             const SizedBox(height: 8),
             Wrap(
@@ -3433,8 +3478,9 @@ class _OutputControls extends StatelessWidget {
   Future<void> _createGroup(BuildContext context, AppState state) async {
     final controller = TextEditingController();
     final language = state.settings.language;
-    final name = await showDialog<String>(
+    final name = await showManagedDialog<String>(
       context: context,
+      disposables: [controller],
       builder: (dialogContext) => AlertDialog(
         title: Text(mobileUiTextFor(language, 'gallery.createGroup')),
         content: TextField(
@@ -3458,7 +3504,6 @@ class _OutputControls extends StatelessWidget {
         ],
       ),
     );
-    controller.dispose();
     if (name != null && name.trim().isNotEmpty) {
       await state.createGenerationGroup(name);
     }
@@ -4215,12 +4260,25 @@ class _VibeReferenceRow extends StatelessWidget {
           item.base64.isEmpty
               ? SizedBox(width: 64, child: Text(vibeFileLabels(language)[2]))
               : item.sourcePath.isEmpty
-                  ? Image.memory(base64Decode(item.base64),
-                      width: 64,
-                      height: 64,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) =>
-                          const Icon(Icons.broken_image_outlined))
+                  ? Builder(builder: (_) {
+                      final decoded =
+                          MemoryImageBytesCache.decodeBase64(item.base64);
+                      if (decoded == null) {
+                        return const SizedBox(
+                            width: 64,
+                            height: 64,
+                            child: Icon(Icons.broken_image_outlined));
+                      }
+                      return Image.memory(decoded,
+                          width: 64,
+                          height: 64,
+                          cacheWidth: 160,
+                          filterQuality: FilterQuality.low,
+                          gaplessPlayback: true,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) =>
+                              const Icon(Icons.broken_image_outlined));
+                    })
                   : _ReferenceThumbnail(path: item.sourcePath),
           const SizedBox(width: 10),
           Expanded(
@@ -5693,8 +5751,9 @@ class _ReferencePresetLibraryPanelState
                             onPressed: () async {
                               final controller = TextEditingController(
                                   text: '$safePresetPage');
-                              final chosen = await showDialog<int>(
+                              final chosen = await showManagedDialog<int>(
                                 context: context,
+                                disposables: [controller],
                                 builder: (dialogContext) => AlertDialog(
                                   title: Text(t('referencePresets.pageRange')
                                       .replaceAll(
@@ -5726,7 +5785,6 @@ class _ReferencePresetLibraryPanelState
                                   ],
                                 ),
                               );
-                              controller.dispose();
                               if (chosen != null && mounted) {
                                 setState(() => _presetPage =
                                     chosen.clamp(1, presetPageCount).toInt());

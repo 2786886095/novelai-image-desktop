@@ -57,6 +57,44 @@ class NovelAiAccountApi extends NaiApi {
         account.token, model, vibe.infoExtracted,
         sha256.convert(base64Decode(vibe.base64.split(',').last)).toString()]))).toString();
 
+  final Map<String, Set<String>> _pinnedEncodingOwners = {};
+
+  bool _isEncodingPinned(String key) {
+    for (final owned in _pinnedEncodingOwners.values) {
+      if (owned.contains(key)) return true;
+    }
+    return false;
+  }
+
+  @override
+  void pinCachedVibes(String ownerId, String model, GenerateExtras extras) {
+    final account = accounts.active;
+    if (account == null || account.profile.stationPoints || extras.vibeImages.isEmpty) {
+      return;
+    }
+    final refModel = naiReferenceModel(model);
+    final keys = <String>{};
+    for (final v in extras.vibeImages) {
+      if (v.matchingEncoding(refModel) != null || v.base64.isEmpty) continue;
+      try {
+        keys.add(_encodingKey(account, refModel, v));
+      } on FormatException {
+        // Ignore malformed preview bytes
+      }
+    }
+    if (keys.isEmpty) return;
+    _pinnedEncodingOwners.putIfAbsent(ownerId, () => <String>{}).addAll(keys);
+  }
+
+  @override
+  void releasePinnedVibes({String? ownerId}) {
+    if (ownerId == null) {
+      _pinnedEncodingOwners.clear();
+    } else {
+      _pinnedEncodingOwners.remove(ownerId);
+    }
+  }
+
   @override
   int countCachedVibes(String model, GenerateExtras extras) {
     final account = accounts.active, refModel = naiReferenceModel(model);
@@ -81,9 +119,24 @@ class NovelAiAccountApi extends NaiApi {
         'image':base64Encode(bytes), 'information_extracted':vibe.infoExtracted,'model':model});
       _checkCancelled();
       final result = response.bodyBytes;
-      while (_encodings.isNotEmpty && (_encodings.length >= 32 ||
-          _encodingBytes + result.length > 64 * 1024 * 1024)) {
-        _encodingBytes -= _encodings.remove(_encodings.keys.first)!.length;
+      // Prefer evicting unpinned encodings first so queued jobs whose quote
+      // deducted an already-cached vibe are never evicted before their turn.
+      while (_encodings.isNotEmpty &&
+          (_encodings.length >= 32 ||
+              _encodingBytes + result.length > 64 * 1024 * 1024)) {
+        String? victim;
+        for (final candidate in _encodings.keys) {
+          if (!_isEncodingPinned(candidate)) {
+            victim = candidate;
+            break;
+          }
+        }
+        if (victim == null) {
+          // Only fall back to evicting a pinned entry if hard memory ceiling is reached.
+          if (_encodingBytes + result.length <= 128 * 1024 * 1024) break;
+          victim = _encodings.keys.first;
+        }
+        _encodingBytes -= _encodings.remove(victim)!.length;
       }
       _encodingBytes += result.length;
       return _encodings[key] = result;
@@ -479,6 +532,126 @@ class NovelAiAccountApi extends NaiApi {
     return _images(response.bodyBytes);
   }
 
+  static bool _supportsSafeStreamPayload(Map<String, dynamic> payload) {
+    final parameters = payload['parameters'];
+    if (parameters is! Map) return false;
+    bool populatedList(String key) =>
+        parameters[key] is List && (parameters[key] as List).isNotEmpty;
+    return payload['action'] == 'generate' &&
+        parameters['image'] == null &&
+        parameters['mask'] == null &&
+        parameters['reference_image'] == null &&
+        !populatedList('reference_image_multiple') &&
+        !populatedList('director_reference_images') &&
+        !populatedList('director_reference_images_cached');
+  }
+
+  Future<List<Uint8List>?> _generateStreamOnce(
+    NovelAiCredentialSnapshot snapshot,
+    AppSettings frozen,
+    Map<String, dynamic> payload,
+    void Function(NaiGenerationPreview) onPreview,
+  ) async {
+    _checkCancelled();
+    snapshot.profile.validate(snapshot.token);
+    GenerationScope.current?.credentials(snapshot.token, frozen);
+    final uri = snapshot.imageRoute('/ai/generate-image-stream');
+    final rng = Random.secure();
+    final request = http.MultipartRequest('POST', uri)
+      ..followRedirects = false
+      ..maxRedirects = 0
+      ..headers['Authorization'] = 'Bearer ${snapshot.token}'
+      ..headers['Accept'] =
+          'application/x-msgpack, text/event-stream, application/zip'
+      ..headers['x-correlation-id'] =
+          List.generate(6, (_) => rng.nextInt(36).toRadixString(36)).join()
+      ..headers['x-initiated-at'] = DateTime.now().toUtc().toIso8601String()
+      ..files.add(http.MultipartFile.fromString(
+        'request',
+        jsonEncode(payload),
+        filename: 'blob',
+        contentType: MediaType('application', 'json'),
+      ));
+    final client = await clientFactory(frozen, uri);
+    void Function()? detach;
+    try {
+      _checkCancelled();
+      _clients.add(client);
+      detach = GenerationScope.current?.attach(client.close);
+      final response =
+          await client.send(request).timeout(const Duration(seconds: 180));
+      _checkCancelled();
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final steps =
+            ((payload['parameters'] as Map?)?['steps'] as num?)?.toInt() ?? 28;
+        final decoded = await consumeNaiGenerationStream(
+          response.stream,
+          totalSteps: max(1, steps),
+          contentType: response.headers['content-type'] ?? '',
+          onPreview: onPreview,
+          checkCancelled: _checkCancelled,
+        );
+        _checkCancelled();
+        return decoded.archive != null
+            ? _images(decoded.archive!)
+            : decoded.images;
+      }
+      // Drain a small bounded snippet of non-2xx error body with both a total
+      // deadline and per-chunk idle timeout, stopping immediately once 8192
+      // bytes are read so a stalled error connection can never hang the queue.
+      const maxErrorBytes = 8192;
+      const idleTimeout = Duration(seconds: 5);
+      final totalDeadline = DateTime.now().add(const Duration(seconds: 15));
+      final errBuf = BytesBuilder(copy: false);
+      var read = 0;
+      final iterator = StreamIterator<List<int>>(response.stream);
+      try {
+        while (read < maxErrorBytes) {
+          _checkCancelled();
+          final remainingTime = totalDeadline.difference(DateTime.now());
+          if (remainingTime <= Duration.zero) break;
+          final waitLimit =
+              remainingTime < idleTimeout ? remainingTime : idleTimeout;
+          final hasNext = await iterator.moveNext().timeout(waitLimit);
+          if (!hasNext) break;
+          final chunk = iterator.current;
+          final remaining = maxErrorBytes - read;
+          final slice =
+              chunk.length <= remaining ? chunk : chunk.sublist(0, remaining);
+          errBuf.add(slice);
+          read += slice.length;
+          if (read >= maxErrorBytes) break;
+        }
+      } on TimeoutException {
+        // Bounded snippet drain timed out; proceed with status code handling.
+      } finally {
+        unawaited(iterator.cancel().catchError((Object _) {}));
+      }
+      if ({404, 405, 415, 501}.contains(response.statusCode)) {
+        // Explicit pre-execution endpoint unavailability on official route:
+        // allow caller to fall back once to /ai/generate-image.
+        return null;
+      }
+      throw NaiHttpException(
+        response.statusCode,
+        'POST ${uri.path} · HTTP ${response.statusCode}；未自动重试或回退',
+      );
+    } on TimeoutException {
+      _checkCancelled();
+      rethrow;
+    } on http.ClientException {
+      _checkCancelled();
+      throw const NaiNetworkException('No retry');
+    } catch (_) {
+      _checkCancelled();
+      rethrow;
+    } finally {
+      detach?.call();
+      _clients.remove(client);
+      client.close();
+    }
+  }
+
   @override
   Future<(List<Uint8List>, int)> generate(String token, AppSettings settings,
           GenerateParams params, GenerateExtras extras,
@@ -489,8 +662,17 @@ class NovelAiAccountApi extends NaiApi {
             p.seedMode != 'random' && p.seed > 0 ? p.seed : randomSeed();
         final payload =
             await buildPayload(token, frozen, p, seed, extras.copy());
-        // Raw routes are common to official and explicitly configured relays. No
-        // speculative streaming request followed by another billable submission.
+        // Official accounts stream previews over /ai/generate-image-stream when
+        // enabled and payload-compatible. Any post-submission stream failure
+        // raises without auto-resending; relay accounts stay on /ai/generate-image.
+        if (!snapshot.profile.relay &&
+            onPreview != null &&
+            frozen.streamPreviewEnabled &&
+            _supportsSafeStreamPayload(payload)) {
+          final streamed =
+              await _generateStreamOnce(snapshot, frozen, payload, onPreview);
+          if (streamed != null) return (streamed, seed);
+        }
         return (await _generate(snapshot, frozen, payload), seed);
       });
   @override
@@ -504,8 +686,9 @@ class NovelAiAccountApi extends NaiApi {
       _run(token, settings, (snapshot, frozen) async {
         final p = params.normalized();
         // Validate input before payload building or any reference encoding.
-        final preparedImage = resizeImageToSize(
+        final preparedImage = await resizeImageToSizeAsync(
             await processingImageBytes(imageBytes), p.width, p.height);
+        _checkCancelled();
         final seed =
             p.seedMode != 'random' && p.seed > 0 ? p.seed : randomSeed();
         final strength = i2i.strength,
@@ -542,11 +725,12 @@ class NovelAiAccountApi extends NaiApi {
         final p = params.normalized();
         final seed =
             p.seedMode != 'random' && p.seed > 0 ? p.seed : randomSeed();
-        final prepared = prepareInpaintAssets(
+        final prepared = await prepareInpaintAssetsAsync(
             await processingImageBytes(imageBytes),
             await processingImageBytes(maskBytes),
             targetWidth: p.width,
             targetHeight: p.height, region:region);
+        _checkCancelled();
         p
           ..model = inpaintModel
           ..width = prepared.width
@@ -571,8 +755,12 @@ class NovelAiAccountApi extends NaiApi {
           };
         }
         final images = await _generate(snapshot, frozen, payload);
+        final composited = <Uint8List>[];
+        for (final b in images) {
+          composited.add(await compositeInpaintResultAsync(b, prepared));
+        }
         return (
-          images.map((b) => compositeInpaintResult(b, prepared)).toList(),
+          composited,
           seed,
           inpaintModel
         );
@@ -586,7 +774,9 @@ class NovelAiAccountApi extends NaiApi {
         final dims = decodeImageDimensions(input);
         final plan = planUpscale(dims.$1, dims.$2, scale);
         if (plan.exceedsLimit) throw const FormatException('超分尺寸超过限制');
-        input = resizeImageToSize(input, plan.inputWidth, plan.inputHeight);
+        input = await resizeImageToSizeAsync(
+            input, plan.inputWidth, plan.inputHeight);
+        _checkCancelled();
         for (var pass = 0; pass < plan.passes; pass++) {
           final response = await _post(snapshot, frozen, '/ai/upscale',
               buildUpscalePayload(input, model));

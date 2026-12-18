@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'legacy_backup_preferences.dart';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
@@ -532,6 +533,70 @@ class UnifiedPreferences {
       ? null
       : File(
           p.join(UnifiedStorage.active!.path, UnifiedStorage.dataKeys[key]!));
+  Future<Object?> _resolvePrivateValueAsync(String key, Object? raw) async {
+    if (raw is! String || !raw.startsWith(UnifiedStorage.privateKvPrefix)) {
+      return raw;
+    }
+    final expectedId = UnifiedStorage.privateKvId(key);
+    final actualId = raw.substring(UnifiedStorage.privateKvPrefix.length);
+    if (actualId != expectedId) return raw;
+    final dir = UnifiedStorage.privateKvDir;
+    if (dir == null) {
+      throw FileSystemException('离线私有存储目录未初始化，无法读取已迁出的数据。', key);
+    }
+    final file = File(p.join(dir.path, '$expectedId.val'));
+    if (!await file.exists()) {
+      throw FileSystemException('已迁出的本地数据文件缺失，未用空资料替代。', file.path);
+    }
+    return file.readAsString();
+  }
+
+  Future<String?> _readPrivateStringAsync(String key) async {
+    final raw = _snapshot == null ? private.get(key) : _snapshot.get(key);
+    final resolved =
+        _snapshot == null ? await _resolvePrivateValueAsync(key, raw) : raw;
+    return resolved as String?;
+  }
+
+  /// Asynchronous counterpart of [getString] that avoids blocking the UI
+  /// isolate with synchronous file reads on large migrated or spilled KV blobs.
+  Future<String?> getStringAsync(String key) async {
+    final file = _file(key);
+    if (file != null) {
+      if (await file.exists()) return file.readAsString();
+      final manifestFile =
+          File(p.join(UnifiedStorage.active!.path, 'storage-manifest.json'));
+      final manifest = jsonDecode(await manifestFile.readAsString()) as Map;
+      if ((manifest['files'] as List)
+          .any((e) => e['path'] == UnifiedStorage.dataKeys[key])) {
+        throw FileSystemException('已迁移的资料文件缺失，未用空资料替代。', file.path);
+      }
+      return null;
+    }
+    final raw = await _readPrivateStringAsync(key);
+    if (key != 'app_settings' || UnifiedStorage.active == null) return raw;
+    final presets = File(
+        p.join(UnifiedStorage.active!.path, 'presets/prompt-presets.json'));
+    final presetsRaw = await presets.readAsString();
+    final baseRaw = raw ?? '{}';
+    String mergeSettingsJson(String baseText, String presetsText) {
+      final base = jsonDecode(baseText) as Map<String, dynamic>;
+      final presetMap =
+          Map<String, dynamic>.from(jsonDecode(presetsText) as Map);
+      for (final k in UnifiedStorage.presetKeys) {
+        if (presetMap.containsKey(k)) {
+          base[k] = presetMap[k];
+        }
+      }
+      base.addAll(presetMap);
+      return jsonEncode(base);
+    }
+    if (baseRaw.length + presetsRaw.length > 64 * 1024) {
+      return Isolate.run(() => mergeSettingsJson(baseRaw, presetsRaw));
+    }
+    return mergeSettingsJson(baseRaw, presetsRaw);
+  }
+
   String? getString(String key) {
     final file = _file(key);
     if (file != null) {
@@ -570,20 +635,29 @@ class UnifiedPreferences {
       return true;
     }
     if (key == 'app_settings' && UnifiedStorage.active != null) {
-      final settings = jsonDecode(value) as Map;
+      final oldRaw = await _readPrivateStringAsync(key) ?? '{}';
+      (String, String) splitSettings(String nextRaw, String prevRaw) {
+        final settings = Map<String, dynamic>.from(jsonDecode(nextRaw) as Map);
+        final presetsJson = jsonEncode({
+          for (final k in UnifiedStorage.presetKeys)
+            if (settings.containsKey(k)) k: settings[k]
+        });
+        final old = Map<String, dynamic>.from(jsonDecode(prevRaw) as Map);
+        for (final k in UnifiedStorage.presetKeys) {
+          settings.remove(k);
+          if (old.containsKey(k)) settings[k] = old[k];
+        }
+        return (presetsJson, jsonEncode(settings));
+      }
+      final (presetsJson, privateJson) =
+          value.length + oldRaw.length > 64 * 1024
+              ? await Isolate.run(() => splitSettings(value, oldRaw))
+              : splitSettings(value, oldRaw);
       await atomicJson(
           File(p.join(
               UnifiedStorage.active!.path, 'presets/prompt-presets.json')),
-          jsonEncode({
-            for (final k in UnifiedStorage.presetKeys)
-              if (settings.containsKey(k)) k: settings[k]
-          }));
-      final old = jsonDecode(_readPrivateString(key) ?? '{}') as Map;
-      for (final k in UnifiedStorage.presetKeys) {
-        settings.remove(k);
-        if (old.containsKey(k)) settings[k] = old[k];
-      }
-      return _writePrivateString(key, jsonEncode(settings));
+          presetsJson);
+      return _writePrivateString(key, privateJson);
     }
     return _writePrivateString(key, value);
   }
@@ -616,7 +690,11 @@ class UnifiedPreferences {
   }
 
   static Future<void> _atomicJson(File file, String value) async {
-    jsonDecode(value);
+    if (value.length > 128 * 1024) {
+      await Isolate.run<void>(() => jsonDecode(value));
+    } else {
+      jsonDecode(value);
+    }
     await _atomicText(file, value);
   }
 

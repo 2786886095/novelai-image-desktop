@@ -157,6 +157,7 @@ async function launchRun(c:Config,directory:string,manifest:DetectiveRunManifest
     });
     const deadline=Date.now()+Math.max(3*3600_000,(manifest.request.budget-completed)*180_000+600_000)+60_000;
     timer=setInterval(()=>{if(Date.now()>=deadline)active.kill();},60_000);
+    timer.unref?.();
     save({...c,directory,pid:undefined,image:manifest.reference.path,runManifestSha256:manifestSha256,savedImagesDirectory:manifest.request.savedImagesDirectory});
     atomicWriteFileSync(path.join(directory,'status.json'),JSON.stringify({stage:'loading',completed,budget:manifest.request.budget,resuming:resume}));
     active.stdin!.end(JSON.stringify({output:directory,assets:manifest.runtime.assets,image:manifest.reference.path,...manifest.request,token:binding.token,imageBaseUrl:binding.imageBaseUrl,transportBridge:activeBridge.connection,language:getSetting('language'),...(resume?{resume:true}:{}),...(authorization?{resumeAuthorization:authorization}:{})}));

@@ -772,7 +772,6 @@ function statusLabel(language: unknown, panel: TagComicPanel) {
 }
 
 export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () => void;scope?:ComicWorkspaceScope }) {
-  const currentParams = useAppStore((state) => state.params);
   const settings = useAppStore((state) => state.settings);
   const account = useAppStore((state) => state.account);
   const setToast = useAppStore((state) => state.setToast);
@@ -963,7 +962,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
           !Array.isArray(parsed) &&
           (parsed as { schemaVersion?: unknown }).schemaVersion === 2
         ) {
-          const next = normalizeTagComicProject(parsed, currentParams, {
+          const next = normalizeTagComicProject(parsed, useAppStore.getState().params, {
             trustOutputs: false,
           });
           if(!setProject(next,{expectedRevision,backup:true}))return;
@@ -1008,7 +1007,7 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
   async function newProject() {
     const expectedRevision=comicStore.getSnapshot().revision;
     if (!(await confirmAction(copy("confirmNew")))) return;
-    const next = createTagComicProject(currentParams);
+    const next = createTagComicProject(useAppStore.getState().params);
     if(!setProject(next,{expectedRevision,backup:true}))return;
     setBulkText("");
     setSizeText("");
@@ -1018,12 +1017,13 @@ export function TagComicGenerator({ onBack,scope='tag-comic' }: { onBack?: () =>
   }
 
   function syncParams() {
+    const mainParams = useAppStore.getState().params;
     setProject((current) => {
       const next = {
         ...current,
-        globalStylePrompt: currentParams.stylePrompt,
-        globalNegativePrompt: currentParams.negativePrompt,
-        globalParams: { ...currentParams, positivePrompt: "" },
+        globalStylePrompt: mainParams.stylePrompt,
+        globalNegativePrompt: mainParams.negativePrompt,
+        globalParams: { ...mainParams, positivePrompt: "" },
       };
       projectRef.current = next;
       return next;

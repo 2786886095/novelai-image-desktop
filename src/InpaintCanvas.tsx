@@ -65,7 +65,7 @@ function recolorMaskCanvas(
   ctx.putImageData(image, 0, 0);
 }
 
-export function InpaintCanvas() {
+export function InpaintCanvas({ active = true }: { active?: boolean } = {}) {
   const language = useAppStore((state) => state.settings?.language);
   const openaiEngine = useAppStore((state) => state.settings?.inpaintEngine) === 'openai';
   const workflow=workflowText(language);
@@ -457,12 +457,28 @@ export function InpaintCanvas() {
   }, [brushColor, exportMask]);
 
   useEffect(() => {
+    if (!active) {
+      spaceHeldRef.current = false;
+      setSpaceHeld(false);
+      return;
+    }
     const isEditable = (target: EventTarget | null) =>
       target instanceof HTMLElement &&
       Boolean(target.closest("input, textarea, select, [contenteditable='true']"));
+    const isInteractiveControl = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      Boolean(
+        target.closest(
+          "button, a[href], [role='button'], [role='menuitem'], [role='menuitemcheckbox'], [role='combobox'], [role='listbox'], [role='slider'], [role='switch'], [role='checkbox'], [role='radio'], summary",
+        ),
+      );
+    const hasBlockingOverlay = () =>
+      Boolean(document.querySelector(".modal-backdrop, .app-confirm-backdrop, .shell-palette"));
     const keyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
       if (useAppStore.getState().isRestoringInpaintEditSession) return;
-      if (event.code === "Space" && !isEditable(event.target)) {
+      if (hasBlockingOverlay()) return;
+      if (event.code === "Space" && !isEditable(event.target) && !isInteractiveControl(event.target)) {
         event.preventDefault();
         spaceHeldRef.current = true;
         setSpaceHeld(true);
@@ -477,14 +493,14 @@ export function InpaintCanvas() {
       } else if ((event.ctrlKey || event.metaKey) && key === "y") {
         event.preventDefault();
         redoNextStroke();
-      } else if (key === "b") {
+      } else if (!event.altKey && !event.ctrlKey && !event.metaKey && key === "b") {
         setBrushMode("paint");
-      } else if (key === "e") {
+      } else if (!event.altKey && !event.ctrlKey && !event.metaKey && key === "e") {
         setBrushMode("erase");
-      } else if (event.key === "[") {
+      } else if (!event.altKey && !event.ctrlKey && !event.metaKey && event.key === "[") {
         event.preventDefault();
         setBrushSize(brushSize - (brushShape === "round" ? 2 : 1));
-      } else if (event.key === "]") {
+      } else if (!event.altKey && !event.ctrlKey && !event.metaKey && event.key === "]") {
         event.preventDefault();
         setBrushSize(brushSize + (brushShape === "round" ? 2 : 1));
       }
@@ -506,7 +522,7 @@ export function InpaintCanvas() {
       window.removeEventListener("keyup", keyUp);
       window.removeEventListener("blur", blur);
     };
-  }, [brushShape, brushSize, redoNextStroke, setBrushMode, setBrushSize, undoLastStroke]);
+  }, [active, brushShape, brushSize, redoNextStroke, setBrushMode, setBrushSize, undoLastStroke]);
 
   const finishPointer = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>, cancelled = false) => {

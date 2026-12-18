@@ -76,18 +76,25 @@ export function CompatibleImageSettingsCard({ settings, refresh }: { settings: A
 
 /** Separate controls avoid implying that unsupported NovelAI parameters affect this request. */
 export function CompatibleGenerationPanel({ openSettings }: { openSettings: () => void }) {
-  const state = useAppStore();
-  const config = state.settings?.compatibleImage;
-  const text = compatibleImageText(state.settings?.language);
+  const config = useAppStore((state) => state.settings?.compatibleImage);
+  const language = useAppStore((state) => state.settings?.language);
+  const positivePrompt = useAppStore((state) => state.params.positivePrompt);
+  const batchCount = useAppStore((state) => state.batchCount);
+  const isGenerating = useAppStore((state) => state.isGenerating);
+  const setParam = useAppStore((state) => state.setParam);
+  const setBatchCount = useAppStore((state) => state.setBatchCount);
+  const generate = useAppStore((state) => state.generate);
+  const cancel = useAppStore((state) => state.cancel);
+  const text = compatibleImageText(language);
   return <div className="compatible-generation">
     <div className="panel-scroll">
       <div className="account-card"><strong>{text.panel}</strong><span>{config?.model || text.missingModel} · {config?.size || text.missingSize}</span></div>
-      <label className="field"><span>{text.prompt}</span><textarea aria-label={text.prompt} rows={10} value={state.params.positivePrompt} onChange={(e) => state.setParam("positivePrompt", e.target.value)} /></label>
-      <CommittedNumberInput label={text.count} value={state.batchCount} min={1} onCommit={(n) => state.setBatchCount(Math.max(1, Math.round(n)))} />
+      <label className="field"><span>{text.prompt}</span><textarea aria-label={text.prompt} rows={10} value={positivePrompt} onChange={(e) => setParam("positivePrompt", e.target.value)} /></label>
+      <CommittedNumberInput label={text.count} value={batchCount} min={1} onCommit={(n) => setBatchCount(Math.max(1, Math.round(n)))} />
       <p className="settings-hint">{text.requestHelp}</p>
       <p className="settings-hint">{text.controlsHelp}</p>
       <Button onClick={openSettings}>{text.settings}</Button>
     </div>
-    <div className="left-footer"><Button variant="primary" disabled={!state.isGenerating && !state.params.positivePrompt.trim()} onClick={() => void (state.isGenerating ? state.cancel() : state.generate())}>{state.isGenerating ? text.stop : text.generate}</Button></div>
+    <div className="left-footer"><Button variant="primary" disabled={!isGenerating && !positivePrompt.trim()} onClick={() => void (isGenerating ? cancel() : generate())}>{isGenerating ? text.stop : text.generate}</Button></div>
   </div>;
 }

@@ -37,10 +37,24 @@ export default function StyleLibrary(){
  const edit=(p:StylePromptPreset)=>{setRatingText(String(p.rating??0));setError('');setDraft({...p,previewImages:[...p.previewImages??[]]});};
  // Scroll this panel only: scrollIntoView also scrolls the hidden app-shell ancestor.
  useLayoutEffect(()=>{if(draft&&libraryRef.current)libraryRef.current.scrollTop=0;},[draft?.id]);
- const groups=[...new Set(['Default',...(settings?.stylePromptPresetGroups??[]),...items.map(p=>p.group)])];
- const queryLower=query.toLocaleLowerCase();
- const visible=sortStyles(items,settings?.stylePromptPresetSort).filter(p=>(!group||p.group===group)&&(!queryLower||`${p.name}\n${p.prompt}`.toLocaleLowerCase().includes(queryLower)));
- const includedPresetIds=new Set(parseStylePromptSegments(currentStylePrompt,items).map(seg=>seg.preset?.id).filter((id):id is string=>Boolean(id)));
+ const memoRef=useRef<{
+  savedGroups:unknown;items:StylePromptPreset[];sort:unknown;group:string;query:string;stylePrompt:string;batch:boolean;lines:string;
+  groups:string[];visible:StylePromptPreset[];includedPresetIds:Set<string>;batchLineCount:number;
+ }|null>(null);
+ const prevMemo=memoRef.current;
+ const groups=prevMemo&&prevMemo.savedGroups===settings?.stylePromptPresetGroups&&prevMemo.items===items
+  ? prevMemo.groups
+  : [...new Set(['Default',...(settings?.stylePromptPresetGroups??[]),...items.map(p=>p.group)])];
+ const visible=prevMemo&&prevMemo.items===items&&prevMemo.sort===settings?.stylePromptPresetSort&&prevMemo.group===group&&prevMemo.query===query
+  ? prevMemo.visible
+  : (()=>{const queryLower=query.toLocaleLowerCase();return sortStyles(items,settings?.stylePromptPresetSort).filter(p=>(!group||p.group===group)&&(!queryLower||`${p.name}\n${p.prompt}`.toLocaleLowerCase().includes(queryLower)));})();
+ const includedPresetIds=prevMemo&&prevMemo.stylePrompt===currentStylePrompt&&prevMemo.items===items
+  ? prevMemo.includedPresetIds
+  : new Set(parseStylePromptSegments(currentStylePrompt,items).map(seg=>seg.preset?.id).filter((id):id is string=>Boolean(id)));
+ const batchLineCount=prevMemo&&prevMemo.batch===batch&&prevMemo.lines===lines
+  ? prevMemo.batchLineCount
+  : (batch?parseStyleLines(lines).length:0);
+ memoRef.current={savedGroups:settings?.stylePromptPresetGroups,items,sort:settings?.stylePromptPresetSort,group,query,stylePrompt:currentStylePrompt,batch,lines,groups,visible,includedPresetIds,batchLineCount};
  async function run(work:()=>Promise<unknown>){setBusy(true);setError('');try{await work();}catch(e){setError(String(e));}finally{setBusy(false);}}
  async function deleteGroup(){
   const target=group;
@@ -55,7 +69,15 @@ export default function StyleLibrary(){
   });
  }
  const fresh=(name='',prompt=''):StylePromptPreset=>({id:crypto.randomUUID(),name,prompt,group:group||'Default',createdAt:new Date().toISOString(),rating:0,usageCount:0,previewImages:[]});
- async function cancel(){if(draft){const original=items.find(p=>p.id===draft.id);for(const im of draft.previewImages??[])if(!original?.previewImages?.some(x=>x.id===im.id))await window.naiDesktop.deleteStylePromptPresetImage(draft.id,im.id);}setDraft(null);setBatch(false);}
+ async function cancel(){
+  try{
+   if(draft){
+    const original=items.find(p=>p.id===draft.id);
+    const orphans=(draft.previewImages??[]).filter(im=>!original?.previewImages?.some(x=>x.id===im.id));
+    await Promise.allSettled(orphans.map(im=>window.naiDesktop.deleteStylePromptPresetImage(draft.id,im.id)));
+   }
+  }finally{setDraft(null);setBatch(false);}
+ }
  async function apply(p:StylePromptPreset,append=false){
   const s=useAppStore.getState();
   if(append && isPresetInStylePrompt(s.params?.stylePrompt??'',p,items)){
@@ -86,7 +108,7 @@ export default function StyleLibrary(){
  {draft&&<section className="style-library-editor" aria-label={t.edit}><h3>{draft.name||t.new}</h3><label>{t.name}<input value={draft.name} maxLength={120} onChange={e=>setDraft({...draft,name:e.target.value})}/></label><label>{t.prompt}<textarea aria-label={t.prompt} rows={6} value={draft.prompt} onChange={e=>setDraft({...draft,prompt:e.target.value})}/></label><div className="style-library-filters"><label>{t.group}<Select value={draft.group} onChange={e=>setDraft({...draft,group:e.target.value})}>{groups.map(g=><option key={g}>{g}</option>)}</Select></label><label>{t.rating}<input aria-label={t.rating} type="number" min="0" max="5" step="any" inputMode="decimal" value={ratingText} aria-invalid={!ratingValid} aria-describedby={!ratingValid?'style-rating-error':undefined} onChange={e=>setRatingText(e.target.value)}/>{!ratingValid&&<small id="style-rating-error" role="alert">{t.ratingRange}</small>}</label></div>
  <div className="style-library-previews">{draft.previewImages?.map((im,i)=><div key={im.id}><button onClick={()=>setPreview({preset:draft,index:i})}><img src={im.fileUrl} alt={im.name}/></button><Button disabled={busy} aria-pressed={styleCoverIndex(draft)===i} onClick={()=>setDraft({...draft,coverImageId:im.id})}>{styleCoverIndex(draft)===i?t.cover:t.setCover}</Button><Button disabled={busy} onClick={async()=>{if(!await confirmAction(`${t.confirmImageDelete}\n${im.name}`,t.delete))return;void run(async()=>{if(!items.find(p=>p.id===draft.id)?.previewImages?.some(x=>x.id===im.id))await window.naiDesktop.deleteStylePromptPresetImage(draft.id,im.id);setDraft({...draft,previewImages:draft.previewImages!.filter(x=>x.id!==im.id)});});}}>{t.delete}</Button></div>)}</div>
  <Button disabled={busy||(draft.previewImages?.length??0)>=9} onClick={()=>void run(async()=>{const added=await window.naiDesktop.importStylePromptPresetImages(draft.id,9-(draft.previewImages?.length??0),t.addImages);setDraft({...draft,previewImages:[...(draft.previewImages??[]),...added]});})}>{t.addImages} · {draft.previewImages?.length??0}/9</Button><footer><Button disabled={busy} onClick={()=>void run(cancel)}>{t.cancel}</Button><Button variant="primary" disabled={busy||!draft.name.trim()||!draft.prompt.trim()||!ratingValid} onClick={()=>void run(save)}>{t.save}</Button></footer></section>}
- {batch&&<section className="style-library-editor" aria-label={t.batch}><h3>{t.batch}</h3><label>{t.lines}<textarea rows={7} value={lines} onChange={e=>setLines(e.target.value)}/></label><label>{t.match}<Select value={match} onChange={e=>setMatch(e.target.value)}><option value="none">{t.none}</option><option value="order">{t.byOrder}</option><option value="name">{t.byName}</option></Select></label><label>{t.selectImages}<FilePicker  accept="image/png,image/jpeg,image/webp" multiple onChange={e=>setFiles([...e.target.files??[]])}/></label><p>{files.map(f=>f.name).join(', ')}</p><footer><Button disabled={busy} onClick={()=>setBatch(false)}>{t.cancel}</Button><Button variant="primary" disabled={busy||!parseStyleLines(lines).length} onClick={()=>void run(importBatch)}>{t.import} · {parseStyleLines(lines).length}</Button></footer></section>}
+ {batch&&<section className="style-library-editor" aria-label={t.batch}><h3>{t.batch}</h3><label>{t.lines}<textarea rows={7} value={lines} onChange={e=>setLines(e.target.value)}/></label><label>{t.match}<Select value={match} onChange={e=>setMatch(e.target.value)}><option value="none">{t.none}</option><option value="order">{t.byOrder}</option><option value="name">{t.byName}</option></Select></label><label>{t.selectImages}<FilePicker  accept="image/png,image/jpeg,image/webp" multiple onChange={e=>setFiles([...e.target.files??[]])}/></label><p>{files.map(f=>f.name).join(', ')}</p><footer><Button disabled={busy} onClick={()=>setBatch(false)}>{t.cancel}</Button><Button variant="primary" disabled={busy||!batchLineCount} onClick={()=>void run(importBatch)}>{t.import} · {batchLineCount}</Button></footer></section>}
  {!draft&&!batch&&<div className="style-library-list">{visible.length===0&&<div className="style-library-empty"><p>{query||group?pageUi(settings?.language).noMatch:t.empty}</p>{query||group?<Button onClick={()=>{setQuery("");setGroup("");}}>{pageUi(settings?.language).reset}</Button>:<Button onClick={()=>edit(fresh())}>{t.new}</Button>}</div>}{visible.map((p,i)=><article key={p.id} className={`style-library-card ${drag===p.id?'is-dragging':''} ${over===p.id?'is-drop-target':''}`} onDragOver={e=>{if(drag){e.preventDefault();setOver(p.id);}}} onDrop={e=>{e.preventDefault();if(drag)void run(()=>reorder(drag,p.id));setDrag('');setOver('');}}>
  <button className="style-library-handle" aria-label={`${t.drag}: ${p.name}`} draggable={!busy} onDragStart={e=>{setDrag(p.id);e.dataTransfer.setData('text/plain',p.id);e.dataTransfer.effectAllowed='move';e.dataTransfer.setDragImage(e.currentTarget.parentElement!,20,20);}} onDragEnd={()=>{setDrag('');setOver('');}}><span aria-hidden="true">≡</span></button>
  <div className="style-library-preview-group" role="group" aria-label={`${t.images}: ${p.name}`}><div className="style-library-preview-grid">{p.previewImages?.length?<button aria-label={`${t.images}: ${p.name} · ${styleCoverIndex(p)+1}/${p.previewImages.length}`} onClick={()=>setPreview({preset:p,index:styleCoverIndex(p)})}><img src={p.previewImages[styleCoverIndex(p)].fileUrl} alt={p.previewImages[styleCoverIndex(p)].name} loading="lazy" decoding="async"/></button>:<span className="style-library-empty-preview"><Icon name="images"/></span>}</div>{!!p.previewImages?.length&&<small>{t.images} · {p.previewImages.length}</small>}</div><div className="style-library-info"><h3>{p.name}</h3><small>{p.group} · {t.rating} {p.rating??0}/5 · {t.uses} {p.usageCount??0}</small><p>{p.prompt}</p></div>

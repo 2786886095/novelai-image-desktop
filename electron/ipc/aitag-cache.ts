@@ -131,7 +131,7 @@ async function cacheGalleryImage(rawSource: unknown, rawUrl: unknown, rawDays?: 
       // validated cached file through the allow-listed local media protocol.
       headers: galleryImageHeaders(source),
       ...(source==="nax"?{maxRedirects:0}:{}),
-    }));
+    }), source);
     const bytes = Buffer.from(response.data);
     const contentType = String(response.headers?.["content-type"] ?? "").toLowerCase();
     if (

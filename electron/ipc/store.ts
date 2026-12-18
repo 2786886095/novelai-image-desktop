@@ -65,7 +65,9 @@ let asyncWriteInFlight = false;
 let asyncWriteChain: Promise<void> = Promise.resolve();
 let deferredFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let deferredFlushDirty = false;
+let deferredFlushRetryCount = 0;
 const DEFERRED_STORE_FLUSH_MS = 1500;
+const DEFERRED_STORE_FLUSH_MAX_RETRIES = 3;
 // Non-credential, high-frequency UI draft/view preferences that commit to memory
 // immediately and flush asynchronously off the main thread (with guaranteed sync
 // flush on app quit).
@@ -130,10 +132,18 @@ async function atomicWriteFileAsync(file: string, data: string, isStale?: () => 
     } finally {
       await fh.close();
     }
+    let rotated = false;
     for (let attempt = 0; ; attempt++) {
       if (isStale?.()) return;
       try {
-        await fs.promises.rename(tmp, file);
+        // Check staleness, rotate backups, and rename in a single synchronous
+        // turn so a concurrent sync writeStore() can never be overwritten or
+        // race backup rotation.
+        if (!rotated) {
+          rotateBackupsSync(file);
+          rotated = true;
+        }
+        fs.renameSync(tmp, file);
         return;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -148,38 +158,30 @@ async function atomicWriteFileAsync(file: string, data: string, isStale?: () => 
   }
 }
 
-async function rotateBackupsAsync(file: string): Promise<void> {
-  try {
-    const bak1 = `${file}.bak`;
-    const bak2 = `${file}.bak2`;
-    try { await fs.promises.unlink(bak2); } catch { /* ignore ENOENT */ }
-    try { await fs.promises.rename(bak1, bak2); } catch { /* ignore ENOENT */ }
-    try {
-      await fs.promises.link(file, bak1);
-    } catch {
-      try { await fs.promises.copyFile(file, bak1); } catch { /* ignore ENOENT */ }
-    }
-  } catch {
-    // best-effort
-  }
-}
-
 function cancelDeferredStoreFlush() {
   if (deferredFlushTimer) {
     clearTimeout(deferredFlushTimer);
     deferredFlushTimer = null;
   }
   deferredFlushDirty = false;
+  deferredFlushRetryCount = 0;
 }
 
-function scheduleDeferredStoreFlush() {
+function scheduleDeferredStoreFlush(delayMs = DEFERRED_STORE_FLUSH_MS, isRetry = false) {
   deferredFlushDirty = true;
+  if (!isRetry) {
+    // Advance the mutation version immediately on every new edit so an already
+    // in-flight async write for an older snapshot can NEVER clear this newer
+    // edit's dirty flag when the older write finishes.
+    storeWriteVersion += 1;
+    deferredFlushRetryCount = 0;
+  }
   if (deferredFlushTimer) clearTimeout(deferredFlushTimer);
   deferredFlushTimer = setTimeout(() => {
     deferredFlushTimer = null;
     if (!deferredFlushDirty || !cache) return;
     const snapshot = cache;
-    const version = ++storeWriteVersion;
+    const version = storeWriteVersion;
     const file = storePath();
     let payload: string;
     try {
@@ -188,33 +190,59 @@ function scheduleDeferredStoreFlush() {
       console.warn("[store] deferred serialization failed", error);
       return;
     }
-    deferredFlushDirty = false;
     asyncWriteInFlight = true;
     asyncWriteChain = asyncWriteChain.then(async () => {
       if (version !== storeWriteVersion) return;
       try {
         await fs.promises.mkdir(path.dirname(file), { recursive: true });
         if (version !== storeWriteVersion) return;
-        await rotateBackupsAsync(file);
-        if (version !== storeWriteVersion) return;
         await atomicWriteFileAsync(file, payload, () => version !== storeWriteVersion);
+        if (version === storeWriteVersion) {
+          deferredFlushDirty = false;
+          deferredFlushRetryCount = 0;
+        }
       } catch (error) {
         console.warn("[store] deferred async flush failed", error);
+        if (version === storeWriteVersion) {
+          // Keep dirty flag set so quit-time flushPendingStoreWrites() retries
+          // synchronously, and also schedule a bounded backoff retry in case the
+          // failure was a transient Windows file lock.
+          deferredFlushDirty = true;
+          if (deferredFlushRetryCount < DEFERRED_STORE_FLUSH_MAX_RETRIES && !deferredFlushTimer) {
+            deferredFlushRetryCount += 1;
+            const retryDelay = Math.min(10_000, DEFERRED_STORE_FLUSH_MS * 2 ** (deferredFlushRetryCount - 1));
+            scheduleDeferredStoreFlush(retryDelay, true);
+          }
+        }
       } finally {
         if (version === storeWriteVersion) asyncWriteInFlight = false;
       }
     });
-  }, DEFERRED_STORE_FLUSH_MS);
+  }, delayMs);
   deferredFlushTimer.unref?.();
+}
+
+export function __waitForDeferredStoreFlushForTests(): Promise<void> {
+  return asyncWriteChain;
+}
+
+export function __hasPendingDeferredStoreFlushForTests(): boolean {
+  return deferredFlushDirty || asyncWriteInFlight || deferredFlushTimer !== null;
 }
 
 export function flushPendingStoreWrites() {
   if ((!deferredFlushDirty && !asyncWriteInFlight) || !cache) {
-    cancelDeferredStoreFlush();
+    if (!deferredFlushDirty && !asyncWriteInFlight) cancelDeferredStoreFlush();
     return;
   }
   const snapshot = cache;
-  cancelDeferredStoreFlush();
+  // Clear only the pending timer before synchronous write; keep deferredFlushDirty
+  // intact until writeStore() actually commits to disk so a failed sync flush
+  // never silently drops the dirty state.
+  if (deferredFlushTimer) {
+    clearTimeout(deferredFlushTimer);
+    deferredFlushTimer = null;
+  }
   writeStore(snapshot);
 }
 
@@ -870,14 +898,16 @@ export function writeStore(next: PersistedData, replaceCredentials: readonly str
   }
   const file = storePath();
   // Supersede any queued/in-flight async write so it can never overwrite this
-  // synchronous commit.
+  // synchronous commit. Only clear dirty / in-flight flags after disk commit succeeds.
   storeWriteVersion += 1;
-  asyncWriteInFlight = false;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   rotateBackupsSync(file);
   atomicWriteFileSync(file, serializeStoreForDisk(next, new Set(replaceCredentials)));
+  asyncWriteInFlight = false;
   for (const key of replaceCredentials) credentialVault.forget(key);
   cancelDeferredStoreFlush();
+  lazyRecoveryIndexCache.clear();
+  lazyRecoveryConvertedCache.clear();
   cache = next; // commit cache only after persistence succeeds
   commitImageSettings(next.settings);
 }
@@ -1332,13 +1362,41 @@ export function pruneMissingHistoryItem(id: string): boolean {
   return recoverMissingHistoryItem(id).status === "removed";
 }
 
+const LAZY_RECOVERY_INDEX_TTL_MS = 20_000;
+let lazyRecoveryIndexCreatedAt = 0;
+let lazyRecoveryOutputDir = "";
+const lazyRecoveryIndexCache = new Map<string, FileNameIndex>();
+const lazyRecoveryConvertedCache: ConvertedWebpDirectoryCache = new Map();
+
 /** Detailed lazy-load recovery; a renderer can update only a changed URL. */
 export function recoverMissingHistoryItem(id: string): MissingHistoryRecoveryResult {
   const data = readStore(), item = data.history.find(row => row.id === id);
   if (!item) return { status: "removed" };
   if (!item.filePath) return { status: "unavailable", item };
   if (fileExists(item.filePath)) return { status: "present", item: { ...item, fileUrl: toLocalMediaUrl(item.filePath, item.id) } };
-  const result = resolveMissingHistoryFile(item, data, new Map(), new Map());
+  const now = Date.now();
+  const outputDir = data.settings.outputDir ?? "";
+  if (now - lazyRecoveryIndexCreatedAt > LAZY_RECOVERY_INDEX_TTL_MS || lazyRecoveryOutputDir !== outputDir) {
+    lazyRecoveryIndexCache.clear();
+    lazyRecoveryConvertedCache.clear();
+    lazyRecoveryIndexCreatedAt = now;
+    lazyRecoveryOutputDir = outputDir;
+  }
+  const usedCache = lazyRecoveryIndexCache.size > 0 || lazyRecoveryConvertedCache.size > 0;
+  let result = resolveMissingHistoryFile(item, data, lazyRecoveryIndexCache, lazyRecoveryConvertedCache);
+  // Stale caches may accelerate positive hits, but must NEVER authorize an
+  // irreversible history removal: re-verify once with completely fresh scans
+  // before committing a "removed" decision.
+  if (result.status === "removed" && usedCache) {
+    lazyRecoveryIndexCache.clear();
+    lazyRecoveryConvertedCache.clear();
+    lazyRecoveryIndexCreatedAt = Date.now();
+    lazyRecoveryOutputDir = outputDir;
+    if (fileExists(item.filePath)) {
+      return { status: "present", item: { ...item, fileUrl: toLocalMediaUrl(item.filePath, item.id) } };
+    }
+    result = resolveMissingHistoryFile(item, data, lazyRecoveryIndexCache, lazyRecoveryConvertedCache);
+  }
   if (result.status === "relinked") writeStore({ ...data, history: data.history.map(row => row.id === id ? result.item! : row) });
   else if (result.status === "removed") writeStore({ ...data, history: data.history.filter(row => row.id !== id) });
   return result;

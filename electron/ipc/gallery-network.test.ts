@@ -51,6 +51,22 @@ it('caps image downloads at six, releases slots on failure, and does not block d
   expect((await Promise.all(tasks)).length).toBe(14); expect(peak).toBe(6);
 });
 
+it('isolates image slot lanes across gallery sources so one stalled source cannot starve another', async () => {
+  const stalledReleases: Array<() => void> = [];
+  const stalled = Array.from({ length: 6 }, () => galleryImageSlot(
+    () => new Promise<void>(resolve => { stalledReleases.push(resolve); }),
+    'danbooru',
+  ));
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(stalledReleases).toHaveLength(6);
+
+  const fastResult = await galleryImageSlot(async () => 'aitag-ok', 'aitag');
+  expect(fastResult).toBe('aitag-ok');
+
+  while (stalledReleases.length) stalledReleases.shift()!();
+  await Promise.all(stalled);
+});
+
 it('retries transient TLS/socket disconnects once without retrying HTTP 4xx', async () => {
   mocks.get
     .mockRejectedValueOnce(new Error('Client network socket disconnected before secure TLS connection was established'))

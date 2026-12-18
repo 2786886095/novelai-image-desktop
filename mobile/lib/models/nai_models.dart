@@ -25,7 +25,7 @@ class NaiOption {
 }
 
 const appName = 'Langbai NovelAI Studio';
-const appVersion = '3.4.0';
+const appVersion = '3.4.1';
 
 const naiModels = <NaiOption>[
   NaiOption(
@@ -812,6 +812,13 @@ class I2IParams {
       : enhanceMagnitude = magnitude,
         strength = naiEnhancePresets[magnitude - 1].strength,
         noise = naiEnhancePresets[magnitude - 1].noise;
+  I2IParams._({
+    required this.enhanceMagnitude,
+    required this.upscaledEnhance,
+    required this.strength,
+    required this.noise,
+    required this.extraNoiseSeed,
+  });
   bool upscaledEnhance;
   double strength;
   double noise;
@@ -821,6 +828,14 @@ class I2IParams {
       this.strength = 0.7,
       this.noise = 0,
       this.extraNoiseSeed = 0}) : enhanceMagnitude = null;
+
+  I2IParams copy() => I2IParams._(
+        enhanceMagnitude: enhanceMagnitude,
+        upscaledEnhance: upscaledEnhance,
+        strength: strength,
+        noise: noise,
+        extraNoiseSeed: extraNoiseSeed,
+      );
 }
 
 class AugmentOptions {

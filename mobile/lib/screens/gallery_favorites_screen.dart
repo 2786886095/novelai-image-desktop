@@ -88,12 +88,19 @@ class GalleryFavoritesScreen extends StatefulWidget {
 }
 
 class _GalleryFavoritesScreenState extends State<GalleryFavoritesScreen> {
+  final TextEditingController _searchCtrl = TextEditingController();
   String query = '', source = 'all', sort = 'newest';
   int page = 1, size = 12;
   @override
   void initState() {
     super.initState();
     GalleryFavoritesStore.instance.load();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   @override
@@ -105,21 +112,22 @@ class _GalleryFavoritesScreenState extends State<GalleryFavoritesScreen> {
     return AnimatedBuilder(
         animation: store,
         builder: (context, _) {
-          if (source != 'all' && !store.items.any((item) => item.source == source)) {
-            source = 'all';
-            page = 1;
-          }
+          final effectiveSource = source == 'all' ||
+                  store.items.any((item) => item.source == source)
+              ? source
+              : 'all';
           final items = orderFavorites(
                   store.items
                       .where((i) =>
-                          (source == 'all' || i.source == source) &&
+                          (effectiveSource == 'all' ||
+                              i.source == effectiveSource) &&
                           '${i.title} ${localizedGalleryTag(i.title, language)} ${i.author} ${i.prompt}'
                               .toLowerCase()
                               .contains(query.toLowerCase()))
                       .toList(),
                   sort),
               pages = (items.length / size).ceil().clamp(1, 1000000),
-              shown = page.clamp(1, pages);
+              shown = (effectiveSource != source ? 1 : page).clamp(1, pages);
           return Scaffold(
               appBar: AppBar(
                   title: studioAppBarTitle(context, Text('${text['library']} · ${store.items.length}'))),
@@ -128,9 +136,22 @@ class _GalleryFavoritesScreenState extends State<GalleryFavoritesScreen> {
                     padding: const EdgeInsets.all(12),
                     child: Column(children: [
                       TextField(
+                          controller: _searchCtrl,
                           decoration: InputDecoration(
                               labelText: text['search'],
-                              prefixIcon: const Icon(Icons.search)),
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: query.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      icon: const Icon(Icons.clear),
+                                      onPressed: () {
+                                        _searchCtrl.clear();
+                                        setState(() {
+                                          query = '';
+                                          page = 1;
+                                        });
+                                      },
+                                    )),
                           onChanged: (v) => setState(() {
                                 query = v;
                                 page = 1;
@@ -158,7 +179,7 @@ class _GalleryFavoritesScreenState extends State<GalleryFavoritesScreen> {
                                   page = 1;
                                 })),
                         StudioDropdownButton<String>(
-                            value: source,
+                            value: effectiveSource,
                             items: [
                               DropdownMenuItem(
                                   value: 'all', child: Text(text['all'])),
@@ -393,8 +414,19 @@ class _FavoriteDetailState extends State<_FavoriteDetail> {
             OutlinedButton(
                 onPressed: item.sourceUrl.isEmpty
                     ? null
-                    : () => launchUrl(Uri.parse(item.sourceUrl),
-                        mode: LaunchMode.externalApplication),
+                    : () async {
+                        final uri = Uri.tryParse(item.sourceUrl);
+                        if (uri == null || !uri.hasScheme) return;
+                        try {
+                          await launchUrl(uri,
+                              mode: LaunchMode.externalApplication);
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(text['failed'])));
+                          }
+                        }
+                      },
                 child: Text(text['open'])),
             OutlinedButton(
                 onPressed: () =>

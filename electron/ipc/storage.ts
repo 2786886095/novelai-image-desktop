@@ -1,8 +1,11 @@
 import { pendingHistoryFileEdits } from "./history-file-path";
 import { dialog, shell } from "electron";
+import { randomUUID } from "node:crypto";
 import fs from "fs/promises";
 import path from "path";
-import JSZip from "jszip";
+import type { Readable } from "node:stream";
+import { finished, pipeline } from "node:stream/promises";
+import { ZipFile } from "yazl";
 import type { BatchExportFile, HistoryItem } from "../../src/types";
 import { toLocalMediaUrl } from "./local-media-protocol";
 import { invalidateAgentHistoryImage } from "./agent-store";
@@ -58,6 +61,130 @@ export function removeGroup(id: string) {
   return deleteHistoryGroup(id);
 }
 
+/**
+ * Stream files one-by-one into a ZIP archive on disk (STORE mode for already-compressed
+ * images) via a same-directory temp file + atomic rename so exporting thousands of large
+ * images uses constant O(1) memory instead of buffering the entire archive in RAM.
+ */
+export async function writeStreamedImagesZip(
+  destination: string,
+  entries: Array<{ sourcePath: string; entryName: string }>,
+): Promise<{ added: number; failed: number }> {
+  const ready: Array<{ sourcePath: string; entryName: string; size: number }> = [];
+  let failed = 0;
+  for (const entry of entries) {
+    try {
+      const stat = await fs.stat(entry.sourcePath);
+      if (!stat.isFile()) {
+        failed++;
+        continue;
+      }
+      ready.push({ ...entry, size: stat.size });
+    } catch {
+      failed++;
+    }
+  }
+  if (ready.length === 0) return { added: 0, failed };
+
+  const temporary = `${destination}.${randomUUID()}.tmp`;
+  await fs.mkdir(path.dirname(destination), { recursive: true });
+  const outHandle = await fs.open(temporary, "wx");
+  const zip = new ZipFile();
+  const output = zip.outputStream as Readable;
+  const abortController = new AbortController();
+  let outputFailed = false;
+  let failure: Error | undefined;
+  let activeRead: Readable | undefined;
+  const recordFailure = (error: Error) => {
+    if (!failure) failure = error;
+    outputFailed = true;
+    if (!abortController.signal.aborted) abortController.abort(error);
+    activeRead?.destroy(error);
+  };
+  let writeStream: ReturnType<fs.FileHandle["createWriteStream"]>;
+  try {
+    writeStream = outHandle.createWriteStream({ autoClose: true });
+  } catch (error) {
+    await outHandle.close().catch(() => undefined);
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  zip.on("error", (error: Error) => {
+    recordFailure(error);
+    output.destroy(error);
+  });
+  const done = pipeline(output, writeStream).catch((error: Error) => {
+    recordFailure(error);
+  });
+
+  const closeActiveStream = async (stream: Readable | undefined) => {
+    if (!stream) return;
+    if (!stream.destroyed) stream.destroy(failure);
+    if (!stream.closed) {
+      await finished(stream, { cleanup: true }).catch(() => undefined);
+    }
+  };
+
+  let added = 0;
+  try {
+    for (const item of ready) {
+      if (outputFailed || failure) throw failure ?? new Error("ZIP output failed");
+      let fileHandle: fs.FileHandle | null = null;
+      let stream: Readable | undefined;
+      try {
+        fileHandle = await fs.open(item.sourcePath, "r");
+        if (outputFailed || failure) throw failure ?? new Error("ZIP output failed");
+        const liveStat = await fileHandle.stat();
+        if (outputFailed || failure) throw failure ?? new Error("ZIP output failed");
+        if (!liveStat.isFile()) {
+          failed++;
+          await fileHandle.close().catch(() => undefined);
+          fileHandle = null;
+          continue;
+        }
+        stream = fileHandle.createReadStream({ autoClose: true });
+        fileHandle = null;
+        if (outputFailed || failure) throw failure ?? new Error("ZIP output failed");
+        activeRead = stream;
+        zip.addReadStream(stream, item.entryName, { size: liveStat.size, compress: false });
+        await finished(stream, { cleanup: true, signal: abortController.signal });
+        activeRead = undefined;
+        stream = undefined;
+        added++;
+      } catch (err) {
+        const streamToClose = stream ?? activeRead;
+        activeRead = undefined;
+        await closeActiveStream(streamToClose);
+        if (fileHandle) await fileHandle.close().catch(() => undefined);
+        if (failure) throw failure;
+        throw err;
+      }
+    }
+    if (added === 0) {
+      output.destroy();
+      await done;
+      await outHandle.close().catch(() => undefined);
+      await fs.rm(temporary, { force: true }).catch(() => undefined);
+      return { added: 0, failed };
+    }
+    if (outputFailed || failure) throw failure ?? new Error("ZIP output failed");
+    zip.end();
+    await done;
+    if (outputFailed || failure) throw failure ?? new Error("ZIP output failed");
+    await fs.rename(temporary, destination);
+    return { added, failed };
+  } catch (error) {
+    const streamToClose = activeRead;
+    activeRead = undefined;
+    await closeActiveStream(streamToClose);
+    output.destroy();
+    await done;
+    await outHandle.close().catch(() => undefined);
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
+    throw failure ?? error;
+  }
+}
+
 /** Bundle all images in a group into a ZIP at a user-chosen location. */
 export async function exportGroup(groupId: string) {
   // Pack in ascending file-name order (1, 2, 10…) — history is stored newest-first,
@@ -80,29 +207,21 @@ export async function exportGroup(groupId: string) {
   if (result.canceled || !result.filePath) return { ok: false, cancelled: true, message: "已取消导出。" };
 
   const template = getSetting("imageNameTemplate");
-  const zip = new JSZip();
   const used = new Set<string>();
-  let added = 0;
+  const entries: Array<{ sourcePath: string; entryName: string }> = [];
   for (let i = 0; i < items.length; i++) {
-    try {
-      const buf = await fs.readFile(items[i].filePath);
-      const ext = path.extname(items[i].filePath) || ".png";
-      let base = formatImageName(template, items[i], i);
-      let name = `${base}${ext}`;
-      let dup = 1;
-      while (used.has(name)) name = `${base}_${dup++}${ext}`;
-      used.add(name);
-      zip.file(name, buf);
-      added++;
-    } catch {
-      // Skip images whose file was deleted/moved.
-    }
+    const ext = path.extname(items[i].filePath) || ".png";
+    const base = formatImageName(template, items[i], i);
+    let name = `${base}${ext}`;
+    let dup = 1;
+    while (used.has(name)) name = `${base}_${dup++}${ext}`;
+    used.add(name);
+    entries.push({ sourcePath: items[i].filePath, entryName: name });
   }
+  const { added, failed } = await writeStreamedImagesZip(result.filePath, entries);
   if (added === 0) return { ok: false, message: "分组内的图片文件已不存在。" };
 
-  const content = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
-  await fs.writeFile(result.filePath, content);
-  return { ok: true, count: added, failed: items.length - added, message: `已导出 ${added} 张图片。`, path: result.filePath };
+  return { ok: true, count: added, failed, message: `已导出 ${added} 张图片。`, path: result.filePath };
 }
 
 /** Bundle an explicit ordered list of files into a ZIP. Used by batch img2img so
@@ -136,37 +255,29 @@ export async function exportFiles(files: BatchExportFile[], defaultName = "image
   });
   if (result.canceled || !result.filePath) return { ok: false, cancelled: true, message: "已取消导出。" };
 
-  const zip = new JSZip();
   const used = new Set<string>();
-  let added = 0;
+  const entries: Array<{ sourcePath: string; entryName: string }> = [];
   for (let i = 0; i < requested.length; i++) {
     const source = requested[i];
-    try {
-      const filePath = source.filePath.trim();
-      const buf = await fs.readFile(filePath);
-      const ext = path.extname(filePath) || ".png";
-      const rawName = source.name?.trim() || path.basename(filePath, ext) || `image_${i + 1}`;
-      const rawNameExt = path.extname(rawName);
-      const baseInput = rawNameExt ? rawName.slice(0, -rawNameExt.length) : rawName;
-      const seq = String(i + 1).padStart(3, "0");
-      let base = safeName(baseInput);
-      if (!base) base = `image_${seq}`;
-      if (!/^\d{3}[_-]/.test(base)) base = `${seq}_${base}`;
-      let name = `${base}${ext}`;
-      let dup = 1;
-      while (used.has(name)) name = `${base}_${dup++}${ext}`;
-      used.add(name);
-      zip.file(name, buf);
-      added++;
-    } catch {
-      // Skip files that were deleted or moved after generation.
-    }
+    const filePath = source.filePath.trim();
+    const ext = path.extname(filePath) || ".png";
+    const rawName = source.name?.trim() || path.basename(filePath, ext) || `image_${i + 1}`;
+    const rawNameExt = path.extname(rawName);
+    const baseInput = rawNameExt ? rawName.slice(0, -rawNameExt.length) : rawName;
+    const seq = String(i + 1).padStart(3, "0");
+    let base = safeName(baseInput);
+    if (!base) base = `image_${seq}`;
+    if (!/^\d{3}[_-]/.test(base)) base = `${seq}_${base}`;
+    let name = `${base}${ext}`;
+    let dup = 1;
+    while (used.has(name)) name = `${base}_${dup++}${ext}`;
+    used.add(name);
+    entries.push({ sourcePath: filePath, entryName: name });
   }
+  const { added, failed } = await writeStreamedImagesZip(result.filePath, entries);
   if (added === 0) return { ok: false, message: "要打包的图片文件已不存在。" };
 
-  const content = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
-  await fs.writeFile(result.filePath, content);
-  return { ok: true, count: added, failed: requested.length - added, message: `已导出 ${added} 张图片。`, path: result.filePath };
+  return { ok: true, count: added, failed, message: `已导出 ${added} 张图片。`, path: result.filePath };
 }
 
 export function listHistory(date?: string, groupId?: string, forceReconcile = false) {

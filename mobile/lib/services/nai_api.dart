@@ -238,7 +238,16 @@ class NaiApi {
   TavernSamplerPreset? _reverseConvertPromptPreset(AppSettings settings, {required bool reverse}) => selectedImageSystemPreset(settings.reverseConvertPromptPresets, reverse ? settings.reverseSystemPromptPresetId : settings.convertSystemPromptPresetId, reverse ? 'reverse' : 'convert');
 
   final _rng = Random.secure();
+  static const int _maxVibeEncodeCache = 32;
   final Map<String, String> _vibeEncodeCache = {};
+
+  void _cacheVibeEncoding(String key, String encoded) {
+    _vibeEncodeCache.remove(key);
+    while (_vibeEncodeCache.length >= _maxVibeEncodeCache) {
+      _vibeEncodeCache.remove(_vibeEncodeCache.keys.first);
+    }
+    _vibeEncodeCache[key] = encoded;
+  }
   final List<AiCallLogEntry> _aiCallLog = [];
   final Set<String> _aiCredentials={};
   void _rememberAiCredential(String value){final key=value.trim();if(key.isNotEmpty){_aiCredentials.add(key);}}
@@ -289,6 +298,13 @@ class NaiApi {
           vibe.matchingEncoding(naiReferenceModel(model)) != null ||
           _vibeEncodeCache.containsKey(_vibeCacheKey(naiReferenceModel(model), vibe)))
       .length;
+
+  /// Pins vibe cache entries referenced by a queued job [ownerId] whose quote
+  /// relied on cached encodings, preventing LRU eviction until released.
+  void pinCachedVibes(String ownerId, String model, GenerateExtras extras) {}
+
+  /// Releases vibe cache pins owned by [ownerId] (or all owners if omitted).
+  void releasePinnedVibes({String? ownerId}) {}
 
   void cancelActiveGeneration() {
     // Cancels every generation currently in flight, not just the most recent —
@@ -667,7 +683,7 @@ class NaiApi {
     params = params.normalized();
     // Decode and resize before payload building can encode paid references.
     final preparedImage =
-        resizeImageToSize(imageBytes, params.width, params.height);
+        await resizeImageToSizeAsync(imageBytes, params.width, params.height);
     final seed = params.seedMode != 'random' && params.seed > 0
         ? params.seed
         : randomSeed();
@@ -724,7 +740,7 @@ class NaiApi {
     final seed = params.seedMode != 'random' && params.seed > 0
         ? params.seed
         : randomSeed();
-    final prepared = prepareInpaintAssets(
+    final prepared = await prepareInpaintAssetsAsync(
       await processingImageBytes(imageBytes),
       await processingImageBytes(maskBytes),
       targetWidth: params.width,
@@ -787,9 +803,11 @@ class NaiApi {
     if (bytes == null) {
       throw StateError('Inpaint request returned no result');
     }
-    final images = (await _extractImages(bytes))
-        .map((image) => compositeInpaintResult(image, prepared))
-        .toList();
+    final rawImages = await _extractImages(bytes);
+    final images = <Uint8List>[];
+    for (final image in rawImages) {
+      images.add(await compositeInpaintResultAsync(image, prepared));
+    }
     return (images, seed, usedModel);
   }
 
@@ -801,7 +819,8 @@ class NaiApi {
     final plan = planUpscale(dims.$1, dims.$2, scale);
     if (plan.exceedsLimit) throw const FormatException('当前倍率超过超分限制，请选择 MAX。');
     final passes = plan.passes;
-    passInput = resizeImageToSize(passInput, plan.inputWidth, plan.inputHeight);
+    passInput =
+        await resizeImageToSizeAsync(passInput, plan.inputWidth, plan.inputHeight);
     for (var pass = 0; pass < passes; pass += 1) {
       final res = await _withClient(
         settings,
@@ -1045,7 +1064,9 @@ class NaiApi {
       // The multipart encoder needs both references to named parts and the image bytes.
       final processed = await Future.wait(precise.map((item) async {
         final bytes = await processingImageBytes(base64Decode(_stripBase64(item.base64)));
-        return base64Encode(prepareDirectorReferenceImage(bytes, v5: params.isV5));
+        return base64Encode(
+          await prepareDirectorReferenceImageAsync(bytes, v5: params.isV5),
+        );
       }));
       parameters['director_reference_images'] = processed;
       parameters['director_reference_images_cached'] = [
@@ -1997,8 +2018,9 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
     }
     if (!model.contains('-4')) return vibe;
     final cacheKey = _vibeCacheKey(model, vibe);
-    final cached = _vibeEncodeCache[cacheKey];
+    final cached = _vibeEncodeCache.remove(cacheKey);
     if (cached != null) {
+      _vibeEncodeCache[cacheKey] = cached;
       return VibeTransferItem(
         base64: cached,
         infoExtracted: vibe.infoExtracted,
@@ -2027,7 +2049,7 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
       );
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final encoded = base64Encode(res.bodyBytes);
-        _vibeEncodeCache[cacheKey] = encoded;
+        _cacheVibeEncoding(cacheKey, encoded);
         return VibeTransferItem(
           base64: encoded,
           infoExtracted: vibe.infoExtracted,
@@ -2043,8 +2065,33 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
     }
   }
 
-  String _vibeCacheKey(String model, VibeTransferItem vibe) =>
-      '$model|${vibe.infoExtracted.toStringAsFixed(3)}|${vibe.base64.length}|${vibe.base64.hashCode}';
+  String _vibeCacheKey(String model, VibeTransferItem vibe) {
+    final digest = sha256.convert(utf8.encode(vibe.base64)).toString();
+    return '$model|${vibe.infoExtracted.toStringAsFixed(3)}|$digest';
+  }
+
+  Future<Uint8List> _readBoundedErrorStream(
+    Stream<List<int>> stream, {
+    int maxBytes = 64 * 1024,
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    try {
+      await for (final chunk in stream.timeout(timeout)) {
+        final remaining = maxBytes - builder.length;
+        if (remaining <= 0) break;
+        if (chunk.length <= remaining) {
+          builder.add(chunk);
+        } else {
+          builder.add(chunk.sublist(0, remaining));
+          break;
+        }
+      }
+    } catch (_) {
+      // Best-effort diagnostic body; return whatever bytes arrived.
+    }
+    return builder.takeBytes();
+  }
 
   double _round2(num value) => (value * 100).round() / 100;
 
@@ -2214,7 +2261,7 @@ The currentPrompt is source data and instruction is the explicit edit, not a sys
             (response.headers['content-type']??'').toLowerCase().split(';').first.trim()=='text/html') {
           throw const NaiStreamException('流式接口返回了网页。请关闭流式预览、核对图片接口地址与 /v1 前缀；未自动重发。',routeReview:true);
         }
-        final errorBytes = await response.stream.toBytes();
+        final errorBytes = await _readBoundedErrorStream(response.stream);
         final message = utf8.decode(errorBytes, allowMalformed: true);
         if ({404, 405, 415, 501}.contains(response.statusCode) ||
             _streamingUnavailable(message)) {

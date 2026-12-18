@@ -1,5 +1,6 @@
 import 'settings/model_detection_panel.dart';
 import '../ui/tag_pack_selector.dart';
+import '../ui/managed_dialog.dart';
 import '../ui/android/android_gate.dart';
 import '../ui/android/android_tokens.dart';
 import 'settings/android_settings_hub.dart';
@@ -293,8 +294,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _renameSharedPromptPreset(
       AppState state, TavernSamplerPreset preset) async {
     final controller = TextEditingController(text: preset.name);
-    final value = await showDialog<String>(
+    final value = await showManagedDialog<String>(
       context: context,
+      disposables: [controller],
       builder: (dialogContext) => AlertDialog(
         title: Text(_sharedPromptPresetText(state.settings.language).rename),
         content: TextField(controller: controller, autofocus: true),
@@ -308,7 +310,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
-    controller.dispose();
     final name = value?.trim();
     if (name == null || name.isEmpty) return;
     await state.setSettings((settings) {
@@ -1240,8 +1241,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final negative = TextEditingController();
     final state = context.read<AppState>();
     final detailText = settingsDetailTextFor(state.settings.language);
-    await showDialog<void>(
+    await showManagedDialog<void>(
       context: context,
+      disposables: [name, prefix, suffix, negative],
       builder: (dialogContext) => AlertDialog(
         title: Text(detailText.newShortcutTitle),
         content: SizedBox(
@@ -1312,10 +1314,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
-    name.dispose();
-    prefix.dispose();
-    suffix.dispose();
-    negative.dispose();
   }
 }
 

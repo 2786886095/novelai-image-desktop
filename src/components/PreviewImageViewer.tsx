@@ -24,6 +24,8 @@ export function PreviewImageViewer({images,index,onIndex,renderImage,favoriteAct
  };
  const image=images[index];
  const closePreview=useRef(onBackgroundClick);closePreview.current=onBackgroundClick;
+ const moveRef=useRef<(delta:number)=>void>(()=>{});
+ const showNavRef=useRef(showNavigation);showNavRef.current=showNavigation;
  useEffect(()=>{const el=stage.current;if(!el)return;const wheel=(e:WheelEvent)=>{e.preventDefault();e.stopPropagation();if(!e.deltaY)return;setScale(value=>{const next=Math.min(8,Math.max(1,value*Math.exp(-Math.max(-100,Math.min(100,e.deltaY))*.002))),bounds=el.getBoundingClientRect(),picture=img.current??el.querySelector('img');const x=e.clientX-bounds.left-bounds.width/2,y=e.clientY-bounds.top-bounds.height/2;setPan(previous=>{const maxX=Math.max(0,((picture?.offsetWidth??0)*next-bounds.width)/2),maxY=Math.max(0,((picture?.offsetHeight??0)*next-bounds.height)/2);return{x:Math.max(-maxX,Math.min(maxX,x-(x-previous.x)*next/value)),y:Math.max(-maxY,Math.min(maxY,y-(y-previous.y)*next/value))};});return next;});};el.addEventListener('wheel',wheel,{passive:false});return()=>el.removeEventListener('wheel',wheel);},[]);
  const reset=()=>{setScale(1);setPan({x:0,y:0});};
  useEffect(()=>{reset();drag.current=null;const element=img.current??stage.current?.querySelector('img');if(element&&!motionReduced()){const animation=element.animate([{opacity:0},{opacity:1}],{duration:160,easing:STUDIO_MOTION.enterEase});return()=>animation.cancel();}},[image?.src]);
@@ -31,6 +33,8 @@ export function PreviewImageViewer({images,index,onIndex,renderImage,favoriteAct
   const previous=document.activeElement as HTMLElement|null;
   const surface=root.current?.closest('[role="dialog"]')??root.current?.parentElement;
   const key=(event:Event)=>{const e=event as KeyboardEvent;
+   if(e.defaultPrevented||e.isComposing)return;
+   if(e.target instanceof Element&&e.target.closest('input,textarea,select,[contenteditable="true"]'))return;
    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closePreview.current();return;}
    if(e.key==='Tab'){
     const nodes=[...surface?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary,[tabindex="0"]')??[]].filter(n=>n!==root.current&&n.getClientRects().length&&!n.closest('[inert]'));
@@ -38,13 +42,17 @@ export function PreviewImageViewer({images,index,onIndex,renderImage,favoriteAct
     const current=nodes.indexOf(document.activeElement as HTMLElement);
     const next=current<0?(e.shiftKey?nodes.length-1:0):(current+(e.shiftKey?-1:1)+nodes.length)%nodes.length;
     nodes[next].focus({preventScroll:true});
+    return;
    }
+   const delta=e.key==='ArrowRight'||e.key==='ArrowDown'?1:e.key==='ArrowLeft'||e.key==='ArrowUp'?-1:0;
+   if(delta&&showNavRef.current){e.preventDefault();e.stopPropagation();moveRef.current(delta);}
   };
-  surface?.addEventListener('keydown',key,true);root.current?.focus({preventScroll:true});
-  return()=>{surface?.removeEventListener('keydown',key,true);if(previous?.isConnected&&!previous.closest('[inert]'))previous.focus({preventScroll:true});};
+  document.addEventListener('keydown',key,true);root.current?.focus({preventScroll:true});
+  return()=>{document.removeEventListener('keydown',key,true);if(previous?.isConnected&&!previous.closest('[inert]'))previous.focus({preventScroll:true});};
  },[]);
  // Keep keys on the viewer before the clicked control becomes disabled at a boundary.
  function move(delta:number){if(navigation){const change=delta<0?navigation.onPrevious:navigation.onNext;if(change){root.current?.focus({preventScroll:true});change();}return;}const next=index+delta;if(next>=0&&next<images.length){root.current?.focus({preventScroll:true});onIndex(next);}}
+ moveRef.current=move;
  function zoom(next:number){root.current?.focus({preventScroll:true});setScale(Math.min(8,Math.max(1,next)));setPan({x:0,y:0});}
  return <div ref={root} className="image-preview-viewer" tabIndex={0} onPointerDownCapture={e=>{moved.current=false;pointerStart.current={x:e.clientX,y:e.clientY};backgroundPress.current=e.button===0&&isBlank(e.target,e.clientX,e.clientY);}} onPointerMoveCapture={e=>{const start=pointerStart.current;if(start&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>4)moved.current=true;}} onPointerCancel={()=>{pointerStart.current=null;backgroundPress.current=false;}} onMouseDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();if(e.detail>1)return;if(moved.current){moved.current=false;backgroundPress.current=false;return;}if(backgroundPress.current&&isBlank(e.target,e.clientX,e.clientY))onBackgroundClick();backgroundPress.current=false;}} onKeyDown={e=>{
   if((e.target as HTMLElement).closest('input,textarea,[contenteditable="true"]'))return;

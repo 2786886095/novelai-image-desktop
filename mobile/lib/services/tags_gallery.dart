@@ -247,42 +247,69 @@ OnlineGalleryDetail parseTagsGalleryDetail(String raw, String id) {
 
 class TagsGalleryClient {
   final http.Client client;
-  final Map<String, ({DateTime at, Future<String> value})> _cache = {};
+  final Map<String, ({DateTime at, Future<String> value, GalleryCancelToken? cancelToken})> _cache = {};
   TagsGalleryClient(this.client);
   void clear() => _cache.clear();
-  Future<String> _get(Uri uri) {
-    final cached = _cache[uri.toString()];
-    if (cached != null && DateTime.now().difference(cached.at).inMinutes < 10) {
-      return cached.value;
+  Future<String> _get(Uri uri,
+      {GalleryCancelToken? cancelToken, http.Client? clientOverride}) async {
+    if (cancelToken?.isCancelled == true) {
+      throw const GalleryRequestCancelledException();
     }
-    final result = _fetch(uri);
+    final key = uri.toString();
+    final cached = _cache[key];
+    if (cached != null &&
+        DateTime.now().difference(cached.at).inMinutes < 10 &&
+        cached.cancelToken?.isCancelled != true) {
+      try {
+        return await raceGalleryCancel(cached.value, cancelToken);
+      } on GalleryRequestCancelledException {
+        if (cancelToken?.isCancelled == true) rethrow;
+        // Previous owner cancelled its token; start a fresh fetch below.
+      }
+    }
+    final result = _fetch(uri,
+        cancelToken: cancelToken, clientOverride: clientOverride);
     if (_cache.length >= 64) _cache.remove(_cache.keys.first);
-    _cache[uri.toString()] = (at: DateTime.now(), value: result);
-    return result;
-  }
-
-  Future<String> _fetch(Uri uri) async {
+    final entry = (at: DateTime.now(), value: result, cancelToken: cancelToken);
+    _cache[key] = entry;
     try {
-      final response = await client.get(uri, headers: {
-        'Accept': 'text/html',
-        'User-Agent': 'Langbai-NovelAI-Studio-Mobile/Online-Gallery-Client'
-      }).timeout(const Duration(seconds: 30));
-      if (response.statusCode != 200) {
-        throw http.ClientException('HTTP ${response.statusCode}', uri);
-      }
-      if (response.bodyBytes.length > 5000000) {
-        throw const FormatException('TAGS_GALLERY_RESPONSE_TOO_LARGE');
-      }
-      return utf8.decode(response.bodyBytes);
+      return await result;
     } catch (_) {
-      _cache.remove(uri.toString());
+      if (identical(_cache[key], entry)) _cache.remove(key);
       rethrow;
     }
   }
 
+  Future<String> _fetch(Uri uri,
+      {GalleryCancelToken? cancelToken, http.Client? clientOverride}) async {
+    final activeClient = clientOverride ?? client;
+    final response = await raceGalleryCancel(
+      activeClient.get(uri, headers: {
+        'Accept': 'text/html',
+        'User-Agent': 'Langbai-NovelAI-Studio-Mobile/Online-Gallery-Client'
+      }),
+      cancelToken,
+      timeout: const Duration(seconds: 30),
+    );
+    if (response.statusCode != 200) {
+      throw http.ClientException('HTTP ${response.statusCode}', uri);
+    }
+    if (response.bodyBytes.length > 5000000) {
+      throw const FormatException('TAGS_GALLERY_RESPONSE_TOO_LARGE');
+    }
+    return utf8.decode(response.bodyBytes);
+  }
+
   Future<OnlineGalleryPage> search(
       String category, int page, int pageSize, String query,
-      [String sort = 'score']) async {
+      [String sort = 'score']) =>
+      searchWithCancel(category, page, pageSize, query, sort: sort);
+
+  Future<OnlineGalleryPage> searchWithCancel(
+      String category, int page, int pageSize, String query,
+      {String sort = 'score',
+      GalleryCancelToken? cancelToken,
+      http.Client? clientOverride}) async {
     if (!['favs', 'score', 'count', 'name'].contains(sort)) {
       throw const FormatException('TAGS_GALLERY_INVALID_SORT');
     }
@@ -293,11 +320,14 @@ class TagsGalleryClient {
     final size = [12, 24, 48, 60].contains(pageSize) ? pageSize : 12;
     final offset = (page - 1) * size, first = offset ~/ 60 + 1;
     final start = parseTagsGalleryPage(
-        await _get(tagsGalleryUrl(category, first, query, sort)), category);
+        await _get(tagsGalleryUrl(category, first, query, sort),
+            cancelToken: cancelToken, clientOverride: clientOverride),
+        category);
     var items = start.items.skip(offset % 60).take(size).toList();
     if (items.length < size && offset + items.length < start.total) {
       final next = parseTagsGalleryPage(
-          await _get(tagsGalleryUrl(category, first + 1, query, sort)),
+          await _get(tagsGalleryUrl(category, first + 1, query, sort),
+              cancelToken: cancelToken, clientOverride: clientOverride),
           category);
       items.addAll(next.items.take(size - items.length));
     }

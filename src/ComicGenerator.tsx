@@ -689,7 +689,6 @@ function BatchVibePicker({
 }
 
 export function BatchRedraw({ onBack }: { onBack?: () => void }) {
-  const params = useAppStore((state) => state.params);
   const project = useAppStore((state) => state.batchRedraw);
   const setBatchRedraw = useAppStore((state) => state.setBatchRedraw);
   const resetBatchRedraw = useAppStore((state) => state.resetBatchRedraw);
@@ -797,11 +796,12 @@ export function BatchRedraw({ onBack }: { onBack?: () => void }) {
   // the tool is opened with an empty project ("默认为生成中锁定的，可自行修改").
   useEffect(() => {
     if (project.seededFromMain || project.items.length > 0) return;
+    const mainParams = useAppStore.getState().params;
     setBatchRedraw((prev) => ({
       ...prev,
-      globalParams: { ...params, fileNamePrefix: "" },
-      globalStyle: params.stylePrompt,
-      globalNegative: params.negativePrompt,
+      globalParams: { ...mainParams, fileNamePrefix: "" },
+      globalStyle: mainParams.stylePrompt,
+      globalNegative: mainParams.negativePrompt,
       seededFromMain: true,
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -894,10 +894,11 @@ export function BatchRedraw({ onBack }: { onBack?: () => void }) {
     }
   }
   function syncFromMain() {
+    const mainParams = useAppStore.getState().params;
     patch({
-      globalParams: { ...params, fileNamePrefix: "" },
-      globalStyle: params.stylePrompt,
-      globalNegative: params.negativePrompt,
+      globalParams: { ...mainParams, fileNamePrefix: "" },
+      globalStyle: mainParams.stylePrompt,
+      globalNegative: mainParams.negativePrompt,
       seededFromMain: true,
     });
     setToast(t("batch.toast.synced"));
@@ -1184,7 +1185,7 @@ export function BatchRedraw({ onBack }: { onBack?: () => void }) {
       const parsed = JSON.parse(await file.text());
       const next = normalizeBatchProject(
         parsed,
-        createDefaultBatchRedraw(params),
+        createDefaultBatchRedraw(useAppStore.getState().params),
       );
       setBatchRedraw(() => next);
       setToast(f("batch.toast.projectImported", { count: next.items.length }));

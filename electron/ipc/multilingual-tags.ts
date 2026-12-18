@@ -16,6 +16,30 @@ import {browseTagPackDatabase,closeTagPackReader,lookupTagPackDatabase,searchTag
 export {lookupTagPackDatabase,searchTagPackDatabase,type TagDictionaryMatch} from "./tag-pack-reader";
 
 let installing=false;
+const TAG_PACK_CACHE_TTL_MS = 3_000;
+let packCache: {
+ root: string;
+ expiresAt: number;
+ preferred: TagPackLanguage | null;
+ readable: Map<TagPackLanguage, { file: string; legacy: string | null; expectedSize: number } | null>;
+} | null = null;
+function invalidatePackCache() {
+ packCache = null;
+}
+function currentPackCache() {
+ let dir: string;
+ try {
+  dir = root();
+ } catch {
+  return { root: "", expiresAt: 0, preferred: null as TagPackLanguage | null, readable: new Map() };
+ }
+ const now = Date.now();
+ if (packCache && packCache.root === dir && packCache.expiresAt > now) return packCache;
+ let preferred: TagPackLanguage | null = null;
+ try { preferred = tagPackLanguage(JSON.parse(readFileSync(selection(), "utf8"))); } catch { preferred = null; }
+ packCache = { root: dir, expiresAt: now + TAG_PACK_CACHE_TTL_MS, preferred, readable: new Map() };
+ return packCache;
+}
 const root=()=>path.join(app.getPath("userData"),"resources","multilingual-tags");
 const dbPath=(lang:TagPackLanguage)=>path.join(root(),TAG_PACK_MANIFEST.packs[lang].file.replace(/\.gz$/,""));
 const selection=()=>path.join(root(),"active.json");
@@ -31,18 +55,30 @@ function previousVersion(lang:TagPackLanguage){
  }
  return null;
 }
-function readablePack(lang:TagPackLanguage){
+function readablePackUncached(lang:TagPackLanguage){
  if(installed(lang))return {file:dbPath(lang),legacy:null};
  const legacy=previousVersion(lang);return legacy?{file:oldPath(lang,legacy),legacy}:null;
 }
+function readablePack(lang:TagPackLanguage){
+ const cache=currentPackCache();
+ const expectedSize=TAG_PACK_MANIFEST.packs[lang].databaseSize;
+ if(cache.readable.has(lang)){
+  const hit=cache.readable.get(lang) ?? null;
+  if(!hit || hit.expectedSize===expectedSize) return hit ? {file:hit.file,legacy:hit.legacy} : null;
+ }
+ const resolved=readablePackUncached(lang);
+ cache.readable.set(lang, resolved ? {...resolved, expectedSize} : null);
+ return resolved;
+}
 function preferredTagPack():TagPackLanguage|null {
- try{return tagPackLanguage(JSON.parse(readFileSync(selection(),"utf8")));}catch{return null;}
+ return currentPackCache().preferred;
 }
 export function activeTagPack():TagPackLanguage|null{
  const lang=preferredTagPack();
  return lang&&readablePack(lang)?lang:null;
 }
 export function multilingualTagStatus():TagPackStatus {
+ invalidatePackCache();
  const outdated:NonNullable<TagPackStatus["outdated"]>={};
  for(const lang of TAG_PACK_LANGUAGES){const version=readablePack(lang)?.legacy;if(version)outdated[lang]=version;}
  return {...(Object.keys(outdated).length?{outdated}:{}),active:activeTagPack(),installed:TAG_PACK_LANGUAGES.filter(installed),updatedAt:TAG_PACK_MANIFEST.updatedAt,preferred:preferredTagPack()};
@@ -119,7 +155,7 @@ export async function resumeTagPack(url:string, archive:string, size:number, sha
 async function selectInstalled(lang:TagPackLanguage){
  const tmp=selection()+"-"+randomUUID()+".tmp";
  try{await fs.writeFile(tmp,JSON.stringify(lang),{flag:"wx",mode:0o600});await fs.rename(tmp,selection());}
- finally{await fs.rm(tmp,{force:true});}
+ finally{invalidatePackCache();await fs.rm(tmp,{force:true});}
 }
 export async function installMultilingualTagPack(value:unknown, input:unknown):Promise<TagPackStatus>{
  const lang=tagPackLanguage(value);if(!lang||!["file","download","use"].includes(String(input)))throw Error("Invalid tag pack selection");
@@ -157,6 +193,7 @@ export async function installMultilingualTagPack(value:unknown, input:unknown):P
    // Release SQLite handles before replacing a downloaded pack on Windows.
    closeTagPackReader(destination);
    renameSync(dbTemp,destination);
+   invalidatePackCache();
    if(input==='download')await fs.rm(archive,{force:true}).catch(()=>{});
   }
   await selectInstalled(lang);

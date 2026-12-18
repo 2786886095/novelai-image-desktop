@@ -374,7 +374,6 @@ export default function V5ArtistWeightRepair({
   mode?: V5ArtistWeightRepairMode;
 }) {
   const language = useAppStore((state) => state.settings?.language ?? "zh-CN");
-  const params = useAppStore((state) => state.params);
   const applyParams = useAppStore((state) => state.applyParams);
   const refreshAccount = useAppStore((state) => state.refreshAccount);
   const refreshHistory = useAppStore((state) => state.refreshHistory);
@@ -424,12 +423,15 @@ export default function V5ArtistWeightRepair({
   const [rightDispersion, setRightDispersion] = useState<number>(DEFAULT_WEIGHT_DISTRIBUTION.rightDispersion);
   const [softBalance, setSoftBalance] = useState<number>(DEFAULT_WEIGHT_DISTRIBUTION.softBalance);
   const [candidateCount, setCandidateCount] = useState(10);
-  const [basePrompt, setBasePrompt] = useState(params.positivePrompt);
+  const [basePrompt, setBasePrompt] = useState(() => useAppStore.getState().params.positivePrompt);
   const [generationParams, setGenerationParams] = useState(() =>
-    normalizeDrawGenerationParams(params),
+    normalizeDrawGenerationParams(useAppStore.getState().params),
   );
   const [seedMode, setSeedMode] = useState<"fixed" | "random">("fixed");
-  const [seed, setSeed] = useState(params.seed > 0 ? params.seed : 246813579);
+  const [seed, setSeed] = useState(() => {
+    const initial = useAppStore.getState().params.seed;
+    return initial > 0 ? initial : 246813579;
+  });
   const [results, setResults] = useState<SharedArtistFavorite[]>([]);
   const [batchReady, setBatchReady] = useState(false);
   const [favorites, setFavorites] = useState(() =>
@@ -829,7 +831,7 @@ export default function V5ArtistWeightRepair({
   };
 
   const syncGenerationParams = () => {
-    setGenerationParams(normalizeDrawGenerationParams(params));
+    setGenerationParams(normalizeDrawGenerationParams(useAppStore.getState().params));
   };
 
   const resetGenerationParams = () => {

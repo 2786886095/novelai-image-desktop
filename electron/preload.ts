@@ -330,6 +330,8 @@ contextBridge.exposeInMainWorld("naiDesktop", {
   clearToken: () => ipcRenderer.invoke("nai:clearToken"),
   quoteAnlas: (request: AnlasQuoteRequest) =>
     ipcRenderer.invoke("nai:quoteAnlas", request),
+  releaseVibePins: (filter?: { ownerId?: string; runId?: string }) =>
+    ipcRenderer.invoke("nai:releaseVibePins", filter),
   generateCompatible: (request: CompatibleGenerationRequest) => ipcRenderer.invoke("images:generateCompatible", request),
   saveCompatibleImageSettings: (config: CompatibleImageSettings, apiKey: string, provider: "novelai" | "openai-images", expectedRevision: string) =>
     ipcRenderer.invoke("images:saveCompatibleSettings", config, apiKey, provider, expectedRevision),

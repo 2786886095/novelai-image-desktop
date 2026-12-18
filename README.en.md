@@ -18,8 +18,8 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Display V5 battery / allowance reported by relays & reverse proxies**: desktop and mobile now preserve `subscription.usage` returned by compatible relays (including percent-only or non-tier-3 dual-pool proxies) to render the V5 progress bar, detail dialog, and periodic refresh while never fabricating missing values and keeping relay billing safety (`hasActiveSubscription: false`) intact.
-- **Choose from history for Positive Prompt Preset reference images**: both desktop and mobile Positive Prompt Presets include a five-language "Choose from history" picker to attach generated history images directly.
+- **Instant Online Gallery source switching & faster loading**: desktop and mobile no longer block switching galleries while a slow source like Danbooru is loading; switching immediately aborts stale requests and restores per-source cached snapshots, paired with AITag priority queuing, generation-guarded cache invalidation, and mobile skeleton placeholders.
+- **Deep cross-platform stability, billing safety & performance hardening**: unified desktop WebP/EXIF-JPEG vibe encoding cache keys with owner-scoped pinning across desktop and mobile queues; hardened mobile corrupt-history quarantine/forensic preservation, off-thread isolate serialization/image processing, and full thumbnail/iOS epoch cache eviction; tightened MCP session/task safety boundaries and resolved numerous desktop & mobile UX issues.
 
 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

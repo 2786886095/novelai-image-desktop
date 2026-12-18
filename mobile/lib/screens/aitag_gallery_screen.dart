@@ -20,6 +20,7 @@ import '../images/png_metadata.dart';
 import '../services/aitag_service.dart';
 import '../services/aitag_error.dart';
 import '../services/online_gallery_download_location.dart';
+import '../services/online_gallery_service.dart';
 import '../state/app_state.dart';
 import 'metadata_inspector_screen.dart';
 
@@ -413,16 +414,45 @@ _Text _textFor(Object? value) {
 String _f(String value, String key, Object replacement) =>
     value.replaceAll('{$key}', '$replacement');
 
+class _AitagSessionSnapshot {
+  final AitagSearchResult result;
+  final String queryText;
+  final String promptText;
+  final String sort;
+  final String timeRange;
+  final String assetBaseUrl;
+  final List<int> availableYears;
+  final List<String> availableMonths;
+
+  const _AitagSessionSnapshot({
+    required this.result,
+    required this.queryText,
+    required this.promptText,
+    required this.sort,
+    required this.timeRange,
+    required this.assetBaseUrl,
+    required this.availableYears,
+    required this.availableMonths,
+  });
+}
+
+_AitagSessionSnapshot? _aitagSessionCache;
+
 class AitagGalleryScreen extends StatefulWidget {
   final VoidCallback? onBack;
   final AitagService? service;
   final ValueNotifier<int>? refreshSignal;
   final bool showAppBar;
+  final ValueChanged<String>? onQuickSwitchSource;
+  final List<({String id, String label})> fallbackSources;
   const AitagGalleryScreen({
     super.key,
     this.onBack,
-    this.service, this.refreshSignal,
+    this.service,
+    this.refreshSignal,
     this.showAppBar = true,
+    this.onQuickSwitchSource,
+    this.fallbackSources = const [],
   });
 
   @override
@@ -438,18 +468,69 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
       const AitagSearchResult(page: 1, total: 0, items: []);
   String sort = 'new';
   String timeRange = 'all';
+  String _committedQuery = '';
+  String _committedPrompt = '';
+  String _committedSort = 'new';
+  String _committedTimeRange = 'all';
   bool loading = true;
   bool failed = false;
   Object? loadError;
   bool configFailed = false;
   bool configLoading = false;
+  int _searchRevision = 0;
+  GalleryCancelToken? _activeSearchCancel;
 
   @override
   void initState() {
     super.initState();
     widget.refreshSignal?.addListener(_externalRefresh);
-    _loadConfig();
-    _search(1);
+    final cached = widget.service == null ? _aitagSessionCache : null;
+    if (cached != null) {
+      service.assetBaseUrl = cached.assetBaseUrl;
+      service.availableYears = cached.availableYears;
+      service.availableMonths = cached.availableMonths;
+      query.text = cached.queryText;
+      prompt.text = cached.promptText;
+      sort = cached.sort;
+      timeRange = cached.timeRange;
+      _committedQuery = cached.queryText;
+      _committedPrompt = cached.promptText;
+      _committedSort = cached.sort;
+      _committedTimeRange = cached.timeRange;
+      result = cached.result;
+      loading = false;
+      if (service.availableMonths.isEmpty) unawaited(_loadConfig());
+    } else {
+      _loadConfig();
+      _search(1);
+    }
+  }
+
+  void _cancelActiveSearch({bool abortTransport = true}) {
+    final active = _activeSearchCancel;
+    _activeSearchCancel = null;
+    active?.cancel();
+    if (abortTransport) service.cancelActiveSearch();
+  }
+
+  void _saveSessionSnapshot(
+    AitagSearchResult latest, {
+    required String queryText,
+    required String promptText,
+    required String sortValue,
+    required String timeRangeValue,
+  }) {
+    if (widget.service != null) return;
+    _aitagSessionCache = _AitagSessionSnapshot(
+      result: latest,
+      queryText: queryText,
+      promptText: promptText,
+      sort: sortValue,
+      timeRange: timeRangeValue,
+      assetBaseUrl: service.assetBaseUrl,
+      availableYears: List<int>.of(service.availableYears),
+      availableMonths: List<String>.of(service.availableMonths),
+    );
   }
 
   void _externalRefresh() => unawaited(_refresh());
@@ -461,8 +542,11 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
       widget.refreshSignal?.addListener(_externalRefresh);
     }
   }
+
   @override
   void dispose() {
+    _searchRevision++;
+    _cancelActiveSearch(abortTransport: true);
     widget.refreshSignal?.removeListener(_externalRefresh);
     query.dispose();
     prompt.dispose();
@@ -473,27 +557,57 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
 
   Future<void> _search(int page,
       {String? sortOverride, String? timeRangeOverride}) async {
+    _cancelActiveSearch(abortTransport: loading);
+    final cancelToken = GalleryCancelToken();
+    _activeSearchCancel = cancelToken;
+    final sequence = ++_searchRevision;
     setState(() {
       loading = true;
       failed = false;
     });
+    final submittedQuery = query.text;
+    final submittedPrompt = prompt.text;
+    final submittedSort = sortOverride ?? sort;
+    final submittedTimeRange = timeRangeOverride ?? timeRange;
     try {
-      final next = await service.search(
-          page: page,
-          query: query.text,
-          prompt: prompt.text,
-          sort: sortOverride ?? sort,
-          timeRange: timeRangeOverride ?? timeRange);
-      if (mounted) setState(() => result = next);
+      final next = await raceGalleryCancel(
+        service.search(
+            page: page,
+            query: submittedQuery,
+            prompt: submittedPrompt,
+            sort: submittedSort,
+            timeRange: submittedTimeRange),
+        cancelToken,
+      );
+      if (!mounted || sequence != _searchRevision) return;
+      _committedQuery = submittedQuery;
+      _committedPrompt = submittedPrompt;
+      _committedSort = submittedSort;
+      _committedTimeRange = submittedTimeRange;
+      setState(() => result = next);
+      _saveSessionSnapshot(
+        next,
+        queryText: submittedQuery,
+        promptText: submittedPrompt,
+        sortValue: submittedSort,
+        timeRangeValue: submittedTimeRange,
+      );
+    } on GalleryRequestCancelledException {
+      // Superseded by another search or filter switch.
     } catch (error) {
-      if (mounted) {
+      if (mounted && sequence == _searchRevision) {
         setState(() {
           failed = true;
           loadError = error;
         });
       }
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (identical(_activeSearchCancel, cancelToken)) {
+        _activeSearchCancel = null;
+      }
+      if (mounted && sequence == _searchRevision) {
+        setState(() => loading = false);
+      }
     }
   }
 
@@ -502,12 +616,24 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
     setState(() => configLoading = true);
     try {
       await service.loadConfig();
-      if (mounted) setState(() => configFailed = service.availableMonths.isEmpty);
+      if (mounted) {
+        setState(() => configFailed = service.availableMonths.isEmpty);
+        if (result.items.isNotEmpty) {
+          _saveSessionSnapshot(
+            result,
+            queryText: _committedQuery,
+            promptText: _committedPrompt,
+            sortValue: _committedSort,
+            timeRangeValue: _committedTimeRange,
+          );
+        }
+      }
     } catch (_) { if (mounted) setState(() => configFailed = true); }
     finally { if (mounted) setState(() => configLoading = false); }
   }
 
   Future<void> _refresh() async {
+    if (widget.service == null) _aitagSessionCache = null;
     service.clearDetailCache();
     // Optional CDN/filter configuration must not block a fresh result list.
     unawaited(_loadConfig());
@@ -571,7 +697,7 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
                 const GalleryFavoritesButton(),
                 IconButton(
                     tooltip: text.refresh,
-                    onPressed: loading ? null : _refresh,
+                    onPressed: _refresh,
                     icon: const Icon(Icons.refresh)),
                 IconButton(
                     tooltip: text.source,
@@ -623,22 +749,46 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
                           Text(text.subtitle,
                               style: Theme.of(context).textTheme.bodyMedium),
                           const SizedBox(height: 12),
-                          TextField(
-                              controller: query,
-                              textInputAction: TextInputAction.search,
-                              onSubmitted: (_) => _search(1),
-                              decoration: InputDecoration(
-                                  prefixIcon: const Icon(Icons.search),
-                                  hintText: text.query)),
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: query,
+                            builder: (_, val, __) => TextField(
+                                controller: query,
+                                textInputAction: TextInputAction.search,
+                                onSubmitted: (_) => _search(1),
+                                decoration: InputDecoration(
+                                    prefixIcon: const Icon(Icons.search),
+                                    suffixIcon: val.text.isEmpty
+                                        ? null
+                                        : IconButton(
+                                            icon: const Icon(Icons.clear),
+                                            onPressed: () {
+                                              query.clear();
+                                              _search(1);
+                                            },
+                                          ),
+                                    hintText: text.query)),
+                          ),
                           const SizedBox(height: 10),
-                          TextField(
-                              controller: prompt,
-                              textInputAction: TextInputAction.search,
-                              onSubmitted: (_) => _search(1),
-                              decoration: InputDecoration(
-                                  prefixIcon:
-                                      const Icon(Icons.auto_awesome_outlined),
-                                  hintText: text.prompt)),
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: prompt,
+                            builder: (_, val, __) => TextField(
+                                controller: prompt,
+                                textInputAction: TextInputAction.search,
+                                onSubmitted: (_) => _search(1),
+                                decoration: InputDecoration(
+                                    prefixIcon: const Icon(
+                                        Icons.auto_awesome_outlined),
+                                    suffixIcon: val.text.isEmpty
+                                        ? null
+                                        : IconButton(
+                                            icon: const Icon(Icons.clear),
+                                            onPressed: () {
+                                              prompt.clear();
+                                              _search(1);
+                                            },
+                                          ),
+                                    hintText: text.prompt)),
+                          ),
                           const SizedBox(height: 10),
                           Wrap(
                               spacing: 8,
@@ -657,24 +807,23 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
                                     selected: {
                                       sort
                                     },
-                                    onSelectionChanged: loading
-                                        ? null
-                                        : (value) {
-                                            final nextSort = value.first;
-                                            if (nextSort == 'monthly') unawaited(_loadConfig());
-                                            final nextTimeRange =
-                                                nextSort == 'monthly'
-                                                    ? 'current'
-                                                    : 'all';
-                                            setState(() {
-                                              sort = nextSort;
-                                              timeRange = nextTimeRange;
-                                            });
-                                            _search(1,
-                                                sortOverride: nextSort,
-                                                timeRangeOverride:
-                                                    nextTimeRange);
-                                          }),
+                                    onSelectionChanged: (value) {
+                                      final nextSort = value.first;
+                                      if (nextSort == 'monthly') {
+                                        unawaited(_loadConfig());
+                                      }
+                                      final nextTimeRange =
+                                          nextSort == 'monthly'
+                                              ? 'current'
+                                              : 'all';
+                                      setState(() {
+                                        sort = nextSort;
+                                        timeRange = nextTimeRange;
+                                      });
+                                      _search(1,
+                                          sortOverride: nextSort,
+                                          timeRangeOverride: nextTimeRange);
+                                    }),
                                 SizedBox(
                                   width: 240,
                                   child: StudioDropdownButtonFormField<String>(
@@ -693,19 +842,15 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
                                                       TextOverflow.ellipsis),
                                             ))
                                         .toList(),
-                                    onChanged: loading
-                                        ? null
-                                        : (value) {
-                                            if (value == null) return;
-                                            setState(() => timeRange = value);
-                                            _search(1,
-                                                timeRangeOverride: value);
-                                          },
+                                    onChanged: (value) {
+                                      if (value == null) return;
+                                      setState(() => timeRange = value);
+                                      _search(1, timeRangeOverride: value);
+                                    },
                                   ),
                                 ),
                                 FilledButton.icon(
-                                    onPressed:
-                                        loading ? null : () => _search(1),
+                                    onPressed: () => _search(1),
                                     icon: const Icon(Icons.search),
                                     label: Text(text.search)),
                                 Text(_f(text.total, 'count', result.total)),
@@ -713,32 +858,105 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
                         ]),
                   )),
                 )),
-                if (loading)
+                if (loading && result.items.isNotEmpty)
+                  const SliverToBoxAdapter(
+                      child: LinearProgressIndicator(minHeight: 2)),
+                if (loading && result.items.isEmpty)
                   SliverFillRemaining(
                       hasScrollBody: false,
                       child: Center(
-                          child:
-                              Column(mainAxisSize: MainAxisSize.min, children: [
-                        const CircularProgressIndicator(),
-                        const SizedBox(height: 12),
-                        Text(text.loading)
-                      ])))
-                else if (failed)
+                          child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const CircularProgressIndicator(),
+                                    const SizedBox(height: 12),
+                                    Text(text.loading),
+                                    if (widget.onQuickSwitchSource != null &&
+                                        widget.fallbackSources.isNotEmpty) ...[
+                                      const SizedBox(height: 16),
+                                      Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          alignment: WrapAlignment.center,
+                                          children: [
+                                            for (final candidate
+                                                in widget.fallbackSources)
+                                              ActionChip(
+                                                  avatar: const Icon(
+                                                      Icons.swap_horiz,
+                                                      size: 16),
+                                                  label: Text(candidate.label),
+                                                  onPressed: () =>
+                                                      widget.onQuickSwitchSource!(
+                                                          candidate.id)),
+                                          ]),
+                                    ],
+                                  ]))))
+                else if (failed && result.items.isEmpty)
                   SliverFillRemaining(
                       hasScrollBody: false,
                       child: Center(
-                          child:
-                              Column(mainAxisSize: MainAxisSize.min, children: [
-                        Text(formatAitagFailure(loadError, language)),
-                        const SizedBox(height: 12),
-                        OutlinedButton(
-                            onPressed: _refresh, child: Text(text.retry))
-                      ])))
-                else if (result.items.isEmpty)
+                          child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(formatAitagFailure(loadError, language),
+                                        textAlign: TextAlign.center),
+                                    const SizedBox(height: 12),
+                                    Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        alignment: WrapAlignment.center,
+                                        children: [
+                                          OutlinedButton(
+                                              onPressed: _refresh,
+                                              child: Text(text.retry)),
+                                          OutlinedButton.icon(
+                                              onPressed: () => launchUrl(
+                                                  Uri.parse(aitagSiteUrl),
+                                                  mode: LaunchMode
+                                                      .externalApplication),
+                                              icon:
+                                                  const Icon(Icons.open_in_new),
+                                              label: Text(text.source)),
+                                        ]),
+                                    if (widget.onQuickSwitchSource != null &&
+                                        widget.fallbackSources.isNotEmpty) ...[
+                                      const SizedBox(height: 16),
+                                      Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          alignment: WrapAlignment.center,
+                                          children: [
+                                            for (final candidate
+                                                in widget.fallbackSources)
+                                              ActionChip(
+                                                  avatar: const Icon(
+                                                      Icons.swap_horiz,
+                                                      size: 16),
+                                                  label: Text(candidate.label),
+                                                  onPressed: () =>
+                                                      widget.onQuickSwitchSource!(
+                                                          candidate.id)),
+                                          ]),
+                                    ],
+                                  ]))))
+                else if (!loading && result.items.isEmpty)
                   SliverFillRemaining(
                       hasScrollBody: false,
                       child: Center(child: Text(text.empty)))
-                else
+                else ...[
+                  if (failed)
+                    SliverToBoxAdapter(
+                        child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                            child: Text(formatAitagFailure(loadError, language),
+                                style: TextStyle(
+                                    color:
+                                        Theme.of(context).colorScheme.error)))),
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.all(16),
@@ -746,6 +964,7 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
                         columnCount: columns,
                         itemCount: result.items.length,
                         itemBuilder: (context, index) => _WorkCard(
+                            key: ValueKey('aitag-work-${result.items[index].id}'),
                             work: result.items[index],
                             service: service,
                             text: text,
@@ -758,6 +977,7 @@ class _AitagGalleryScreenState extends State<AitagGalleryScreen> {
                       ),
                     ),
                   ),
+                ],
                 if (!loading && !failed && result.items.isNotEmpty)
                   SliverToBoxAdapter(
                       child: SafeArea(
@@ -928,22 +1148,45 @@ GalleryFavorite _aitagFavorite(
                 {'url': service.imageUrl(i), 'thumb': service.imageUrl(i)})
             .toList());
 
-class _WorkCard extends StatelessWidget {
+class _WorkCard extends StatefulWidget {
   final AitagWork work;
   final AitagService service;
   final _Text text;
   final VoidCallback onTap;
   const _WorkCard(
-      {required this.work,
+      {super.key,
+      required this.work,
       required this.service,
       required this.text,
       required this.onTap});
 
   @override
-  Widget build(BuildContext context) => Card(
+  State<_WorkCard> createState() => _WorkCardState();
+}
+
+class _WorkCardState extends State<_WorkCard> {
+  late Future<AitagWorkDetail> _detailFuture =
+      widget.service.work(widget.work.id);
+
+  @override
+  void didUpdateWidget(covariant _WorkCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.work.id != widget.work.id ||
+        oldWidget.service != widget.service) {
+      _detailFuture = widget.service.work(widget.work.id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final work = widget.work;
+    final service = widget.service;
+    final text = widget.text;
+    return RepaintBoundary(
+      child: Card(
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-            onTap: onTap,
+            onTap: widget.onTap,
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -952,9 +1195,9 @@ class _WorkCard extends StatelessWidget {
                       child: GalleryFavoriteButton(
                           item: _aitagFavorite(work, service, []),
                           prepare: () async => _aitagFavorite(work, service,
-                              (await service.work(work.id)).images))),
+                              (await service.workPriority(work.id)).images))),
                   FutureBuilder<AitagWorkDetail>(
-                      future: service.work(work.id),
+                      future: _detailFuture,
                       builder: (context, snapshot) {
                         final image = snapshot.data?.images.firstOrNull;
                         final url =
@@ -1016,7 +1259,9 @@ class _WorkCard extends StatelessWidget {
                             ]),
                           ])),
                 ])),
-      );
+      ),
+    );
+  }
 }
 
 class _AitagDetailScreen extends StatefulWidget {
@@ -1033,7 +1278,7 @@ class _AitagDetailScreenState extends State<_AitagDetailScreen> {
   int selected = 0;
   bool downloading = false;
   late final Future<AitagWorkDetail> detail =
-      widget.service.work(widget.workId);
+      widget.service.workPriority(widget.workId);
 
   Future<void> _copy(String value) async {
     await Clipboard.setData(ClipboardData(text: value));

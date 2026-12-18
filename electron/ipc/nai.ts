@@ -128,7 +128,7 @@ import {configuredMcpTagTools} from "../../src/mcp-tools";
 import { searchDanbooru } from "./danbooru-tags";
 import { logError, logInfo } from "./logger";
 import { zhForTag } from "../../src/prompt-data";
-import { proxyConfig, proxyConfigForUrl, refreshSystemProxy } from "./proxy";
+import { proxyConfig, proxyConfigForUrl } from "./proxy";
 import { injectDshImageAiSystemPrompt } from "./dsh-reverse-convert";
 import { selectedImageTaskPromptPreset } from "../../src/tavern/image-task-preset";
 import {
@@ -852,7 +852,119 @@ export function buildPayload(
  * encoding, so we cache by their hash to avoid re-encoding (and re-charging) the
  * same reference for every panel in a comic batch.
  */
-const vibeEncodeCache = new Map<string, string>();
+const MAX_VIBE_ENCODE_CACHE = 64;
+const MAX_PINNED_VIBE_ENCODE_CACHE = 512;
+const vibeEncodeCache = new Map<string, { encoded: string; canonicalKey: string }>();
+const vibeEncodeInFlight = new Map<string, Promise<string>>();
+// Owner-scoped Vibe cache pins tied strictly to queued job / run lifetimes
+// (no arbitrary wall-clock expiry so paused or long queues stay protected until
+// explicitly released via releaseVibePins).
+const pinnedVibesByOwner = new Map<
+  string,
+  { keys: Set<string>; runId?: string; senderId?: number }
+>();
+
+function pinVibeKeysForOwner(
+  ownerId: string,
+  canonicalKeys: Iterable<string>,
+  runId?: string,
+  senderId?: number,
+): void {
+  const keySet = new Set<string>();
+  for (const k of canonicalKeys) {
+    if (k) keySet.add(k);
+  }
+  if (keySet.size === 0) return;
+  const existing = pinnedVibesByOwner.get(ownerId);
+  if (existing) {
+    for (const k of keySet) existing.keys.add(k);
+    if (runId) existing.runId = runId;
+    if (senderId !== undefined) existing.senderId = senderId;
+    return;
+  }
+  while (pinnedVibesByOwner.size >= MAX_PINNED_VIBE_ENCODE_CACHE) {
+    const oldest = pinnedVibesByOwner.keys().next().value;
+    if (oldest === undefined) break;
+    pinnedVibesByOwner.delete(oldest);
+  }
+  pinnedVibesByOwner.set(ownerId, { keys: keySet, runId, senderId });
+}
+
+export function releaseVibePins(filter?: {
+  ownerId?: string;
+  runId?: string;
+  senderId?: number;
+}): void {
+  if (!filter) {
+    pinnedVibesByOwner.clear();
+    return;
+  }
+  if (filter.ownerId) {
+    pinnedVibesByOwner.delete(filter.ownerId);
+  }
+  if (filter.runId) {
+    for (const [ownerId, entry] of pinnedVibesByOwner) {
+      if (entry.runId === filter.runId || ownerId === filter.runId) {
+        pinnedVibesByOwner.delete(ownerId);
+      }
+    }
+  }
+  if (filter.senderId !== undefined) {
+    for (const [ownerId, entry] of pinnedVibesByOwner) {
+      if (entry.senderId === filter.senderId) {
+        pinnedVibesByOwner.delete(ownerId);
+      }
+    }
+  }
+}
+
+function isVibeKeyPinned(canonicalKey: string): boolean {
+  for (const [ownerId, entry] of pinnedVibesByOwner) {
+    if (entry.keys.size === 0) {
+      pinnedVibesByOwner.delete(ownerId);
+      continue;
+    }
+    if (entry.keys.has(canonicalKey)) return true;
+  }
+  return false;
+}
+
+function cacheVibeEncoding(key: string, encoded: string, canonicalKey = key): void {
+  vibeEncodeCache.delete(key);
+  while (vibeEncodeCache.size >= MAX_VIBE_ENCODE_CACHE) {
+    let victim: string | undefined;
+    for (const [candidateKey, entry] of vibeEncodeCache) {
+      if (!isVibeKeyPinned(entry.canonicalKey)) {
+        victim = candidateKey;
+        break;
+      }
+    }
+    if (victim === undefined) {
+      if (vibeEncodeCache.size < MAX_PINNED_VIBE_ENCODE_CACHE) break;
+      victim = vibeEncodeCache.keys().next().value;
+    }
+    if (victim === undefined) break;
+    vibeEncodeCache.delete(victim);
+  }
+  vibeEncodeCache.set(key, { encoded, canonicalKey });
+}
+
+export function __vibeCacheHelpersForTests() {
+  return {
+    cacheVibeEncoding,
+    pinVibeKeysForOwner,
+    releaseVibePins,
+    isVibeKeyPinned,
+    pinnedOwnerCount: () => pinnedVibesByOwner.size,
+    has: (key: string) => vibeEncodeCache.has(key),
+    size: () => vibeEncodeCache.size,
+    clear: () => {
+      vibeEncodeCache.clear();
+      vibeEncodeInFlight.clear();
+      pinnedVibesByOwner.clear();
+    },
+  };
+}
 
 function clamp01(value: number, fallback = 0): number {
   if (!Number.isFinite(value)) return fallback;
@@ -945,22 +1057,72 @@ function vibeCacheKey(
 // How many of the request's vibe references are already encoded+cached this
 // session (so they incur NO further encode charge). Used to make the pre-run
 // quote accurate — re-generating with the same references won't re-encode.
+function currentStationVibePrefix(): string {
+  try {
+    const token = getToken();
+    const settings = getSettings();
+    const imageBaseUrl = tokenSafeBaseUrl(settings.imageBaseUrl, "https://image.novelai.net");
+    if (token && isLangbaiRelay(currentNaiAccount(), imageBaseUrl)) {
+      return stationVibeScope(token);
+    }
+  } catch {
+    // Settings/account may not be initialized in isolated unit tests.
+  }
+  return "";
+}
+
 export function countCachedVibes(
   extras: GenerateExtras | undefined,
   params: GenerateParams | undefined,
 ): number {
   if (!extras?.vibeImages?.length || !params) return 0;
+  const stationPrefix = currentStationVibePrefix();
   let cached = 0;
   for (const vibe of extras.vibeImages) {
     if (matchingVibeEncoding(vibe, params.model)) { cached += 1; continue; }
-    const key = vibeCacheKey(
+    const canonicalKey = vibeCacheKey(
       stripBase64Prefix(vibe.base64),
       params.model,
       vibe.infoExtracted,
     );
-    if (vibeEncodeCache.has(key)) cached += 1;
+    if (vibeEncodeCache.has(stationPrefix + canonicalKey)) cached += 1;
   }
   return cached;
+}
+
+// Counts vibes that are GUARANTEED not to incur a new /ai/encode-vibe charge:
+// pre-encoded imports, entries ALREADY present in vibeEncodeCache right now, or
+// duplicates of an earlier vibe inside the same request (deduplicated by
+// vibeEncodeInFlight). Unencoded pending pins from other/paused jobs are NEVER
+// speculatively discounted so removing/failing an earlier job or running an
+// independent MCP budget check can never under-quote actual encode cost.
+function countCoveredVibes(
+  extras: GenerateExtras | undefined,
+  params: GenerateParams | undefined,
+): number {
+  if (!extras?.vibeImages?.length || !params) return 0;
+  const stationPrefix = currentStationVibePrefix();
+  const seenInRequest = new Set<string>();
+  let covered = 0;
+  for (const vibe of extras.vibeImages) {
+    if (matchingVibeEncoding(vibe, params.model)) {
+      covered += 1;
+      continue;
+    }
+    const canonicalKey = vibeCacheKey(
+      stripBase64Prefix(vibe.base64),
+      params.model,
+      vibe.infoExtracted,
+    );
+    if (
+      vibeEncodeCache.has(stationPrefix + canonicalKey) ||
+      seenInRequest.has(canonicalKey)
+    ) {
+      covered += 1;
+    }
+    seenInRequest.add(canonicalKey);
+  }
+  return covered;
 }
 
 /**
@@ -993,9 +1155,16 @@ export async function prepareExtras(
     throw new Error("精准参考不能与氛围迁移同时使用，请移除其中一种参考。");
   }
   // Validate the entire bundle before image decoding or any paid encoding call.
+  // Capture the ORIGINAL raw base64 BEFORE processableImage() converts WebP or
+  // EXIF-rotated JPEG to PNG so quoteAnlasCost, countCachedVibes, pinVibeKeysForOwner,
+  // and prepareExtras ALWAYS compute the exact same canonical cache key!
+  const originalVibeRawBase64s: string[] = [];
   if (extras.vibeImages?.length) {
     if (!supportsNAIVibeTransfer(params.model)) throw new Error("Vibe Transfer requires V4/V4.5 or V3, not V5.");
-    for (const ref of extras.vibeImages) validateVibeModel(ref, params.model);
+    for (const ref of extras.vibeImages) {
+      validateVibeModel(ref, params.model);
+      originalVibeRawBase64s.push(stripBase64Prefix(ref.base64));
+    }
     extras = {...extras, vibeImages: await Promise.all(extras.vibeImages.map(async ref => matchingVibeEncoding(ref, params.model) ? ref : ({...ref, base64:(await processableImage(Buffer.from(stripBase64Prefix(ref.base64), "base64"))).toString("base64")})))};
   }
 
@@ -1037,32 +1206,50 @@ export async function prepareExtras(
   const station=needsEncoding && isLangbaiRelay(currentNaiAccount(),imageBaseUrl);
   const sharedGateway = needsEncoding && currentNaiAccount()?.method === "relay" &&
     new URL(imageBaseUrl).origin === "https://nai.pkppkq.bond";
-  const prepareOne=async (vibe: NonNullable<GenerateExtras['vibeImages']>[number]) => {
+  const prepareOne=async (vibe: NonNullable<GenerateExtras['vibeImages']>[number], index: number) => {
       const imported = matchingVibeEncoding(vibe, params.model);
       if (imported) return {...vibe, base64: imported};
-      const rawBase64 = stripBase64Prefix(vibe.base64);
+      const processedBase64 = stripBase64Prefix(vibe.base64);
+      const canonicalRawBase64 = originalVibeRawBase64s[index] ?? processedBase64;
       if(station&&!token)throw Error("本站参考图编码需要先设置本站账号密钥");
-      const cacheKey = (station ? stationVibeScope(token!) : '')+vibeCacheKey(
-        rawBase64,
+      const canonicalKey = vibeCacheKey(
+        canonicalRawBase64,
         params.model,
         vibe.infoExtracted,
       );
+      const cacheKey = (station ? stationVibeScope(token!) : '') + canonicalKey;
       const cached = vibeEncodeCache.get(cacheKey);
-      if (cached) return { ...vibe, base64: cached };
-      if(station){
-        const base64=await encodeStationVibe({image:rawBase64,model:params.model,information_extracted:vibe.infoExtracted},token!,signal,beforeSubmit);
-        vibeEncodeCache.set(cacheKey,base64);
-        return {...vibe,base64};
+      if (cached) {
+        cacheVibeEncoding(cacheKey, cached.encoded, canonicalKey);
+        return { ...vibe, base64: cached.encoded };
       }
-      try {
-        const url = `${imageBaseUrl}/ai/encode-vibe`;
-        const submit = async () => {
+      // Deduplicate identical raw Vibe encodes within parallel Promise.all calls
+      // so the same unencoded image is never submitted twice to paid /ai/encode-vibe.
+      const existingInFlight = vibeEncodeInFlight.get(cacheKey);
+      if (existingInFlight) {
+        const shared = await existingInFlight;
+        return { ...vibe, base64: shared };
+      }
+      const encodePromise = (async (): Promise<string> => {
+        if (station) {
+          const base64 = await encodeStationVibe(
+            { image: processedBase64, model: params.model, information_extracted: vibe.infoExtracted },
+            token!,
+            signal,
+            beforeSubmit,
+          );
+          cacheVibeEncoding(cacheKey, base64, canonicalKey);
+          return base64;
+        }
+        try {
+          const url = `${imageBaseUrl}/ai/encode-vibe`;
+          const submit = async () => {
             const transport = sharedGateway ? await proxyConfigForUrl("nai", url, settings!) : proxyConfig("nai");
             await checkNativeSubmission(signal, beforeSubmit);
             return axios.post(
               url,
               {
-                image: rawBase64,
+                image: processedBase64,
                 information_extracted: vibe.infoExtracted,
                 model: params.model,
               },
@@ -1076,38 +1263,48 @@ export async function prepareExtras(
                 signal,
                 ...transport,
                 maxRedirects: 0,
-                ...(sharedGateway ? {maxContentLength: 32 * 1024 * 1024} : {}),
+                ...(sharedGateway ? { maxContentLength: 32 * 1024 * 1024 } : {}),
               },
             );
-        };
-        const res = sharedGateway ? await submit() : await requestWithRetry(submit, {retries: 2, signal, retryStatuses: [429]});
-        if (sharedGateway) {
-          const mime = String(res.headers?.["content-type"] ?? "").split(";")[0].trim().toLowerCase();
-          const bytes = Buffer.from(res.data ?? []);
-          if (res.status !== 200 || !["application/binary","application/octet-stream"].includes(mime) || !bytes.length ||
-              /^\s*(?:<!doctype|<html|<\?xml|\{\s*"|\[\s*\{)/i.test(bytes.subarray(0,128).toString("utf8")))
-            throw Error("中转站未返回有效的氛围编码。");
-        }
-        const encodedBase64 = Buffer.from(res.data).toString("base64");
-        vibeEncodeCache.set(cacheKey, encodedBase64);
-        return { ...vibe, base64: encodedBase64 };
-      } catch (error: any) {
-        if (signal?.aborted) throw error;
-        const detail = responseErrorText(error) || "未知错误";
-        if (sharedGateway && (error?.code === "ECONNABORTED" || error?.code === "ETIMEDOUT" || error?.code === "ECONNRESET" || Number(error?.response?.status) >= 500)) {
+          };
+          const res = sharedGateway ? await submit() : await requestWithRetry(submit, { retries: 2, signal, retryStatuses: [429] });
+          if (sharedGateway) {
+            const mime = String(res.headers?.["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+            const bytes = Buffer.from(res.data ?? []);
+            if (res.status !== 200 || !["application/binary", "application/octet-stream"].includes(mime) || !bytes.length ||
+                /^\s*(?:<!doctype|<html|<\?xml|\{\s*"|\[\s*\{)/i.test(bytes.subarray(0, 128).toString("utf8")))
+              throw Error("中转站未返回有效的氛围编码。");
+          }
+          const encodedBase64 = Buffer.from(res.data).toString("base64");
+          cacheVibeEncoding(cacheKey, encodedBase64, canonicalKey);
+          return encodedBase64;
+        } catch (error: any) {
+          if (signal?.aborted) throw error;
+          const detail = responseErrorText(error) || "未知错误";
+          if (sharedGateway && (error?.code === "ECONNABORTED" || error?.code === "ETIMEDOUT" || error?.code === "ECONNRESET" || Number(error?.response?.status) >= 500)) {
+            logError("[vibe] encode-vibe failed", detail);
+            throw Error("氛围参考编码未收到确认（encode-vibe）。本次未继续生图、未自动重发；请先在拼车站查看任务和扣点记录。");
+          }
           logError("[vibe] encode-vibe failed", detail);
-          throw Error("氛围参考编码未收到确认（encode-vibe）。本次未继续生图、未自动重发；请先在拼车站查看任务和扣点记录。");
+          // Abort rather than send raw bytes — a failed encode cannot produce a
+          // correct vibe-transfer result, so surface it instead of charging for
+          // a wrong (or reference-less) image.
+          throw new Error(`参考图编码失败（encode-vibe）：${detail}`);
         }
-        logError("[vibe] encode-vibe failed", detail);
-        // Abort rather than send raw bytes — a failed encode cannot produce a
-        // correct vibe-transfer result, so surface it instead of charging for
-        // a wrong (or reference-less) image.
-        throw new Error(`参考图编码失败（encode-vibe）：${detail}`);
+      })();
+      vibeEncodeInFlight.set(cacheKey, encodePromise);
+      try {
+        const encodedBase64 = await encodePromise;
+        return { ...vibe, base64: encodedBase64 };
+      } finally {
+        if (vibeEncodeInFlight.get(cacheKey) === encodePromise) {
+          vibeEncodeInFlight.delete(cacheKey);
+        }
       }
     };
   const encoded=[];
-  if(station){for(const vibe of extras.vibeImages)encoded.push(await prepareOne(vibe));}
-  else encoded.push(...await Promise.all(extras.vibeImages.map(prepareOne)));
+  if(station){for(let i=0;i<extras.vibeImages.length;i++)encoded.push(await prepareOne(extras.vibeImages[i],i));}
+  else encoded.push(...await Promise.all(extras.vibeImages.map((vibe,i)=>prepareOne(vibe,i))));
   return { ...extras, vibeImages: encoded, preciseReferences };
 }
 
@@ -1674,6 +1871,7 @@ async function stationPrice(request: AnlasQuoteRequest, token: string, accountId
 export async function quoteAnlasCost(
   request: AnlasQuoteRequest,
   purpose: "display" | "legacy-anlas-budget" = "display",
+  senderId?: number,
 ): Promise<AnlasQuoteResult> {
   const boundAccount = currentNaiAccount();
   if(boundAccount?.relayProtocol==='openai-images')return {ok:false,source:'unavailable',message:'OpenAI 兼容接口没有 Anlas 报价；费用以服务商记录为准。'};
@@ -1714,6 +1912,35 @@ export async function quoteAnlasCost(
     }
   }
 
+  // Bind covered-vibe fee deduction strictly to real main-process cache/pin
+  // state (plus same-request duplicate dedupe) — never blindly discount an
+  // evicted vibe based solely on a stale renderer hint!
+  const pinOwnerId = request.queueJobId || request.runId;
+  const alreadyEncodedVibes = Math.min(
+    request.extras?.vibeImages?.length ?? 0,
+    countCoveredVibes(request.extras, request.params),
+  );
+  // Pin raw vibe keys for ANY real run/queued-job owner (even on first cache
+  // miss where alreadyEncodedVibes === 0!) so once encoded they stay protected
+  // for the entire run and late-appended jobs using the same vibe never trigger
+  // unexpected re-encoding or fee under-quotes. Anonymous display-only quotes
+  // (no queueJobId/runId) NEVER create pins.
+  if (
+    pinOwnerId &&
+    (request.feature === "generate" || request.feature === "i2i") &&
+    request.params &&
+    request.extras?.vibeImages?.length
+  ) {
+    const keys: string[] = [];
+    for (const vibe of request.extras.vibeImages) {
+      if (matchingVibeEncoding(vibe, request.params.model)) continue;
+      keys.push(
+        vibeCacheKey(stripBase64Prefix(vibe.base64), request.params.model, vibe.infoExtracted),
+      );
+    }
+    pinVibeKeysForOwner(pinOwnerId, keys, request.runId, senderId);
+  }
+
   const quoteInput = {
     feature: request.feature,
     params: request.params,
@@ -1728,13 +1955,7 @@ export async function quoteAnlasCost(
     // Encoded = already in the session cache, OR already covered by an earlier
     // queued job / the active run (the renderer's hint). Take the larger of the
     // two (they refer to the same references) and cap at the vibe count.
-    alreadyEncodedVibes: Math.min(
-      request.extras?.vibeImages?.length ?? 0,
-      Math.max(
-        countCachedVibes(request.extras, request.params),
-        request.alreadyQueuedVibes ?? 0,
-      ),
-    ),
+    alreadyEncodedVibes,
   };
   const paidReferenceAccount: AccountSummary = {
     hasToken: account.hasToken, accountId: account.accountId,
@@ -3338,11 +3559,17 @@ export async function listAiModels(
       models,
     };
   } catch (error: any) {
-    const msg =
+    const rawMsg =
       error?.response?.data?.error?.message ??
       error?.response?.data?.message ??
       error?.message ??
       "未知错误";
+    const msg = redactAiCredentials(String(rawMsg), [
+      apiKey,
+      settings.visionApiKey,
+      settings.convertApiKey,
+      settings.translateAiApiKey,
+    ]);
     return { ok: false, message: `模型检测失败：${msg}`, models: [] };
   }
 }
@@ -3545,9 +3772,12 @@ export async function testTagServer(
             tags: [],
           };
     } catch (error: any) {
+      const msg = redactAiCredentials(String(error?.message ?? "未知错误"), [
+        settings.tagServerApiKey,
+      ]);
       return {
         ok: false,
-        message: `MCP 连接失败：${error?.message ?? "未知错误"}`,
+        message: `MCP 连接失败：${msg}`,
         tags: [],
       };
     }
@@ -3750,7 +3980,17 @@ async function reversePromptImageCore(
 
 const CJK_RE = /[一-鿿぀-ゟ゠-ヿ]/;
 // English-tag -> Chinese gloss cache, so we only translate a given tag once.
+const MAX_TAG_ZH_CACHE = 4_000;
 const tagZhCache = new Map<string, string>();
+function cacheTagZh(key: string, zh: string): void {
+  tagZhCache.delete(key);
+  while (tagZhCache.size >= MAX_TAG_ZH_CACHE) {
+    const oldest = tagZhCache.keys().next().value;
+    if (oldest === undefined) break;
+    tagZhCache.delete(oldest);
+  }
+  tagZhCache.set(key, zh);
+}
 
 /**
  * Make sure every tag carries a Chinese gloss in `description`. Resolution
@@ -3793,7 +4033,7 @@ async function enrichTagsWithChinese(
         if (lines.length === todo.length) {
           todo.forEach((tag, i) => {
             const zh = lines[i];
-            if (zh && CJK_RE.test(zh)) tagZhCache.set(tag.toLowerCase(), zh);
+            if (zh && CJK_RE.test(zh)) cacheTagZh(tag.toLowerCase(), zh);
           });
         }
       }
@@ -5751,9 +5991,6 @@ export async function translateText(
   if (!trimmed) return { ok: false, error: "没有可翻译的内容。" };
   sourceLanguage = normalizeTranslationSource(sourceLanguage);
   const settings = getSettings();
-  if (settings.proxyMode === "auto" && typeof refreshSystemProxy === "function") {
-    await refreshSystemProxy().catch(() => undefined);
-  }
   target = resolveTranslationTarget(target ?? settings.translateTargetLanguage, settings.language);
   if (settings.translateProvider === "baidu") {
     return baiduTranslate(
@@ -5941,10 +6178,13 @@ async function baiduTranslate(
     const detected = normalizeTranslationSource(sourceLanguage === "auto" ? res.data?.from : sourceLanguage);
     return { ok: true, text: out, ...(detected !== "auto" ? { sourceLanguage: detected } : {}) };
   } catch (error: any) {
+    const safeMsg = error?.message
+      ? redactAiCredentials(String(error.message), [appid, secret])
+      : "";
     return {
       ok: false,
-      error: error?.message
-        ? `百度翻译失败：${error.message}`
+      error: safeMsg
+        ? `百度翻译失败：${safeMsg}`
         : "百度翻译失败，请检查网络。",
     };
   }

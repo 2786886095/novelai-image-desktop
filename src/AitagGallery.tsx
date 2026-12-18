@@ -8,6 +8,7 @@ import {tagsGalleryOptions,tagsGalleryUi,tagsSampleModel} from "./tags-gallery";
 import {PreviewImageViewer} from './components/PreviewImageViewer';
 import {Icon} from './components/icons';
 import { formatAitagFailure } from "./aitag-error";
+import { compactRemoteErrorText } from "./error-message";
 import { galleryDownloadFeedback } from "./gallery-download";
 import {NAX_ATTRIBUTION,NAX_COLLECTIONS,NAX_MODELS,NAX_PAGE_COPY,NAX_NATIVE_COPY,NAX_TAG_COPY,naxExperimentCopy,type NaxAlbumPage,type NaxImage} from "./nax-gallery";
 import quickTagLabels from "../shared/quicktag-ui.json";
@@ -368,7 +369,31 @@ const gallerySession = {
   selected: null as AitagWorkDetail | null,
   selectedImage: 0,
 };
+const MAX_GALLERY_DETAIL_CACHE = 200;
 const galleryDetailCache = new Map<number, Promise<AitagWorkDetail>>();
+const artistRankingSession = {
+  loaded: false,
+  artists: [] as ArtistTagRecord[],
+  artistTotal: 0,
+  query: "",
+  page: 1,
+  pageSize: DEFAULT_GALLERY_PAGE_SIZE,
+  updatedAt: 0,
+};
+type ExternalGallerySourceId = Exclude<OnlineGallerySourceId, "aitag" | "artist-ranking" | "nax">;
+type ExternalGallerySessionSnapshot = {
+  result: OnlineGalleryPage;
+  queryValue: string;
+  safeOnly: boolean;
+  collectionId: string;
+  categoryPath: string[];
+  collectionType: string;
+  searchAll: boolean;
+  collectionTitle: string;
+  tagsSort: string;
+  pageSize: number;
+};
+const externalGallerySession = new Map<ExternalGallerySourceId, ExternalGallerySessionSnapshot>();
 
 function interpolate(value: string, key: string, replacement: string | number) {
   return value.replace(`{${key}}`, String(replacement));
@@ -522,11 +547,11 @@ function ArtistRankingGallery({
   text: GalleryText;
 }) {
   const pageRef = useRef<HTMLElement>(null);
-  const [artists, setArtists] = useState<ArtistTagRecord[]>([]);
-  const [artistTotal, setArtistTotal] = useState(0);
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(loadGalleryPageSize);
+  const [artists, setArtists] = useState<ArtistTagRecord[]>(() => artistRankingSession.artists);
+  const [artistTotal, setArtistTotal] = useState(() => artistRankingSession.artistTotal);
+  const [query, setQuery] = useState(() => artistRankingSession.query);
+  const [page, setPage] = useState(() => artistRankingSession.page);
+  const [pageSize, setPageSize] = useState(() => artistRankingSession.loaded ? artistRankingSession.pageSize : loadGalleryPageSize());
   const [pendingRankingPage, setPendingRankingPage] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [previews, setPreviews] = useState<Record<number, ArtistStylePreviewResult | null>>({});
@@ -540,9 +565,9 @@ function ArtistRankingGallery({
     index: number;
   } | null>(null);
   const [previewDownloadBusy, setPreviewDownloadBusy] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!artistRankingSession.loaded);
   const [error, setError] = useState("");
-  const [updatedAt, setUpdatedAt] = useState(0);
+  const [updatedAt, setUpdatedAt] = useState(() => artistRankingSession.updatedAt);
   const rankingRequest = useRef(0);
   const rankingQueryReady = useRef(false);
 
@@ -552,14 +577,17 @@ function ArtistRankingGallery({
     const items = all ? previewLightbox.items : [current];
     setPreviewDownloadBusy(true);
     try {
-      await window.naiDesktop.downloadOnlineGalleryImages({
+      const download = await window.naiDesktop.downloadOnlineGalleryImages({
         source: "artist-ranking",
         itemId: previewLightbox.artist,
         title: previewLightbox.artist,
         images: items.map((item, index) => ({ id: item.tag || String(index + 1), url: item.imageUrl })),
       });
-    } catch {
-      // The lightbox remains open so the user can retry or use the source page.
+      if (!download.cancelled && !download.ok) {
+        useAppStore.getState().setToast(compactRemoteErrorText(download.message));
+      }
+    } catch (reason) {
+      useAppStore.getState().setToast(compactRemoteErrorText(reason));
     } finally {
       setPreviewDownloadBusy(false);
     }
@@ -582,6 +610,15 @@ function ArtistRankingGallery({
       setPage(snapshot.page);
       setPageSize(snapshot.pageSize);
       setUpdatedAt(snapshot.savedAt);
+      Object.assign(artistRankingSession, {
+        loaded: true,
+        artists: snapshot.items,
+        artistTotal: snapshot.total,
+        query: targetQuery,
+        page: snapshot.page,
+        pageSize: snapshot.pageSize,
+        updatedAt: snapshot.savedAt,
+      });
     } catch (reason) {
       if (request !== rankingRequest.current) return;
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -590,7 +627,9 @@ function ArtistRankingGallery({
     }
   }, [pageSize, query]);
 
-  useEffect(() => { void load(false, 1, pageSize, ""); /* initial ranking */ }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!artistRankingSession.loaded) void load(false, 1, pageSize, ""); /* initial ranking */
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!rankingQueryReady.current) {
       rankingQueryReady.current = true;
@@ -710,7 +749,7 @@ function ArtistRankingGallery({
         </div>
         <div className="aitag-header-actions">
           <span className="artist-ranking-updated">{text.updated}: {updatedAt ? new Date(updatedAt).toLocaleString() : text.neverUpdated}</span>
-          <button type="button" className="btn secondary" disabled={loading} onClick={() => void load(true, page, pageSize, query)}>{text.manualUpdate}</button>
+          <button type="button" className="btn secondary" onClick={() => void load(true, page, pageSize, query)}>{text.manualUpdate}</button>
           <button type="button" className="btn secondary" onClick={() => void window.naiDesktop.openExternal("https://danbooru.donmai.us/posts")}>{text.openDanbooru}</button>
         </div>
       </header>
@@ -719,8 +758,27 @@ function ArtistRankingGallery({
         <SelectMenu className="gallery-page-size-picker" value={String(pageSize)} ariaLabel={text.itemsPerPage} label={text.itemsPerPage} options={GALLERY_PAGE_SIZE_OPTIONS.map((item) => ({ value: String(item), label: formatText(text.artistPageSize, { count: item }) }))} onChange={(next) => { const size = Number(next); setPageSize(size); void load(false, 1, size, query); }} />
         <span>{formatText(text.artistCount, { count: artistTotal.toLocaleString() })}</span>
       </section>
-      {loading && artists.length === 0 ? <div className="aitag-state">{text.loadingArtists}</div> : null}
-      {error ? <div className="aitag-state error"><span>{error}</span><button type="button" className="btn secondary" onClick={() => void load(false, page, pageSize, query)}>{text.retry}</button></div> : null}
+      {loading && artists.length === 0 ? <div className="aitag-state">
+        <span>{text.loadingArtists}</span>
+        <div className="online-gallery-error-actions">
+          {galleryFallbackSources("artist-ranking").map((fallbackId) => (
+            <button key={fallbackId} type="button" className="btn secondary" onClick={() => onSourceChange(fallbackId)}>
+              {localizedGallerySourceLabel(fallbackId, text)}
+            </button>
+          ))}
+        </div>
+      </div> : null}
+      {error ? <div className="aitag-state error">
+        <span>{error}</span>
+        <div className="online-gallery-error-actions">
+          <button type="button" className="btn secondary" onClick={() => void load(false, page, pageSize, query)}>{text.retry}</button>
+          {galleryFallbackSources("artist-ranking").map((fallbackId) => (
+            <button key={fallbackId} type="button" className="btn secondary" onClick={() => onSourceChange(fallbackId)}>
+              {localizedGallerySourceLabel(fallbackId, text)}
+            </button>
+          ))}
+        </div>
+      </div> : null}
       {!error && artists.length > 0 ? (
         <section className="artist-ranking-list">
           {rows.map((artist) => {
@@ -968,7 +1026,8 @@ function ExternalGallery({
   const [result, setResult] = useState<OnlineGalleryPage>({ ...EMPTY_EXTERNAL_PAGE, source });
   const [pageSize, setPageSize] = useState(loadGalleryPageSize);
   const [pendingPage, setPendingPage] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !externalGallerySession.has(source));
+  const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<OnlineGalleryDetail | null>(null);
   const [selectedMedia, setSelectedMedia] = useState(0);
@@ -981,7 +1040,8 @@ function ExternalGallery({
     () => setDetailPreviewOpen(false),
   );
   const gelbooruUserId = DEFAULT_GELBOORU_USER_ID;
-  const requestSequence = useRef(0);
+  const listSequence = useRef(0);
+  const detailSequence = useRef(0);
   const info = { ...onlineGallerySourceInfo(source), label: localizedGallerySourceLabel(source, text) };
 
   const search = useCallback(async (
@@ -996,7 +1056,11 @@ function ExternalGallery({
     targetSort = tagsSort,
   ) => {
     discardReturnPosition();
-    const sequence = ++requestSequence.current;
+    const sequence = ++listSequence.current;
+    // Cancel any in-flight detail fetch and clear its loading flag so switching
+    // pages/searches never strands detailLoading=true.
+    detailSequence.current++;
+    setDetailLoading(false);
     const keepCurrentPage = result.items.length > 0;
     const scrollAfterSwap = keepCurrentPage && targetPage !== result.page;
     setPendingPage(keepCurrentPage ? targetPage : null);
@@ -1018,25 +1082,42 @@ function ExternalGallery({
         gelbooruUserId,
       });
       const pageResult=await readPage().catch(reason=>{
-        if(!autoCatalogue || sequence!==requestSequence.current)throw reason;
+        if(!autoCatalogue || sequence!==listSequence.current)throw reason;
         resolvedPath=["v5_artist"];
         return readPage();
       });
-      if (sequence !== requestSequence.current) return;
+      if (sequence !== listSequence.current) return;
       // Commit metadata immediately; one stalled thumbnail must not block pagination.
+      const nextCollectionId = pageResult.collectionId ?? "";
+      const nextSearchAll = pageResult.collectionId ? false : targetAll;
+      const nextCategoryPath = source === "tags-gallery" ? resolvedPath : pageResult.navigation?.categoryPath ?? [];
+      const nextCollectionType = pageResult.navigation?.collectionType ?? "";
+      const nextCollectionTitle = pageResult.collectionTitle ?? "";
       setResult(pageResult);
-      setCollectionId(pageResult.collectionId ?? "");
+      setCollectionId(nextCollectionId);
       if (pageResult.collectionId) setSearchAll(false);
-      setCategoryPath(source === "tags-gallery" ? resolvedPath : pageResult.navigation?.categoryPath ?? []);
-      setCollectionType(pageResult.navigation?.collectionType ?? "");
-      setCollectionTitle(pageResult.collectionTitle ?? "");
+      setCategoryPath(nextCategoryPath);
+      setCollectionType(nextCollectionType);
+      setCollectionTitle(nextCollectionTitle);
+      externalGallerySession.set(source, {
+        result: pageResult,
+        queryValue: targetQuery,
+        safeOnly: targetSafeOnly,
+        collectionId: nextCollectionId,
+        categoryPath: nextCategoryPath,
+        collectionType: nextCollectionType,
+        searchAll: nextSearchAll,
+        collectionTitle: nextCollectionTitle,
+        tagsSort: targetSort,
+        pageSize: targetPageSize,
+      });
       if (scrollAfterSwap) window.requestAnimationFrame(() => scrollGalleryPageToTop(pageRef.current));
     } catch (reason) {
-      if (sequence !== requestSequence.current) return;
+      if (sequence !== listSequence.current) return;
       const message = String(reason ?? "");
       setError(externalSourceFailureMessage(source, message, normalizeAppLanguage(language), text));
     } finally {
-      if (sequence === requestSequence.current) {
+      if (sequence === listSequence.current) {
         setPendingPage(null);
         setLoading(false);
       }
@@ -1046,23 +1127,52 @@ function ExternalGallery({
   useEffect(() => { globalThis.localStorage?.setItem(GALLERY_PAGE_SIZE_KEY, String(pageSize)); }, [pageSize]);
 
   useEffect(() => {
+    const cached = externalGallerySession.get(source);
     setSelected(null);
     setDetailPreviewOpen(false);
+    setDetailLoading(false);
+    setPendingPage(null);
     setDownloadStatus("");
+    setError("");
+    if (cached) {
+      setResult(cached.result);
+      setQueryValue(cached.queryValue);
+      setSafeOnly(cached.safeOnly);
+      setCollectionId(cached.collectionId);
+      setCategoryPath(cached.categoryPath);
+      setCollectionType(cached.collectionType);
+      setSearchAll(cached.searchAll);
+      setCollectionTitle(cached.collectionTitle);
+      setTagsSort(cached.tagsSort);
+      setPageSize(cached.pageSize);
+      setLoading(false);
+      return () => { listSequence.current++; detailSequence.current++; };
+    }
     setCollectionId("");
     setCategoryPath([]); setSearchAll(false); setCollectionType("");
     setCollectionTitle("");
     setQueryValue("");
     setResult({ ...EMPTY_EXTERNAL_PAGE, source });
-  }, [source]);
-
-  useEffect(() => {
     void search(1, "", "", safeOnly, pageSize, [], false, "");
-    return () => { requestSequence.current++; };
+    return () => { listSequence.current++; detailSequence.current++; };
   }, [source]); // source switch only; searches after that are explicit
 
   const refresh = async () => {
-    await window.naiDesktop.onlineGalleryClearDataCache();
+    const sequence = ++listSequence.current;
+    setPendingPage(null);
+    setLoading(false);
+    externalGallerySession.delete(source);
+    try {
+      await window.naiDesktop.onlineGalleryClearDataCache();
+    } catch (reason) {
+      if (sequence === listSequence.current) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+        setPendingPage(null);
+        setLoading(false);
+      }
+      return;
+    }
+    if (sequence !== listSequence.current) return;
     await search(result.page);
   };
 
@@ -1074,8 +1184,8 @@ function ExternalGallery({
       return;
     }
     rememberList();
-    const sequence = ++requestSequence.current;
-    setLoading(true);
+    const sequence = ++detailSequence.current;
+    setDetailLoading(true);
     setError("");
     try {
       const detail = await window.naiDesktop.onlineGalleryDetail({
@@ -1085,15 +1195,15 @@ function ExternalGallery({
         gelbooruApiKey,
         gelbooruUserId,
       });
-      if (sequence !== requestSequence.current) return;
+      if (sequence !== detailSequence.current) return;
       setSelected(detail);
       setSelectedMedia(0);
       setDetailPreviewOpen(false);
       setDownloadStatus("");
     } catch {
-      if (sequence === requestSequence.current) setError(text.detailFailed);
+      if (sequence === detailSequence.current) setError(text.detailFailed);
     } finally {
-      if (sequence === requestSequence.current) setLoading(false);
+      if (sequence === detailSequence.current) setDetailLoading(false);
     }
   };
 
@@ -1132,7 +1242,10 @@ function ExternalGallery({
         <header className="aitag-header">
           <div>
             <button type="button" className="btn secondary compact" onClick={returnToList}>{text.detailBack}</button>
-            <h2>{source==="tags-gallery"?localizedGalleryTag(selected.item.title,language):selected.item.title || `#${selected.item.id}`}</h2>
+            <div className="online-gallery-title-line">
+              <h2>{source==="tags-gallery"?localizedGalleryTag(selected.item.title,language):selected.item.title || `#${selected.item.id}`}</h2>
+              <GallerySourcePicker value={source} onChange={onSourceChange} text={text} />
+            </div>
             <p>{info.label} · {selected.item.createdAt || "—"}</p>
           </div>
           <div className="aitag-header-actions"><GalleryFavoriteButton item={favoriteFromGallery(selected.item,selected)}/><GalleryFavoritesButton/>
@@ -1235,7 +1348,7 @@ function ExternalGallery({
         </div>
         <div className="aitag-header-actions">
           {collectionId ? <button type="button" className="btn secondary" onClick={() => { setQueryValue(""); setSearchAll(false); void search(1, "", "", safeOnly, pageSize, [], false, ""); }}>{text.backCollections}</button> : null}
-          <button type="button" className="btn secondary" disabled={loading} onClick={() => void refresh()}>{text.refresh}</button>
+          <button type="button" className="btn secondary" onClick={() => void refresh()}>{text.refresh}</button>
           <button type="button" className="btn secondary" onClick={() => void window.naiDesktop.openExternal(info.siteUrl)}>{text.openSourceSite}</button>
         </div>
       </header>
@@ -1255,7 +1368,7 @@ function ExternalGallery({
 
         <div className="online-gallery-search-row">
           <input value={queryValue} onChange={(event) => setQueryValue(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void search(1); }} placeholder={source === "quicktag" ? text.searchCollections : text.searchTags} />
-          <button type="button" className="btn primary" disabled={loading} onClick={() => void search(1)}>{text.search}</button>
+          <button type="button" className="btn primary" onClick={() => void search(1)}>{text.search}</button>
         </div>
         <div className="aitag-sort-tabs online-gallery-filter-row">
           {source !== "tags-gallery" && <label className="online-gallery-safe-toggle"><input type="checkbox" checked={safeOnly} onChange={(event) => { const checked = event.target.checked; setSafeOnly(checked); void search(1, collectionId, queryValue, checked); }} /><span>{text.safeOnly}</span></label>}
@@ -1263,7 +1376,17 @@ function ExternalGallery({
           <span>{formatText(result.total == null ? text.resultCount : text.resultTotal, { count: result.total ?? result.items.length })}</span>
         </div>
       </section>
-      {loading && result.items.length === 0 ? <div className="aitag-state">{formatText(text.loadingSource, { source: info.label })}</div> : null}
+      {detailLoading ? <div className="aitag-state" role="status">{formatText(text.loadingSource, { source: info.label })}</div> : null}
+      {loading && result.items.length === 0 ? <div className="aitag-state">
+        <span>{formatText(text.loadingSource, { source: info.label })}</span>
+        <div className="online-gallery-error-actions">
+          {galleryFallbackSources(source).map((fallbackId) => (
+            <button key={fallbackId} type="button" className="btn secondary" onClick={() => onSourceChange(fallbackId)}>
+              {localizedGallerySourceLabel(fallbackId, text)}
+            </button>
+          ))}
+        </div>
+      </div> : null}
       {error ? <div className="aitag-state error">
         <span>{error}</span>
         <div className="online-gallery-error-actions">
@@ -1588,6 +1711,7 @@ export default function AitagGallery({ onBack }: { onBack?: () => void }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [compatibleSelection, setCompatibleSelection] = useState<Set<keyof ImportedParams>>(loadCompatibleSelection);
   const searchSequence = useRef(0);
+  const detailSequence = useRef(0);
   const { rememberList, returnToList, discardReturnPosition } = useGalleryReturn(
     pageRef, Boolean(selected), () => setSelected(null), detailPreviewOpen,
     () => setDetailPreviewOpen(false), gallerySource === "aitag",
@@ -1609,19 +1733,31 @@ export default function AitagGallery({ onBack }: { onBack?: () => void }) {
 
   const loadDetail = useCallback((id: number) => {
     const existing = galleryDetailCache.get(id);
-    if (existing) return existing;
+    if (existing) {
+      galleryDetailCache.delete(id);
+      galleryDetailCache.set(id, existing);
+      return existing;
+    }
     const request = window.naiDesktop.aitagWork(id).then(normalizeAitagDetail);
+    while (galleryDetailCache.size >= MAX_GALLERY_DETAIL_CACHE) {
+      const oldest = galleryDetailCache.keys().next().value;
+      if (oldest === undefined) break;
+      galleryDetailCache.delete(oldest);
+    }
     galleryDetailCache.set(id, request);
-    request.catch(() => galleryDetailCache.delete(id));
+    request.catch(() => {
+      if (galleryDetailCache.get(id) === request) galleryDetailCache.delete(id);
+    });
     return request;
   }, []);
 
   const search = useCallback(async (
     targetPage = 1,
-    overrides?: { sort?: AitagSort; timeRange?: string; pageSize?: number },
+    overrides?: { sort?: AitagSort; timeRange?: string; pageSize?: number; claimedSequence?: number },
   ) => {
     discardReturnPosition();
-    const sequence = ++searchSequence.current;
+    const sequence = overrides?.claimedSequence ?? ++searchSequence.current;
+    if (sequence !== searchSequence.current) return;
     const targetPageSize = overrides?.pageSize ?? pageSize;
     const keepCurrentPage = result.items.length > 0;
     const scrollAfterSwap = keepCurrentPage && targetPage !== page;
@@ -1657,18 +1793,33 @@ export default function AitagGallery({ onBack }: { onBack?: () => void }) {
   }, [config, loadDetail, page, pageSize, prompt, query, result.items.length, sort, timeRange]);
 
   useEffect(() => {
-    if (gallerySource !== "aitag") return;
+    if (gallerySource !== "aitag") {
+      setPendingPage(null);
+      setLoading(false);
+      return;
+    }
     // A mounted/retained list does not mean optional configuration ever loaded.
-    if (gallerySession.loaded) { void reloadConfig(); return; }
+    if (gallerySession.loaded) {
+      setPendingPage(null);
+      setLoading(false);
+      void reloadConfig();
+      return () => {
+        searchSequence.current++;
+        setPendingPage(null);
+        setLoading(false);
+      };
+    }
     let active = true;
+    const sequence = ++searchSequence.current;
     void (async () => {
       const snapshot = await window.naiDesktop.aitagSnapshot().catch(() => null);
-      if (active && snapshot) {
+      if (active && snapshot && sequence === searchSequence.current) {
         const nextConfig = normalizeAitagConfig(snapshot.config);
         const nextResult = normalizeAitagSearch(snapshot.search);
         setConfig(nextConfig);
         setResult(nextResult);
         setPage(nextResult.page);
+        setPendingPage(null);
         setLoading(false);
         gallerySession.config = nextConfig;
         gallerySession.result = nextResult;
@@ -1679,7 +1830,7 @@ export default function AitagGallery({ onBack }: { onBack?: () => void }) {
         // CDN/filter config is optional. Preserve a ready list even when it is slow.
         void reloadConfig();
         const rawResult = await window.naiDesktop.aitagSearchFresh({ page: 1, pageSize, query: "", prompt: "", sort: "new", timeRange: "all" });
-        if (!active) return;
+        if (!active || sequence !== searchSequence.current) return;
         const nextResult = normalizeAitagSearch(rawResult);
         setResult(nextResult);
         setPage(nextResult.page);
@@ -1688,38 +1839,62 @@ export default function AitagGallery({ onBack }: { onBack?: () => void }) {
         gallerySession.page = nextResult.page;
         gallerySession.loaded = true;
       } catch (reason) {
-        if (active && !snapshot) setError(reason instanceof Error ? reason : new Error(String(reason)));
+        if (active && !snapshot && sequence === searchSequence.current) setError(reason instanceof Error ? reason : new Error(String(reason)));
       } finally {
-        if (active) setLoading(false);
+        if (active && sequence === searchSequence.current) {
+          setPendingPage(null);
+          setLoading(false);
+        }
       }
     })();
-    return () => { active = false; searchSequence.current++; };
+    return () => {
+      active = false;
+      searchSequence.current++;
+      setPendingPage(null);
+      setLoading(false);
+    };
   }, [gallerySource]); // fetch only the active source; later searches are explicit
 
   const refresh = useCallback(async () => {
+    const sequence = ++searchSequence.current;
+    setPendingPage(null);
+    setLoading(false);
     galleryDetailCache.clear();
     gallerySession.loaded = false;
-    await window.naiDesktop.aitagClearDataCache();
+    try {
+      await window.naiDesktop.aitagClearDataCache();
+    } catch (reason) {
+      if (sequence === searchSequence.current) {
+        setError(reason instanceof Error ? reason : new Error(String(reason)));
+        setPendingPage(null);
+        setLoading(false);
+      }
+      return;
+    }
+    if (sequence !== searchSequence.current) return;
     setSelected(null);
     setSelectedImage(0);
     await reloadConfig();
-    await search(page);
+    if (sequence !== searchSequence.current) return;
+    await search(page, { claimedSequence: sequence });
   }, [page, search, reloadConfig]);
 
   const openWork = async (work: AitagWorkSummary) => {
     rememberList();
+    const sequence = ++detailSequence.current;
     setDetailLoading(true);
     setError(null);
     try {
       const detail = await loadDetail(work.id);
+      if (sequence !== detailSequence.current) return;
       setSelected(detail);
       setSelectedImage(0);
       setDetailPreviewOpen(false);
       setDownloadStatus("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason : new Error(String(reason)));
+      if (sequence === detailSequence.current) setError(reason instanceof Error ? reason : new Error(String(reason)));
     } finally {
-      setDetailLoading(false);
+      if (sequence === detailSequence.current) setDetailLoading(false);
     }
   };
 
@@ -1947,7 +2122,7 @@ export default function AitagGallery({ onBack }: { onBack?: () => void }) {
           <p>{text.subtitle}</p>
         </div>
         <div className="aitag-header-actions">
-          <button type="button" className="btn secondary" disabled={loading} onClick={() => void refresh()}>{text.refresh}</button>
+          <button type="button" className="btn secondary" onClick={() => void refresh()}>{text.refresh}</button>
           <button type="button" className="btn secondary" onClick={() => void window.naiDesktop.openExternal(AITAG_SITE_URL)}>{text.source}</button>
         </div>
       </header>
@@ -1956,7 +2131,7 @@ export default function AitagGallery({ onBack }: { onBack?: () => void }) {
         <div className="aitag-search-fields">
           <input value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void search(1); }} placeholder={text.query} />
           <input value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void search(1); }} placeholder={text.prompt} />
-          <button type="button" className="btn primary" disabled={loading} onClick={() => void search(1)}>{text.search}</button>
+          <button type="button" className="btn primary" onClick={() => void search(1)}>{text.search}</button>
         </div>
         <div className="aitag-sort-tabs">
           <button type="button" className={sort === "new" ? "active" : ""} onClick={() => { setSort("new"); setTimeRange("all"); void search(1, { sort: "new", timeRange: "all" }); }}>{text.newest}</button>
@@ -1976,7 +2151,16 @@ export default function AitagGallery({ onBack }: { onBack?: () => void }) {
         <span>{({"zh-CN":"月份列表加载失败；保留已有月份，请重试。", "zh-TW":"月份清單載入失敗；保留已有月份，請重試。", "en-US":"Month list could not load. Existing months are retained; retry.", "ja-JP":"月一覧を読み込めません。既存の月は保持されています。再試行してください。", "ko-KR":"월 목록을 불러오지 못했습니다. 기존 목록은 유지됩니다. 다시 시도하세요."})[language]}</span>
         <button type="button" className="btn secondary" disabled={configLoading} onClick={() => void reloadConfig()}>{configLoading ? text.loading : text.retry}</button>
       </div> : null}
-      {(loading && result.items.length === 0) || detailLoading ? <div className="aitag-state">{text.loading}</div> : null}
+      {(loading && result.items.length === 0) || detailLoading ? <div className="aitag-state">
+        <span>{text.loading}</span>
+        {loading && result.items.length === 0 ? <div className="online-gallery-error-actions">
+          {galleryFallbackSources("aitag").map((fallbackId) => (
+            <button key={fallbackId} type="button" className="btn secondary" onClick={() => setGallerySource(fallbackId)}>
+              {localizedGallerySourceLabel(fallbackId, text)}
+            </button>
+          ))}
+        </div> : null}
+      </div> : null}
       {error ? <div className="aitag-state error">
         <span role="alert">{formatAitagFailure(error, language)}</span>
         <div className="online-gallery-error-actions">

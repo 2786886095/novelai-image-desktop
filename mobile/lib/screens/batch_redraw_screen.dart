@@ -2,11 +2,11 @@ import '../i18n/style_library_text.dart';
 import '../ui/compact_workbench.dart';
 import '../images/image_file_access.dart';
 import '../images/coordinated_file_image.dart';
+import '../images/memory_image_cache.dart';
 import 'prompt_skill_selector.dart';
 import '../ui/global_typography.dart';
 import '../ui/zoomable_image.dart';
 import '../ui/studio_dropdown.dart';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -85,7 +85,8 @@ class _BatchBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<BatchRedrawController>();
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     final loadMessage = !controller.loaded || controller.restoring
         ? t('batch.loading') : controller.loadError;
@@ -153,7 +154,8 @@ class _BatchStepBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     final labels = [
       mobileUiTextFor(language, 'batch.step.import'),
       mobileUiTextFor(language, 'batch.step.params'),
@@ -295,7 +297,8 @@ class _ImportStep extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<BatchRedrawController>();
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     final project = controller.project;
     return StudioContent(
@@ -390,7 +393,8 @@ class _ParamsStep extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<BatchRedrawController>();
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     final project = controller.project;
     final params = project.globalParams;
@@ -669,7 +673,8 @@ class _BatchReferenceEditor extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<BatchRedrawController>();
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     final project = controller.project;
     return ExpansionTile(
@@ -738,18 +743,24 @@ class _BatchReferencePreview extends StatelessWidget {
   const _BatchReferencePreview({required this.base64});
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: SizedBox.square(
-          dimension: 64,
-          child: Image.memory(
-            base64Decode(base64),
-            fit: BoxFit.cover,
-            cacheWidth: 160,
-            filterQuality: FilterQuality.low,
-          ),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final bytes = MemoryImageBytesCache.decodeBase64(base64);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: SizedBox.square(
+        dimension: 64,
+        child: bytes == null
+            ? const Icon(Icons.broken_image_outlined)
+            : Image.memory(
+                bytes,
+                fit: BoxFit.cover,
+                cacheWidth: 160,
+                filterQuality: FilterQuality.low,
+                gaplessPlayback: true,
+              ),
+      ),
+    );
+  }
 }
 
 class _BatchVibeRow extends StatelessWidget {
@@ -759,7 +770,8 @@ class _BatchVibeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<BatchRedrawController>();
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     final item = controller.project.vibeImages[index];
     return Padding(
@@ -815,7 +827,8 @@ class _BatchPreciseRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<BatchRedrawController>();
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     final item = controller.project.preciseReferences[index];
     final v5 = controller.project.globalParams.isV5;
@@ -991,7 +1004,8 @@ class _PromptsStep extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<BatchRedrawController>();
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     final project = controller.project;
     return ListView(
@@ -1070,7 +1084,8 @@ class _BatchPromptCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<BatchRedrawController>();
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     final project = controller.project;
     return Card(
@@ -1355,7 +1370,8 @@ class _BatchGenerateConsole extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     return Card(
       elevation: 0,
@@ -1555,7 +1571,8 @@ class _BatchResultTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     final statusColor = switch (item.status) {
       BatchItemStatus.done => Colors.green,
@@ -1801,12 +1818,16 @@ class _BatchImage extends StatelessWidget {
       return imageFile(File(item.sourcePath), fit: BoxFit.contain, cacheWidth: 480);
     }
     if ((!output || path.isEmpty) && item.base64.isNotEmpty) {
-      return Image.memory(
-        base64Decode(item.base64),
-        fit: BoxFit.contain,
-        cacheWidth: 480,
-        filterQuality: FilterQuality.low,
-      );
+      final bytes = MemoryImageBytesCache.decodeBase64(item.base64);
+      if (bytes != null) {
+        return Image.memory(
+          bytes,
+          fit: BoxFit.contain,
+          cacheWidth: 480,
+          filterQuality: FilterQuality.low,
+          gaplessPlayback: true,
+        );
+      }
     }
     return const ColoredBox(
       color: Colors.black12,
@@ -1866,7 +1887,8 @@ class _BatchParamsEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final language = context.watch<AppState>().settings.language;
+    final language =
+        context.select<AppState, String>((s) => s.settings.language);
     String t(String key) => mobileUiTextFor(language, key);
     return ExpansionTile(
       tilePadding: EdgeInsets.zero,

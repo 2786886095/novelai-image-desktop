@@ -71,14 +71,23 @@ export function optionalGalleryValue<T>(value: Promise<T>, waitMs = 250): Promis
   });
 }
 
-let imageActive = 0;
-const imageQueue: Array<() => void> = [];
-/** Keep image traffic bounded and separate from the metadata/list lane. */
-export async function galleryImageSlot<T>(load: () => Promise<T>): Promise<T> {
+const imageLanes = new Map<string, { active: number; queue: Array<() => void> }>();
+/** Keep image traffic bounded per gallery source so one stalled source cannot starve another. */
+export async function galleryImageSlot<T>(load: () => Promise<T>, lane = 'default'): Promise<T> {
+  let state = imageLanes.get(lane);
+  if (!state) {
+    state = { active: 0, queue: [] };
+    imageLanes.set(lane, state);
+  }
   await new Promise<void>(resolve => {
-    const enter = () => { imageActive++; resolve(); };
-    if (imageActive < 6) enter(); else imageQueue.push(enter);
+    const enter = () => { state!.active++; resolve(); };
+    if (state!.active < 6) enter(); else state!.queue.push(enter);
   });
   try { return await load(); }
-  finally { imageActive--; imageQueue.shift()?.(); }
+  finally {
+    state.active--;
+    const next = state.queue.shift();
+    if (next) next();
+    else if (state.active === 0) imageLanes.delete(lane);
+  }
 }

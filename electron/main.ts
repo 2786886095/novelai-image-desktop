@@ -84,6 +84,7 @@ import {
   loadImageFromPath,
   listAiModels,
   quoteAnlasCost,
+  releaseVibePins,
   refreshStoredAccount,
   reversePromptImage,
   searchTagServer,
@@ -105,6 +106,7 @@ import {
 } from "./ipc/danbooru-tags";
 import {
   clearResourceQueryCache,
+  closeResourceDatabases,
   downloadResourceDatabase,
   getResourceDatabaseOverview,
   openResourceDatabaseDirectory,
@@ -555,11 +557,20 @@ function createWindow() {
       finishRendererCloseChoice({ response: action === 'tray' ? 0 : action === 'quit' ? 1 : 2, checkboxChecked: remember });
     }
   });
-  startupWindow.webContents.on('did-start-loading', () => { closeChoiceRendererReady = false; cancelRendererCloseChoice(); });
+  const startupWebContentsId = startupWindow.webContents.id;
+  startupWindow.webContents.on('did-start-loading', () => {
+    closeChoiceRendererReady = false;
+    cancelRendererCloseChoice();
+    releaseVibePins({ senderId: startupWebContentsId });
+  });
   startupWindow.webContents.on('render-process-gone', (_event, details) => {
     closeChoiceRendererReady = false;
     cancelRendererCloseChoice();
+    releaseVibePins({ senderId: startupWebContentsId });
     startup.fail(details.reason);
+  });
+  startupWindow.webContents.on('destroyed', () => {
+    releaseVibePins({ senderId: startupWebContentsId });
   });
   startupWindow.webContents.on('unresponsive', () => { cancelRendererCloseChoice(); startup.fail('unresponsive'); });
   startupWindow.once('closed', () => { acceptCloseChoice = undefined; cancelRendererCloseChoice(); startup.dispose(); });
@@ -1180,9 +1191,12 @@ ipcMain.handle("artistDetective:downloadDirectory", () => detectiveDownloadDirec
     clearToken();
     return { ok: true };
   });
-  accountBoundHandle("nai:quoteAnlas", (_event, request: AnlasQuoteRequest) =>
-    quoteAnlasCost(request),
+  accountBoundHandle("nai:quoteAnlas", (event, request: AnlasQuoteRequest) =>
+    quoteAnlasCost(request, "display", event.sender.id),
   );
+  ipcMain.handle("nai:releaseVibePins", (_event, filter?: { ownerId?: string; runId?: string }) => {
+    releaseVibePins(filter);
+  });
 
   accountBoundHandle("nai:generate", (event, params, extras, previewRequestId?: string) => {
     const onPreview = typeof previewRequestId === "string" && previewRequestId
@@ -1566,7 +1580,7 @@ ipcMain.handle("artistDetective:downloadDirectory", () => detectiveDownloadDirec
   ipcMain.handle("settings:set", async (_event, key, value) => {
     const saved = setSetting(key, value);
     if (key === "theme" && mainWindow && !mainWindow.isDestroyed()) {
-      const dark = saved.theme === "dark" || (saved.theme === "system" && nativeTheme.shouldUseDarkColors);
+      const dark = saved === "dark" || (saved === "system" && nativeTheme.shouldUseDarkColors);
       mainWindow.setBackgroundColor(dark ? "#111212" : "#f3f4f1");
     }
     if (key === "closeToTray") windowTrayForSession = false;
@@ -1796,6 +1810,8 @@ function syncMcpServer() {
   return next;
 }
 
+let proxyRefreshTimer: NodeJS.Timeout | null = null;
+
 app.whenReady().then(async () => {
   await installLocalMediaProtocol();
   if (!uiCaptureUserData) {
@@ -1813,7 +1829,7 @@ app.whenReady().then(async () => {
   setAgentEventSink((event) => {
     if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send("agent:event", event);
   });
-  const proxyRefreshTimer = setInterval(() => {
+  proxyRefreshTimer = setInterval(() => {
     void refreshSystemProxy();
   }, 30_000);
   proxyRefreshTimer.unref();
@@ -1873,6 +1889,12 @@ app.on("before-quit", (event) => {
 });
 
 app.on("will-quit", () => {
+  if (proxyRefreshTimer) {
+    clearInterval(proxyRefreshTimer);
+    proxyRefreshTimer = null;
+  }
+  try { closeResourceDatabases(); }
+  catch (error) { console.warn("[resource-databases] close on quit failed", error); }
   try { flushPendingStoreWrites(); }
   catch (error) { console.warn("[store] final flush failed", error); }
   disposeWindowTray();

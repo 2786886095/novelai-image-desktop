@@ -83,34 +83,61 @@ export default function DetectiveArtistLab({ onBack }: { onBack: () => void }) {
     try { patch({ parameters: detectiveParameters({...draft.parameters, ...value}) }); } catch(e) { setError(String(e)); }
   };
   useEffect(() => {
-    const timer = setTimeout(() => localStorage.setItem(KEY, JSON.stringify(draft)), 300);
+    const timer = setTimeout(() => {
+      try { localStorage.setItem(KEY, JSON.stringify(draft)); } catch { /* ignore quota errors */ }
+    }, 300);
     return () => clearTimeout(timer);
   }, [draft]);
+  const pollRef = useRef<(() => void) | null>(null);
   useEffect(() => {
-    let disposed = false, timer: ReturnType<typeof setTimeout>;
+    let disposed = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (delay: number) => {
+      if (timer) clearTimeout(timer);
+      if (!disposed) timer = setTimeout(() => { void poll(); }, delay);
+    };
     const poll = async () => {
+      if (disposed) return;
+      if (document.hidden) {
+        schedule(10_000);
+        return;
+      }
+      let activeWork = false;
       try {
         const next = await window.naiDesktop.artistDetectiveStatus();
         if (!disposed) {
           setSnapshot(next);
           setCheckedAt(Date.now());
+          if (next.running) activeWork = true;
           if (next.reference) setDraft(current => current.target ? current : { ...current, target: next.reference!,
             prompt: current.prompt || next.fixedPrompt?.content_tags || "", style: current.style || next.fixedPrompt?.style_tags || "" });
         }
         const install = await window.naiDesktop.artistDetectiveDownloadStatus();
-        if (!disposed) setDownload(install);
+        if (!disposed) {
+          setDownload(install);
+          if (install?.busy) activeWork = true;
+        }
       }
       catch (e) { if (!disposed) setError(String(e)); }
-      if (!disposed) timer = setTimeout(poll, 2000);
+      schedule(activeWork ? 2000 : 12_000);
     };
+    pollRef.current = () => { schedule(0); };
+    const onVisibility = () => {
+      if (!document.hidden && !disposed) schedule(0);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     void poll();
     const saved = restore().target;
     if (saved?.filePath) void window.naiDesktop.artistLabPickTarget(saved.filePath).then(t => { if (!disposed && t) patch({ target: t }); }).catch(() => {});
-    return () => { disposed = true; clearTimeout(timer); };
+    return () => {
+      disposed = true;
+      pollRef.current = null;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
   const action = async (fn: () => Promise<unknown>) => {
     setBusy(true); setError("");
-    try { await fn(); setSnapshot(await window.naiDesktop.artistDetectiveStatus()); }
+    try { await fn(); setSnapshot(await window.naiDesktop.artistDetectiveStatus()); pollRef.current?.(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };

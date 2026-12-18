@@ -215,17 +215,32 @@ class _PromptCodexScreenState extends State<PromptCodexScreen> {
     return labels.map((key, value) => MapEntry(key, value[index]));
   }
 
-  List<PromptCodexEntry> _filtered(PromptCodexSnapshot snapshot) {
+  Future<void> _openUrl(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || !uri.hasScheme) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_language.startsWith('zh') ? '无法打开链接' : 'Unable to open link')),
+        );
+      }
+    }
+  }
+
+  List<PromptCodexEntry> _filtered(List<PromptCodexEntry> promptEntries) {
     final words = _query
         .trim()
         .toLowerCase()
         .split(RegExp(r'\s+'))
-        .where((word) => word.isNotEmpty);
-    return dedupePromptCodexEntries(snapshot.entries).where((entry) {
-      if (isPromptCodexIntroductionEntry(entry)) return false;
+        .where((word) => word.isNotEmpty)
+        .toList(growable: false);
+    return promptEntries.where((entry) {
       if (_book != 'all' && entry.bookId != _book) return false;
       if (_category != 'all' && entry.category != _category) return false;
       if (_section != 'all' && entry.section != _section) return false;
+      if (words.isEmpty) return true;
       final haystack =
           '${entry.title}\n${entry.section}\n${entry.prompt}'.toLowerCase();
       return words.every(haystack.contains);
@@ -256,8 +271,7 @@ class _PromptCodexScreenState extends State<PromptCodexScreen> {
               alignment: WrapAlignment.end,
               children: [
                 TextButton.icon(
-                  onPressed: () => launchUrl(Uri.parse(entry.sourceUrl),
-                      mode: LaunchMode.externalApplication),
+                  onPressed: () => _openUrl(entry.sourceUrl),
                   icon: const Icon(Icons.open_in_new),
                   label: Text(text['source']!),
                 ),
@@ -294,7 +308,25 @@ class _PromptCodexScreenState extends State<PromptCodexScreen> {
         body: Center(
           child: _message.isEmpty
               ? const CircularProgressIndicator()
-              : Text(_message),
+              : Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_message, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: () {
+                          setState(() => _message = '');
+                          _load();
+                        },
+                        icon: const Icon(Icons.refresh),
+                        label: Text(
+                            _language.startsWith('zh') ? '重试' : 'Retry'),
+                      ),
+                    ],
+                  ),
+                ),
         ),
       );
     }
@@ -309,7 +341,7 @@ class _PromptCodexScreenState extends State<PromptCodexScreen> {
         .map((entry) => entry.section)
         .toSet()
         .toList(growable: false);
-    final filtered = _filtered(snapshot);
+    final filtered = _filtered(promptEntries);
     final visible = filtered.take(_limit).toList(growable: false);
 
     return Scaffold(
@@ -319,8 +351,7 @@ class _PromptCodexScreenState extends State<PromptCodexScreen> {
         actions: [
           IconButton(
             tooltip: text['source'],
-            onPressed: () => launchUrl(Uri.parse(snapshot.sourceSite),
-                mode: LaunchMode.externalApplication),
+            onPressed: () => _openUrl(snapshot.sourceSite),
             icon: const Icon(Icons.open_in_new),
           ),
           IconButton(
@@ -366,9 +397,7 @@ class _PromptCodexScreenState extends State<PromptCodexScreen> {
                         Align(
                           alignment: Alignment.centerRight,
                           child: OutlinedButton.icon(
-                            onPressed: () => launchUrl(
-                                Uri.parse(snapshot.sourceSite),
-                                mode: LaunchMode.externalApplication),
+                            onPressed: () => _openUrl(snapshot.sourceSite),
                             icon: const Icon(Icons.open_in_new),
                             label: Text(text['website']!),
                           ),
@@ -380,23 +409,39 @@ class _PromptCodexScreenState extends State<PromptCodexScreen> {
               ),
             ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _search,
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search),
-                hintText: text['search'],
-                border: const OutlineInputBorder(),
-              ),
-              onChanged: (value) {
-                _searchDebounce?.cancel();
-                _searchDebounce = Timer(const Duration(milliseconds: 180), () {
-                  if (!mounted) return;
-                  setState(() {
-                    _query = value;
-                    _limit = 100;
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _search,
+              builder: (_, searchVal, __) => TextField(
+                controller: _search,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: searchVal.text.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.clear),
+                          onPressed: () {
+                            _searchDebounce?.cancel();
+                            _search.clear();
+                            setState(() {
+                              _query = '';
+                              _limit = 100;
+                            });
+                          },
+                        ),
+                  hintText: text['search'],
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (value) {
+                  _searchDebounce?.cancel();
+                  _searchDebounce = Timer(const Duration(milliseconds: 180), () {
+                    if (!mounted) return;
+                    setState(() {
+                      _query = value;
+                      _limit = 100;
+                    });
                   });
-                });
-              },
+                },
+              ),
             ),
             const SizedBox(height: 10),
             SizedBox(

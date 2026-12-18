@@ -117,7 +117,13 @@ async function fileExists(filePath: string) {
   }
 }
 
-async function writeLibrary(library: ReferencePresetLibrary, userDataRoot?: string) {
+const SIDECAR_WRITE_CONCURRENCY = 8;
+
+async function writeLibrary(
+  library: ReferencePresetLibrary,
+  userDataRoot?: string,
+  dirtyPresetIds?: Iterable<string>,
+) {
   const root = rootDirectory(userDataRoot);
   await fs.mkdir(root, { recursive: true });
   const payload = JSON.stringify({
@@ -134,14 +140,24 @@ async function writeLibrary(library: ReferencePresetLibrary, userDataRoot?: stri
     // The first write has no previous library to back up.
   }
   await fs.rename(temp, target);
-  await Promise.all(
-    library.presets.map((preset) =>
-      fs.writeFile(
+  const dirtySet = dirtyPresetIds === undefined ? null : new Set(dirtyPresetIds);
+  const sidecars = dirtySet
+    ? library.presets.filter((preset) => dirtySet.has(preset.id))
+    : library.presets;
+  if (!sidecars.length) return;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < sidecars.length) {
+      const preset = sidecars[cursor++];
+      await fs.writeFile(
         presetMetadataPath(preset.id, userDataRoot),
         JSON.stringify(serializablePreset(preset)),
         "utf8",
-      ).catch(() => undefined),
-    ),
+      ).catch(() => undefined);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(SIDECAR_WRITE_CONCURRENCY, sidecars.length) }, () => worker()),
   );
 }
 
@@ -283,7 +299,7 @@ async function saveReferencePresetUnlocked(
     : library.groups;
   const next = { groups, presets: [...library.presets, preset] };
   try {
-    await writeLibrary(next, userDataRoot);
+    await writeLibrary(next, userDataRoot, [preset.id]);
   } catch {
     await fs.rm(filePath, { force: true });
     return { ok: false, message: "预设保存失败，未创建分组。" };
@@ -324,7 +340,7 @@ async function deleteReferencePresetUnlocked(
     groups: library.groups,
     presets: library.presets.filter((item) => item.id !== presetId),
   };
-  await writeLibrary(next, userDataRoot);
+  await writeLibrary(next, userDataRoot, []);
   return { ok: true, library: next };
 }
 
@@ -336,7 +352,7 @@ async function createReferencePresetGroupUnlocked(
   if (!name) return { ok: false, message: "请输入分组名称。" };
   const library = await listReferencePresetsUnlocked(userDataRoot);
   const next = { ...library, groups: [...new Set([...library.groups, name])] };
-  await writeLibrary(next, userDataRoot);
+  await writeLibrary(next, userDataRoot, []);
   return { ok: true, library: next };
 }
 
@@ -348,13 +364,16 @@ async function deleteReferencePresetGroupUnlocked(
   if (!name) return { ok: false, message: "请选择要删除的分组。" };
   const library = await listReferencePresetsUnlocked(userDataRoot);
   if (!library.groups.includes(name)) return { ok: true, library };
+  const affectedIds = library.presets
+    .filter((preset) => preset.group === name)
+    .map((preset) => preset.id);
   const next = {
     groups: library.groups.filter((group) => group !== name),
     presets: library.presets.map((preset) =>
       preset.group === name ? { ...preset, group: "" } : preset,
     ),
   };
-  await writeLibrary(next, userDataRoot);
+  await writeLibrary(next, userDataRoot, affectedIds);
   return { ok: true, library: next };
 }
 
@@ -375,7 +394,7 @@ async function moveReferencePresetToGroupUnlocked(
       item.id === presetId ? { ...item, group } : item,
     ),
   };
-  await writeLibrary(next, userDataRoot);
+  await writeLibrary(next, userDataRoot, [presetId]);
   return {
     ok: true,
     preset: next.presets.find((item) => item.id === presetId),
@@ -510,7 +529,7 @@ async function importReferencePresetsFileUnlocked(
       ...imported.map((preset) => preset.group).filter(Boolean),
     ])];
     const next = { groups, presets: [...library.presets, ...imported] };
-    await writeLibrary(next, userDataRoot);
+    await writeLibrary(next, userDataRoot, imported.map((preset) => preset.id));
     return { ok: true, count: imported.length, library: next };
   } catch {
     return { ok: false, message: "预设文件无效或已损坏，导入失败。" };
@@ -535,7 +554,7 @@ export const organizeReferencePresets=serialized(async(items:{id:string;name?:st
     if(i.name!==undefined&&(!i.name.trim()||i.name.length>120)||i.group!==undefined&&i.group.length>120)throw Error('无效名称。');
     return {id:p.id,fromName:p.name,fromGroup:p.group,name:i.name?.trim()??p.name,group:i.group?.trim()??p.group};});
   const token=createHash('sha256').update(JSON.stringify(plan)).digest('hex');if(revision===undefined)return {preview:true,revision:token,items:plan,applied:false};if(revision!==token)throw Error('预览已变化。');
-  const changes=new Map(plan.map(p=>[p.id,p]));await writeLibrary({groups:[...new Set([...lib.groups,...plan.map(p=>p.group).filter(Boolean)])],presets:lib.presets.map(p=>{const c=changes.get(p.id);return c?{...p,group:c.group,name:c.name}:p;})},userDataRoot);
+  const changes=new Map(plan.map(p=>[p.id,p]));await writeLibrary({groups:[...new Set([...lib.groups,...plan.map(p=>p.group).filter(Boolean)])],presets:lib.presets.map(p=>{const c=changes.get(p.id);return c?{...p,group:c.group,name:c.name}:p;})},userDataRoot,changes.keys());
   return {applied:true,items:plan};
 });
 

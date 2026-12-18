@@ -32,7 +32,17 @@ const MODEL_IDS: Record<ArtistLabModelMode, string> = {
 };
 const pipelines = new Map<ArtistLabModelMode, any>();
 const loading = new Map<ArtistLabModelMode, Promise<any>>();
+const MAX_EMBEDDING_CACHE = 500;
 const embeddingCache = new Map<string, Float32Array>();
+function cacheEmbedding(key: string, vector: Float32Array): void {
+  embeddingCache.delete(key);
+  while (embeddingCache.size >= MAX_EMBEDDING_CACHE) {
+    const oldest = embeddingCache.keys().next().value;
+    if (oldest === undefined) break;
+    embeddingCache.delete(oldest);
+  }
+  embeddingCache.set(key, vector);
+}
 
 function modelCacheDir() {
   return path.join(app.getPath("userData"), "artist-lab-model-cache");
@@ -510,10 +520,10 @@ async function embedding(pipe: any, filePath: string): Promise<Float32Array> {
       vector[hidden + index] = normalizedLocal[index] * localScale;
       vector[hidden * 2 + index] = normalizedVariance[index] * varianceScale;
     }
-    embeddingCache.set(key, vector);
+    cacheEmbedding(key, vector);
     return vector;
   }
-  embeddingCache.set(key, values);
+  cacheEmbedding(key, values);
   return values;
 }
 
@@ -664,10 +674,14 @@ async function loadArtistStylePreview(tag: string): Promise<ArtistStylePreviewRe
         posts.push(candidate as PreviewPost);
       }
       if (posts.length > 0) break;
-    } catch {
-      break; // A failed network route will not improve by sending more tag variants.
-      // Try the next, less restrictive form. Some Danbooru deployments reject
-      // ranking metatags for anonymous requests even though plain tag lookup works.
+    } catch (error) {
+      const status = (error as { response?: { status?: number } } | null)?.response?.status;
+      if (status === 400 || status === 422) {
+        // Some Danbooru deployments reject ranking/extra metatags for anonymous
+        // requests (HTTP 400/422) even though simpler 2-tag/1-tag queries succeed.
+        continue;
+      }
+      break; // A failed network route, 5xx, or 429 will not improve by sending more tag variants.
     }
   }
   const ratingPriority: Record<string, number> = { g: 0, s: 1, q: 2, e: 3 };
@@ -726,6 +740,7 @@ export async function artistStylePreview(rawTag: unknown): Promise<ArtistStylePr
 
 type ArtistPreviewPost = Record<string, unknown>;
 const ARTIST_PREVIEW_POST_TTL_MS = 10 * 60 * 1000;
+const MAX_ARTIST_PREVIEW_POST_CACHE = 32;
 const artistPreviewPostCache = new Map<string, { expiresAt: number; posts: ArtistPreviewPost[] }>();
 const pendingArtistPreviewPosts = new Map<string, Promise<ArtistPreviewPost[]>>();
 
@@ -749,7 +764,17 @@ async function loadArtistPreviewPosts(tag: string): Promise<ArtistPreviewPost[]>
         seen.add(id);
         return true;
       });
-    artistPreviewPostCache.set(tag, { expiresAt: Date.now() + ARTIST_PREVIEW_POST_TTL_MS, posts });
+    const now = Date.now();
+    artistPreviewPostCache.delete(tag);
+    for (const [k, entry] of artistPreviewPostCache) {
+      if (entry.expiresAt <= now) artistPreviewPostCache.delete(k);
+    }
+    while (artistPreviewPostCache.size >= MAX_ARTIST_PREVIEW_POST_CACHE) {
+      const oldest = artistPreviewPostCache.keys().next().value;
+      if (oldest === undefined) break;
+      artistPreviewPostCache.delete(oldest);
+    }
+    artistPreviewPostCache.set(tag, { expiresAt: now + ARTIST_PREVIEW_POST_TTL_MS, posts });
     return posts;
   })().finally(() => pendingArtistPreviewPosts.delete(tag));
   pendingArtistPreviewPosts.set(tag, request);

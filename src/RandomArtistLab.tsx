@@ -577,7 +577,6 @@ function restore(inherited: GenerateParams): RandomSession {
 
 export default function RandomArtistLab({ onBack }: { onBack: () => void }) {
   const language = useAppStore((state) => state.settings?.language ?? "zh-CN");
-  const params = useAppStore((state) => state.params);
   const applyParams = useAppStore((state) => state.applyParams);
   const refreshAccount = useAppStore((state) => state.refreshAccount);
   const refreshHistory = useAppStore((state) => state.refreshHistory);
@@ -596,7 +595,7 @@ export default function RandomArtistLab({ onBack }: { onBack: () => void }) {
     "ja-JP": "お気に入り",
     "ko-KR": "즐겨찾기",
   }[language];
-  const [session, setSession] = useState(() => restore(params));
+  const [session, setSession] = useState(() => restore(useAppStore.getState().params));
   const [customTagQuery, setCustomTagQuery] = useState("");
   const [customTagCategory, setCustomTagCategory] = useState("all");
   const [weightTuneTagQuery, setWeightTuneTagQuery] = useState("");
@@ -851,7 +850,7 @@ export default function RandomArtistLab({ onBack }: { onBack: () => void }) {
     sessionRef.current = session;
     if (persistenceTimerRef.current !== null) window.clearTimeout(persistenceTimerRef.current);
     persistenceTimerRef.current = window.setTimeout(() => {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessionRef.current));
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(sessionRef.current)); } catch { /* ignore quota errors */ }
       persistenceTimerRef.current = null;
     }, 300);
   }, [session]);
@@ -897,10 +896,12 @@ export default function RandomArtistLab({ onBack }: { onBack: () => void }) {
     if (stylePreviewTimerRef.current !== null) window.clearTimeout(stylePreviewTimerRef.current);
   }, []);
   useEffect(() => {
-    localStorage.setItem(
-      "langbai.artist-lab.random.view.v1",
-      showFavorites ? "favorites" : "results",
-    );
+    try {
+      localStorage.setItem(
+        "langbai.artist-lab.random.view.v1",
+        showFavorites ? "favorites" : "results",
+      );
+    } catch { /* ignore */ }
   }, [showFavorites]);
   useEffect(() => {
     const syncFavorites = (event: Event) => {
@@ -927,7 +928,7 @@ export default function RandomArtistLab({ onBack }: { onBack: () => void }) {
       window.clearTimeout(copiedTimerRef.current);
     }
     if (persistenceTimerRef.current !== null) window.clearTimeout(persistenceTimerRef.current);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sessionRef.current));
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(sessionRef.current)); } catch { /* ignore */ }
   }, []);
 
   const interpolate = (value: string, values: Record<string, unknown>) => Object.entries(values).reduce((out, [key, replacement]) => out.replaceAll(`{${key}}`, String(replacement)), value);
@@ -1186,8 +1187,8 @@ export default function RandomArtistLab({ onBack }: { onBack: () => void }) {
     if (!result.image) return;
     const deleteText = deleteFavoriteImageText(language);
     if (!(await confirmAction(deleteText.message, deleteText.title, undefined, undefined, { confirm: deleteText.confirm, cancel: deleteText.cancel, localized: true }))) return;
-    const previousFavorites = session.favorites;
-    const previousResults = session.results;
+    const removedFav = sessionRef.current.favorites.find((item) => item.id === result.id);
+    const removedResult = sessionRef.current.results.find((item) => item.id === result.id);
     setSession((current) => ({
       ...current,
       favorites: current.favorites.filter((item) => item.id !== result.id),
@@ -1197,9 +1198,16 @@ export default function RandomArtistLab({ onBack }: { onBack: () => void }) {
     const deleted = await deleteHistory(result.image.id);
     if (deleted) setMessage(text.removed);
     else {
-      const previous = previousFavorites.find((item) => item.id === result.id);
-      if (previous) addArtistFavorite("random", previous);
-      setSession((current) => ({ ...current, favorites: previousFavorites, results: previousResults }));
+      if (removedFav) addArtistFavorite("random", removedFav);
+      setSession((current) => ({
+        ...current,
+        favorites: removedFav && !current.favorites.some((item) => item.id === removedFav.id)
+          ? [removedFav, ...current.favorites]
+          : current.favorites,
+        results: removedResult && !current.results.some((item) => item.id === removedResult.id)
+          ? [removedResult, ...current.results]
+          : current.results,
+      }));
     }
   };
 
@@ -1462,7 +1470,8 @@ export default function RandomArtistLab({ onBack }: { onBack: () => void }) {
             variant="ghost"
             onClick={(event) => {
               event.preventDefault();
-              patch({ generationParams: normalizeGenerationParams(params, params) });
+              const currentParams = useAppStore.getState().params;
+              patch({ generationParams: normalizeGenerationParams(currentParams, currentParams) });
             }}
           >
             {paramText.sync}

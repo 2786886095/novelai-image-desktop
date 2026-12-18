@@ -1026,6 +1026,9 @@ export interface AnlasQuoteRequest {
   account?: AccountSummary;
   /** Vibe refs already covered by the active run / earlier queued jobs (encoded once). */
   alreadyQueuedVibes?: number;
+  /** Optional queued job / run ownership ids so pinned vibe cache entries are released strictly by owner. */
+  queueJobId?: string;
+  runId?: string;
 }
 
 export interface AnlasQuoteResult {
@@ -2091,6 +2094,7 @@ export interface NaiDesktopApi {
   verifyToken: (token: string) => Promise<TokenStatus>;
   clearToken: () => Promise<{ ok: boolean }>;
   quoteAnlas: (request: AnlasQuoteRequest) => Promise<AnlasQuoteResult>;
+  releaseVibePins?: (filter?: { ownerId?: string; runId?: string }) => Promise<void>;
   generate: (
     params: GenerateParams,
     extras: GenerateExtras,

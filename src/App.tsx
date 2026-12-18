@@ -741,6 +741,17 @@ function OpusUsageDialog({ onClose }: { onClose: () => void }) {
     if (!captureMode) void refresh();
   }, [captureMode]);
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
   return <AppPortal>
     <div className="modal-backdrop opus-usage-backdrop" onMouseDown={onClose}>
       <section className="modal opus-usage-dialog" role="dialog" aria-modal="true" aria-labelledby="opus-usage-title" onMouseDown={(event) => event.stopPropagation()}>
@@ -824,6 +835,7 @@ function AdvancedParamsModal({ onClose, closing = false }: { onClose: () => void
   const mediumEffort = isNAIMediumEffort({ ...storedParams, model: isInpaintPanel ? inpaintModel : storedParams.model });
   const params = effectiveNAIEffortParams({ ...storedParams, model: isInpaintPanel ? inpaintModel : storedParams.model });
   const setParam = useAppStore((state) => state.setParam);
+  const applyParams = useAppStore((state) => state.applyParams);
   const settings = useAppStore((state) => state.settings);
   const t = useCallback((key: string) => desktopUiText(settings?.language, key), [settings?.language]);
 
@@ -880,10 +892,20 @@ function AdvancedParamsModal({ onClose, closing = false }: { onClose: () => void
         <footer>
           <Button
             onClick={() => {
-              for (const [key, value] of Object.entries(DEFAULT_PARAMS) as [keyof GenerateParams, any][]) {
-                if (key === "stylePrompt" || key === "negativePrompt") continue;
-                setParam(key, value);
-              }
+              applyParams({
+                steps: DEFAULT_PARAMS.steps,
+                cfgScale: DEFAULT_PARAMS.cfgScale,
+                cfgRescale: DEFAULT_PARAMS.cfgRescale,
+                sampler: DEFAULT_PARAMS.sampler,
+                noiseSchedule: DEFAULT_PARAMS.noiseSchedule,
+                ucPreset: DEFAULT_PARAMS.ucPreset,
+                qualityPreset: DEFAULT_PARAMS.qualityPreset,
+                qualityToggle: DEFAULT_PARAMS.qualityToggle,
+                transparentBackground: DEFAULT_PARAMS.transparentBackground,
+                autoAppendQuotedText: DEFAULT_PARAMS.autoAppendQuotedText,
+                smea: DEFAULT_PARAMS.smea,
+                smeaDyn: DEFAULT_PARAMS.smeaDyn,
+              });
             }}
           >
             <IconText icon="↺">{t("advanced.reset")}</IconText>
@@ -3011,6 +3033,16 @@ function PromptNormalizeModal({
   const [opts, setOpts] = useState<NormalizeOptions>(DEFAULT_NORMALIZE_OPTIONS);
   const preview = useMemo(() => normalizePrompt(value, opts), [value, opts]);
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
   return (
     <AppPortal>
       <div className="modal-backdrop normalize-backdrop" onMouseDown={onClose}>
@@ -6053,6 +6085,16 @@ function InputModal({
   const submit = () => { if(value.trim() && ratingValid) onConfirm(value, initialRating === undefined ? undefined : Number(rating)); };
   const language = useAppStore((state) => state.settings?.language);
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
   return (
     <AppPortal>
       <div className="modal-backdrop" onMouseDown={onClose}>
@@ -6161,6 +6203,17 @@ function TokenGuideModal({ onClose }: { onClose: () => void }) {
   const [previewImage, setPreviewImage] = useState("");
   const language = useAppStore((state) => state.settings?.language);
   const text = getTokenGuideText(language);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (previewImage) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose, previewImage]);
   const steps = text.steps.map((step, index) => ({
     ...step,
     image: `./tutorial/token-step-${index + 1}.webp`,
@@ -6697,25 +6750,44 @@ export function SettingsModal({ onClose, variant = "modal" }: { onClose: () => v
     void update("promptTemplates", existing.filter((t) => t.id !== id));
   }
 
+  const modelCheckSeqRef = useRef(0);
+  const tagCheckSeqRef = useRef(0);
+
   async function detectModels(kind: "reverse" | "convert" | "translate") {
+    const seq = ++modelCheckSeqRef.current;
     setModelCheckKind(kind);
     setModelCheckMessage(t("settings.detectModelsToast"));
     setDetectedModels([]);
     setDetectedKind(kind);
-    const result = await window.naiDesktop.listAiModels(kind);
-    setModelCheckKind("");
-    setModelCheckMessage(result.message);
-    setDetectedModels(result.models.slice(0, 80));
+    try {
+      const result = await window.naiDesktop.listAiModels(kind);
+      if (seq !== modelCheckSeqRef.current) return;
+      setModelCheckMessage(result.message);
+      setDetectedModels(result.models.slice(0, 80));
+    } catch (error) {
+      if (seq !== modelCheckSeqRef.current) return;
+      setModelCheckMessage(compactRemoteErrorText(error));
+    } finally {
+      if (seq === modelCheckSeqRef.current) setModelCheckKind("");
+    }
   }
 
   async function detectTagServer() {
+    const seq = ++tagCheckSeqRef.current;
     setTagTesting(true);
     setTagTestMessage(t("settings.detectTagToast"));
     setTagTestTags([]);
-    const result = await window.naiDesktop.testTagServer(tagTestQuery);
-    setTagTesting(false);
-    setTagTestMessage(result.message);
-    setTagTestTags(result.tags.slice(0, 12));
+    try {
+      const result = await window.naiDesktop.testTagServer(tagTestQuery);
+      if (seq !== tagCheckSeqRef.current) return;
+      setTagTestMessage(result.message);
+      setTagTestTags(result.tags.slice(0, 12));
+    } catch (error) {
+      if (seq !== tagCheckSeqRef.current) return;
+      setTagTestMessage(compactRemoteErrorText(error));
+    } finally {
+      if (seq === tagCheckSeqRef.current) setTagTesting(false);
+    }
   }
 
   const settingsShellText = getSettingsShellText(settings.language);
@@ -7529,7 +7601,7 @@ export function SettingsModal({ onClose, variant = "modal" }: { onClose: () => v
  *  remaining modal callers. */
 function SettingsFrame({ page, children }: { page: boolean; children: React.ReactNode }) {
   if (page) return <div className="settings-page">{children}</div>;
-  return <AppPortal><div className="modal-backdrop">{children}</div></AppPortal>;
+  return <AppPortal><div className="modal-backdrop settings-modal-backdrop">{children}</div></AppPortal>;
 }
 
 // ── Onboarding wizard ─────────────────────────────────────────────────────────
@@ -8294,20 +8366,20 @@ function MainPage() {
     return () => window.clearTimeout(timer);
   }, [toast, clearToast]);
 
-  // Settings is a page inside the shell now. Esc returns to the previous page
-  // unless a real dialog, popover or text field currently owns the key.
+  // Esc closes Settings in both Redesign and Classic modes unless a nested
+  // dialog, popover or text field currently owns the key.
   useEffect(() => {
-    if (!showSettings || !isRedesign) return;
+    if (!showSettings) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true'], [role='combobox'], [role='listbox']")) return;
-      if (document.querySelector(".modal-backdrop:not(.settings-page-backdrop), .app-confirm-backdrop, .select-menu-popover[data-disclosure-open='true'], .shell-palette")) return;
+      if (document.querySelector(".modal-backdrop:not(.settings-page-backdrop):not(.settings-modal-backdrop), .app-confirm-backdrop, .select-menu-popover[data-disclosure-open='true'], .shell-palette")) return;
       setShowSettings(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [showSettings, setShowSettings, isRedesign]);
+  }, [showSettings, setShowSettings]);
 
   return (
     <div className={clsx("app-shell", isRedesign && "studio-shell")} data-desktop-layout={isRedesign ? "redesign" : "classic"} data-studio-surface={showSettings ? "settings" : activeTab} data-rail={isRedesign ? (railCollapsed ? "collapsed" : "expanded") : undefined}>
@@ -8361,7 +8433,7 @@ function MainPage() {
                     </PersistentCanvasSurface>
                     <PersistentCanvasSurface active={activeTab === "inpaint"}>
                       <Suspense fallback={<div className="lazy-tool-loading" role="status" aria-busy="true"><span className="lazy-tool-spinner" aria-hidden="true" />{t("tool.loadingInpaint")}</div>}>
-                        <InpaintCanvas />
+                        <InpaintCanvas active={activeTab === "inpaint" && !showSettings} />
                       </Suspense>
                     </PersistentCanvasSurface>
                   </div>

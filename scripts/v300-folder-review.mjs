@@ -18,7 +18,13 @@ export function focusedFailureTree(dir,pid) {
     if(fs.statSync(file).size>2*1024*1024)return null;
     const bytes=fs.readFileSync(file);
     if(bytes.length<4||bytes.readUInt32LE(0)!==0xfd2fb528)return null;
-    return zstdDecompressSync(bytes,{maxOutputLength:8*1024*1024});
+    try {
+      return zstdDecompressSync(bytes,{maxOutputLength:8*1024*1024});
+    } catch {
+      // Unrelated xcresult blobs (e.g., diagnostics/logs) can compress below 2 MiB
+      // yet inflate beyond 8 MiB or require an external dictionary; skip them safely.
+      return null;
+    }
   }
   for(const name of fs.readdirSync(dir).filter(x=>idPattern.test(x))){
     const b=unpack(path.join(dir,name));if(!b)continue;
@@ -27,7 +33,7 @@ export function focusedFailureTree(dir,pid) {
   }
   if(refs.size!==1)return null;
   const [[ref,size]]=refs;const file=path.join(dir,'data.'+ref);
-  if(!fs.existsSync(file))return null;
+  if(!Number.isSafeInteger(size)||size<=0||size>8*1024*1024||!fs.existsSync(file))return null;
   const data=unpack(file);if(!data||data.length!==size)return null;
   const lines=data.toString('utf8').split(/\r?\n/);
   if(!new RegExp("^Attributes: Application, 0x[a-f0-9]+, pid: "+pid+", label: 'Langbai Studio'$").test(lines[0]))return null;

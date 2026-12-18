@@ -688,12 +688,15 @@ function tavernImageDefaults(character: ReturnType<typeof readAgentWorkspace>["c
 
 function smoothEmitter(conversationId: string, messageId: string) {
   let queue = "";
+  let emittedOffset = 0;
   let timer: NodeJS.Timeout | undefined;
   const flushQueued = () => {
     if (!queue) return;
     const delta = queue;
+    const offset = emittedOffset;
     queue = "";
-    emit({ kind: "message-delta", conversationId, messageId, delta });
+    emittedOffset += delta.length;
+    emit({ kind: "message-delta", conversationId, messageId, delta, offset });
   };
   return {
     push(delta: string) {
@@ -931,6 +934,7 @@ async function sendStudioPiMessage(request: AgentSendRequest) {
       prompt: promptMessagesWithImages(transcript, request.conversationId, attachmentTexts, true),
       signal: controller.signal, onText: (delta) => { streamed += delta; deltas.push(delta); }, emit,
       onTool: (tool) => {
+        deltas.flush();
         updateAgentConversation(request.conversationId, (target) => {
           const assistant = target.messages.find((item) => item.id === messageId);
           if (!assistant) return;
@@ -954,6 +958,7 @@ async function sendStudioPiMessage(request: AgentSendRequest) {
         if(sessionOptions.approvalMode==='auto')return true;
         const detail = JSON.stringify(preparation ? preparation.preview : args, null, 2);
         if (detail.length > 20_000) throw new Error('操作参数过长，未显示完整内容，已拒绝执行。');
+        deltas.flush();
         updateAgentConversation(request.conversationId, (target) => { target.status = 'waiting-permission'; });
         emitWorkspace();
         const allowed = await studioApprovals.request({

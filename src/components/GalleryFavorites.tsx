@@ -1,7 +1,7 @@
 import {LocalFavorites} from './LocalFavorites';
 import {favoritesText} from '../favorites-text';
 import {PreviewImageViewer} from "./PreviewImageViewer";
-import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
+import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 import {AppPortal,SelectMenu} from './ui';
 import {Icon} from './icons';
 import {useAppStore} from '../store';
@@ -10,8 +10,14 @@ import {onlineGallerySourceInfo} from '../online-gallery';
 import {galleryLibraryText,localizedGalleryTag} from '../gallery-labels';
 let snapshot:GalleryFavorite[]=[];let lastRaw:string|null|undefined;let readError='';const listeners=new Set<()=>void>();
 function getSnapshot(){try{const raw=localStorage.getItem(GALLERY_FAVORITES_KEY);if(raw!==lastRaw){snapshot=parseFavorites(raw);lastRaw=raw;}readError='';}catch(e){readError=String(e);}return snapshot;}
-function subscribe(fn:()=>void){listeners.add(fn);const refresh=()=>{lastRaw=undefined;fn();};const onStorage=(e:StorageEvent)=>{if(e.key===GALLERY_FAVORITES_KEY)refresh();};window.addEventListener('storage',onStorage);window.addEventListener('studio:collections-changed',refresh);return()=>{listeners.delete(fn);window.removeEventListener('storage',onStorage);window.removeEventListener('studio:collections-changed',refresh);};}
-function toggle(item:GalleryFavorite){const current=parseFavorites(localStorage.getItem(GALLERY_FAVORITES_KEY));const next=changeFavorite(current,item);localStorage.setItem(GALLERY_FAVORITES_KEY,JSON.stringify({version:1,items:next}));lastRaw=undefined;listeners.forEach(fn=>fn());}
+const notifyFavoritesChanged=()=>{lastRaw=undefined;listeners.forEach(fn=>fn());};
+const onFavoritesStorage=(e:StorageEvent)=>{if(e.key===GALLERY_FAVORITES_KEY)notifyFavoritesChanged();};
+function subscribe(fn:()=>void){
+ if(!listeners.size){window.addEventListener('storage',onFavoritesStorage);window.addEventListener('studio:collections-changed',notifyFavoritesChanged);}
+ listeners.add(fn);
+ return()=>{listeners.delete(fn);if(!listeners.size){window.removeEventListener('storage',onFavoritesStorage);window.removeEventListener('studio:collections-changed',notifyFavoritesChanged);}};
+}
+function toggle(item:GalleryFavorite){const current=parseFavorites(localStorage.getItem(GALLERY_FAVORITES_KEY));const next=changeFavorite(current,item);localStorage.setItem(GALLERY_FAVORITES_KEY,JSON.stringify({version:1,items:next}));notifyFavoritesChanged();}
 export function GalleryFavoriteButton({item,prepare}:{item:GalleryFavorite;prepare?:()=>Promise<GalleryFavorite>}){
  const items=useSyncExternalStore(subscribe,getSnapshot,()=>snapshot),language=useAppStore(s=>s.settings?.language),text=galleryLibraryText(language),toast=useAppStore(s=>s.setToast);const [busy,setBusy]=useState(false);
  const saved=items.some(x=>favoriteKey(x)===favoriteKey(item));
@@ -31,7 +37,7 @@ export function GalleryFavoritesLibrary({onClose,embedded=false}:{onClose:()=>vo
  const [sort,setSort]=useState<FavoriteSort>('newest'),[query,setQuery]=useState(''),[source,setSource]=useState('all'),[page,setPage]=useState(1),[size,setSize]=useState(12),[selected,setSelected]=useState<GalleryFavorite|null>(null),[index,setIndex]=useState(0);
  const availableSource=source==='all'||items.some(item=>item.source===source)?source:'all';
  useEffect(()=>{if(source!==availableSource){setSource(availableSource);setPage(1);}},[availableSource,source]);
- const filtered=orderFavorites(items.filter(i=>(availableSource==='all'||i.source===availableSource)&&`${i.title} ${localizedGalleryTag(i.title,language)} ${i.author} ${i.prompt}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())),sort,language);
+ const filtered=useMemo(()=>{const q=query.toLocaleLowerCase();return orderFavorites(items.filter(i=>(availableSource==='all'||i.source===availableSource)&&`${i.title} ${localizedGalleryTag(i.title,language)} ${i.author} ${i.prompt}`.toLocaleLowerCase().includes(q)),sort,language);},[items,availableSource,language,query,sort]);
  const pages=Math.max(1,Math.ceil(filtered.length/size)),shownPage=Math.min(page,pages);const toast=useAppStore(s=>s.setToast);
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){if(embedded&&(!selected||!rootRef.current?.getClientRects().length))return;if(e.target instanceof Element&&e.target.closest('.favorite-caption form'))return;if(document.querySelector('.favorite-preview-overlay,.image-preview-dialog'))return;if(document.querySelector('.select-menu-popover[data-disclosure-open="true"]'))return;e.stopPropagation();if(selected)setSelected(null);else if(!embedded)onClose();}};window.addEventListener('keydown',key,true);return()=>window.removeEventListener('keydown',key,true);},[selected,onClose,embedded]);
  const unified=favoritesText(language);

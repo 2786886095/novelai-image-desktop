@@ -2838,6 +2838,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> generate() async {
     if (_naiChanging) throw StateError('账号正在切换，未提交请求');
+    final initialHistoryGroupId = generationGroupId;
     _naiOperationCount++;
     final stopEpoch = _stopEpoch;
     _preparingGeneration++;
@@ -2870,7 +2871,6 @@ class AppState extends ChangeNotifier {
     final initialParams = params.copy();
     final initialExtras = extras.copy();
     final initialSeed = initialParams.seed;
-    final initialHistoryGroupId = generationGroupId;
     _clearGenerationPreview(notify: false);
     busy = true;
     status = _rt('status.readingCharge');
@@ -2983,6 +2983,7 @@ class AppState extends ChangeNotifier {
         GenerateExtras taskExtras;
         String taskHistoryGroupId;
         var taskQuote = 0;
+        String? activeJobId;
         if (!skipInitial && initialIndex < initialTotal) {
           taskParams = initialParams.copy();
           taskExtras = initialExtras.copy();
@@ -3009,6 +3010,7 @@ class AppState extends ChangeNotifier {
             continue;
           }
           final job = generationQueue.removeAt(0);
+          activeJobId = job.id;
           taskParams = job.params.copy();
           taskExtras = job.extras.copy();
           taskHistoryGroupId = job.historyGroupId;
@@ -3033,49 +3035,80 @@ class AppState extends ChangeNotifier {
             'total': queueProgress?.total ?? initialTotal,
           }),
         ));
-        try {
-          if (_cancelGenerationRequested || clearQueueRequested) continue;
-          _clearGenerationPreview(notify: false);
-          _activeGenerationItem = true;
-          final (images, seed) = await _queueRequest(stopEpoch, () => api.generate(
-            token,
-            settings,
-            taskParams,
-            taskExtras,
-            onPreview:
-                settings.streamPreviewEnabled ? _handleGenerationPreview : null,
-          ));
-          if (images.isEmpty) throw Exception(_rt('error.apiNoImages'));
           final items = <HistoryItem>[];
-          for (final bytes in images) {
-            items.add(await storage.saveImage(
-              bytes,
-              taskParams,
-              seed,
-              feature: 't2i',
-              groupId: taskHistoryGroupId.ifEmptyNull,
-              charCaptions: taskExtras.charCaptions,
-            ));
-          }
-          comparisonAutoOpenPending=false;
-          comparisonSurface='generate:t2i';
-          comparisonBefore=current==null?null:WorkingImage(filePath:current!.filePath,width:current!.width,height:current!.height);
-          comparisonAfter=WorkingImage(filePath:items.first.filePath,width:items.first.width,height:items.first.height);
-          status = _rt('status.savingImage');
-          notifyListeners();
-          await _commitCompletedHistory(items);
-          _clearGenerationPreview(notify: false);
-          completed += items.length;
-          // The images are already saved at this point — a balance-refresh
-          // hiccup here must not flip an already-successful item to failed.
           try {
-            account = await _fetchAccountPreservingLast(token);
-          } catch (_) {
-            /* balance will catch up on the next natural refresh */
-          }
-        } on GenerationCancelledException {
-          _cancelGenerationRequested = true;
-        } catch (error) {
+            if (_cancelGenerationRequested || clearQueueRequested) continue;
+            _clearGenerationPreview(notify: false);
+            _activeGenerationItem = true;
+            final (images, seed) = await _queueRequest(stopEpoch, () => api.generate(
+              token,
+              settings,
+              taskParams,
+              taskExtras,
+              onPreview:
+                  settings.streamPreviewEnabled ? _handleGenerationPreview : null,
+            ));
+            if (images.isEmpty) throw Exception(_rt('error.apiNoImages'));
+            for (final bytes in images) {
+              try {
+                items.add(await storage.saveImage(
+                  bytes,
+                  taskParams,
+                  seed,
+                  feature: 't2i',
+                  groupId: taskHistoryGroupId.ifEmptyNull,
+                  charCaptions: taskExtras.charCaptions,
+                ));
+              } on SavedImageHistoryException catch (error) {
+                items.add(error.item);
+                rethrow;
+              }
+            }
+            comparisonAutoOpenPending=false;
+            comparisonSurface='generate:t2i';
+            comparisonBefore=current==null?null:WorkingImage(filePath:current!.filePath,width:current!.width,height:current!.height);
+            comparisonAfter=WorkingImage(filePath:items.first.filePath,width:items.first.width,height:items.first.height);
+            status = _rt('status.savingImage');
+            notifyListeners();
+            await _commitCompletedHistory(items);
+            _clearGenerationPreview(notify: false);
+            completed += items.length;
+            // The images are already saved at this point — a balance-refresh
+            // hiccup here must not flip an already-successful item to failed.
+            try {
+              account = await _fetchAccountPreservingLast(token);
+            } catch (_) {
+              /* balance will catch up on the next natural refresh */
+            }
+          } on GenerationCancelledException {
+            _cancelGenerationRequested = true;
+          } on SavedImageHistoryException catch (error) {
+            if (items.isNotEmpty) {
+              comparisonAutoOpenPending = false;
+              comparisonSurface = 'generate:t2i';
+              comparisonBefore = current == null
+                  ? null
+                  : WorkingImage(
+                      filePath: current!.filePath,
+                      width: current!.width,
+                      height: current!.height);
+              comparisonAfter = WorkingImage(
+                  filePath: items.first.filePath,
+                  width: items.first.width,
+                  height: items.first.height);
+              await _commitCompletedHistory(items);
+            }
+            _clearGenerationPreview(notify: false);
+            failed++;
+            lastError =
+                '${platformFeatureText(settings.language, 'historyFailed')} (${error.item.filePath})';
+            status = lastError;
+            // History persistence failed: stop submitting remaining paid jobs
+            // immediately so no additional Anlas is spent while storage is broken.
+            _cancelGenerationRequested = true;
+            generationQueue.clear();
+            skipInitial = true;
+          } catch (error) {
           failed++;
           lastError = error.toString().replaceFirst('Exception: ', '');
           final statusCode =
@@ -3096,6 +3129,9 @@ class AppState extends ChangeNotifier {
             skipInitial = true;
           }
         } finally {
+          if (activeJobId != null) {
+            api.releasePinnedVibes(ownerId: activeJobId);
+          }
           queueReservedAnlas = max(0, queueReservedAnlas - taskQuote);
           _activeGenerationItem = false;
           _activeTaskQuote = 0;
@@ -3117,7 +3153,7 @@ class AppState extends ChangeNotifier {
           : null;
       final spentText = _spentText(lastAnlasSpent);
       if (CompletionAudio.shouldPlay(cancelled:_cancelGenerationRequested,completed:completed)) unawaited(CompletionAudio.play(settings.completionSound));
-      if (_cancelGenerationRequested) {
+      if (_cancelGenerationRequested && failed == 0) {
         status = _rf('status.generationCancelled', {'spent': spentText});
       } else if (failed > 0) {
         status = _rf('status.generationFailedSome', {
@@ -3135,6 +3171,7 @@ class AppState extends ChangeNotifier {
     } catch (error) {
       status = error.toString().replaceFirst('Exception: ', '');
     } finally {
+      api.releasePinnedVibes();
       _clearGenerationPreview(notify: false);
       busy = false;
       generationQueueRunning = false;
@@ -3220,6 +3257,7 @@ class AppState extends ChangeNotifier {
       }
       final index = generationQueue.indexWhere((job) => job.id == jobId);
       if (index < 0) return;
+      api.pinCachedVibes(jobId, snapshot.model, snapshotExtras);
       generationQueue[index]
         ..quotedAnlas = quotedAnlas
         ..quotePending = false;
@@ -3263,6 +3301,7 @@ class AppState extends ChangeNotifier {
     final index = generationQueue.indexWhere((job) => job.id == id);
     if (index < 0) return;
     final removed = generationQueue.removeAt(index);
+    api.releasePinnedVibes(ownerId: removed.id);
     queueReservedAnlas = max(0, queueReservedAnlas - removed.quotedAnlas);
     final progress = queueProgress;
     if (progress != null) {
@@ -3275,6 +3314,9 @@ class AppState extends ChangeNotifier {
   }
 
   void clearPendingGenerationQueue() {
+    for (final job in generationQueue) {
+      api.releasePinnedVibes(ownerId: job.id);
+    }
     generationQueue.clear();
     queueAdding = false;
     clearQueueRequested = generationQueueRunning;
@@ -3317,6 +3359,7 @@ class AppState extends ChangeNotifier {
     _cancelGenerationRequested = true;
     if(_stationChoice?.isCompleted==false)_stationChoice!.complete(false);
     generationQueue.clear();
+    api.releasePinnedVibes();
     queueReservedAnlas = 0;
     api.cancelActiveGeneration();
     status = _rt('status.cancellingQueue');
@@ -3366,7 +3409,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> generateI2I({String comparisonTool='generate:i2i', I2IParams? enhanceParams}) async {
-    final runParams = enhanceParams ?? i2i;
+    final runParams = (enhanceParams ?? i2i).copy();
+    final targetGroupId = generationGroupId;
     if (_naiChanging) throw StateError('账号正在切换，未提交请求');
     _naiOperationCount++;
     final stopEpoch = _stopEpoch;
@@ -3511,23 +3555,28 @@ class AppState extends ChangeNotifier {
               'total': total,
             }),
           ));
+          final items = <HistoryItem>[];
           try {
             if (clearQueueRequested || _cancelGenerationRequested) break;
             _activeGenerationItem = true;
             final (images, seed) = await _queueRequest(stopEpoch, () => api.img2img(
                 token, settings, taskParams, initialExtras.copy(), image, runParams));
             if (images.isEmpty) throw Exception(_rt('error.i2iNoImages'));
-            final items = <HistoryItem>[];
             for (final bytes in images) {
               final actualSize = runParams.upscaledEnhance
                   ? decodeImageDimensions(bytes)
                   : (taskParams.width, taskParams.height);
-              items.add(await storage.saveImage(bytes, taskParams, seed,
-                  feature: 'i2i',
-                  width: actualSize.$1,
-                  height: actualSize.$2,
-                  groupId: generationGroupId.ifEmptyNull,
-                  charCaptions: initialExtras.charCaptions));
+              try {
+                items.add(await storage.saveImage(bytes, taskParams, seed,
+                    feature: 'i2i',
+                    width: actualSize.$1,
+                    height: actualSize.$2,
+                    groupId: targetGroupId.ifEmptyNull,
+                    charCaptions: initialExtras.charCaptions));
+              } on SavedImageHistoryException catch (error) {
+                items.add(error.item);
+                rethrow;
+              }
             }
             comparisonAutoOpenPending=automaticComparisonAllowed(comparisonTool);
             comparisonSurface = comparisonTool;
@@ -3543,6 +3592,29 @@ class AppState extends ChangeNotifier {
                 latestI2IResult: enhanceParams == null ? comparisonAfter : null);
             completed += items.length;
           } on GenerationCancelledException {
+            _cancelGenerationRequested = true;
+          } on SavedImageHistoryException catch (error) {
+            if (items.isNotEmpty) {
+              comparisonAutoOpenPending =
+                  automaticComparisonAllowed(comparisonTool);
+              comparisonSurface = comparisonTool;
+              comparisonBefore = source;
+              comparisonAfter = WorkingImage(
+                filePath: items.first.filePath,
+                width: items.first.width,
+                height: items.first.height,
+              );
+              await _commitCompletedHistory(items,
+                  useAsWorkbench: i2iSourceMode == 'latest',
+                  sourceRevision: sourceRevision,
+                  latestI2IResult:
+                      enhanceParams == null ? comparisonAfter : null);
+            }
+            failed++;
+            lastError =
+                '${platformFeatureText(settings.language, 'historyFailed')} (${error.item.filePath})';
+            status = lastError;
+            // History persistence failed: stop remaining paid i2i batch items.
             _cancelGenerationRequested = true;
           } catch (error) {
             failed++;
@@ -3714,6 +3786,7 @@ class AppState extends ChangeNotifier {
     if (_naiChanging) throw StateError('账号正在切换，未提交请求');
     final source = inpaintInputImage;
     final sourceMode = inpaintSourceMode;
+    final targetGroupId = generationGroupId;
     _naiOperationCount++;
     try {
     await _withTokenRun((token) async {
@@ -3774,14 +3847,40 @@ class AppState extends ChangeNotifier {
           extras: taskExtras,region: taskRegion);
       if (images.isEmpty) throw Exception(_rt('error.inpaintNoImages'));
       final items = <HistoryItem>[];
-      for (final bytes in images) {
-        items.add(await storage.saveImage(bytes, taskParams, seed,
-            feature: 'inpaint',
-            model: usedModel,
+      try {
+        for (final bytes in images) {
+          try {
+            items.add(await storage.saveImage(bytes, taskParams, seed,
+                feature: 'inpaint',
+                model: usedModel,
+                width: targetWidth,
+                height: targetHeight,
+                groupId: targetGroupId.ifEmptyNull,
+                charCaptions: taskExtras.charCaptions));
+          } on SavedImageHistoryException catch (error) {
+            items.add(error.item);
+            rethrow;
+          }
+        }
+      } on SavedImageHistoryException catch (error) {
+        if (items.isNotEmpty) {
+          _completeInpaintEdit(editSession);
+          comparisonAutoOpenPending = true;
+          comparisonSurface = 'inpaint';
+          comparisonBefore = source;
+          comparisonAfter = WorkingImage(
+            filePath: items.first.filePath,
             width: targetWidth,
             height: targetHeight,
-            groupId: generationGroupId.ifEmptyNull,
-            charCaptions: taskExtras.charCaptions));
+          );
+          await _commitCompletedHistory(items,
+              useAsWorkbench:
+                  sourceMode == 'latest' && inpaintInputImage == source,
+              sourceRevision: sourceRevision);
+        }
+        status =
+            '${platformFeatureText(settings.language, 'historyFailed')} (${error.item.filePath})';
+        return;
       }
       _completeInpaintEdit(editSession);
       comparisonAutoOpenPending=true;
@@ -3808,6 +3907,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> upscale() async {
     if (_naiChanging) throw StateError('账号正在切换，未提交请求');
+    final targetGroupId = generationGroupId;
     _naiOperationCount++;
     try {
     await _withTokenRun((token) async {
@@ -3835,7 +3935,7 @@ class AppState extends ChangeNotifier {
           model: 'upscale',
           width: plan.width,
           height: plan.height,
-          groupId: generationGroupId.ifEmptyNull);
+          groupId: targetGroupId.ifEmptyNull);
       comparisonAutoOpenPending=true;comparisonSurface='postprocess:upscale';comparisonBefore=dims;comparisonAfter=WorkingImage(filePath:item.filePath,width:item.width,height:item.height);
       await _commitCompletedHistory([item], useAsWorkbench: true);
       status = _rf('status.upscaleDone',
@@ -3847,6 +3947,7 @@ class AppState extends ChangeNotifier {
   Future<void> augment() async {
     if(busy)throw StateError('Another image operation is running');
     if (_naiChanging) throw StateError('账号正在切换，未提交请求');
+    final targetGroupId = generationGroupId;
     _naiOperationCount++;
     final scope=GenerationScope(cancellationMessage:switch(settings.language){
       'zh-TW'=>'後處理已取消，保留原圖。','en-US'=>'Postprocessing cancelled; original preserved.',
@@ -3862,7 +3963,8 @@ class AppState extends ChangeNotifier {
       final image = await _workbenchBytes();
       final dims = workbenchImage;
       if (dims == null) throw Exception(_rt('error.imageRequired'));
-      final prepared = prepareDirectorImage(await processingImageBytes(image));
+      final prepared =
+          await prepareDirectorImageAsync(await processingImageBytes(image));
       final before = await _authorizeQuotedRun(
         token,
         (fresh) => calculateDirectorAnlas(
@@ -3893,7 +3995,7 @@ class AppState extends ChangeNotifier {
       for (final bytes in images) {
         if (scope.cancelled) break;
         final restored = prepared.resized
-            ? resizeImageToSize(
+            ? await resizeImageToSizeAsync(
                 bytes,
                 prepared.originalWidth,
                 prepared.originalHeight,
@@ -3904,7 +4006,7 @@ class AppState extends ChangeNotifier {
             model: 'director-$tool',
             width: prepared.originalWidth,
             height: prepared.originalHeight,
-            groupId: generationGroupId.ifEmptyNull));
+            groupId: targetGroupId.ifEmptyNull));
         savedOutputs = true;
       }
       // Persistence cannot be undone safely once an output is durable. A Stop
@@ -4852,13 +4954,16 @@ class AppState extends ChangeNotifier {
   Future<void> moveHistoryItems(Set<String> ids,String? groupId) async {
     if(ids.any(_historyFileOperations.contains))throw StateError('Images are being processed');
     _historyFileOperations.addAll(ids);
+    final previous=List<HistoryItem>.of(history);
     try {history=await storage.moveHistoryItems(Set.of(ids),groupId);
+      _rebindConvertedHistoryPaths(previous);
+      for(final item in previous){if(ids.contains(item.id))evictImageFileCache(item.filePath);}
       if(current!=null)current=history.where((h)=>h.id==current!.id).firstOrNull;notifyListeners();}
     finally {_historyFileOperations.removeAll(ids);}
   }
   void _forgetHistoryImages(Set<String> ids,List<HistoryItem> previous) {
     final paths=previous.where((h)=>ids.contains(h.id) && !history.any((live)=>live.filePath==h.filePath)).map((h)=>h.filePath).toSet();
-    for(final path in paths){unawaited(imageFileProvider(File(path)).evict());}
+    for(final path in paths){evictImageFileCache(path);}
     if(current!=null && ids.contains(current!.id))current=history.firstOrNull;
     if(paths.contains(workbenchImage?.filePath)){_workbenchLoadRevision++;workbenchImage=null;}
     if(paths.contains(_latestI2IResult?.filePath))_latestI2IResult=null;
@@ -4874,6 +4979,59 @@ class AppState extends ChangeNotifier {
       _forgetHistoryImages(result.removedIds,previous);notifyListeners();return result;}
     finally {_historyFileOperations.removeAll(ids);}
   }
+  void _rebindHistoryPaths(
+    Map<String, String> changed, {
+    Map<String, HistoryItem>? liveById,
+  }) {
+    if (changed.isEmpty) return;
+    for (final oldPath in changed.keys) {
+      evictImageFileCache(oldPath);
+    }
+    final selected = current;
+    if (selected != null) {
+      if (liveById != null && liveById.containsKey(selected.id)) {
+        current = liveById[selected.id];
+      } else if (changed.containsKey(selected.filePath)) {
+        current = HistoryItem.fromJson({
+          ...selected.toJson(),
+          'filePath': changed[selected.filePath]!,
+        });
+      }
+    }
+    WorkingImage? rebind(WorkingImage? image) {
+      if (image == null) return null;
+      final path = changed[image.filePath];
+      return path == null
+          ? image
+          : WorkingImage(filePath: path, width: image.width, height: image.height);
+    }
+    if (workbenchImage != null && changed.containsKey(workbenchImage!.filePath)) {
+      _workbenchLoadRevision++;
+    }
+    workbenchImage = rebind(workbenchImage);
+    i2iOriginalImage = rebind(i2iOriginalImage);
+    _latestI2IResult = rebind(_latestI2IResult);
+    comparisonBefore = rebind(comparisonBefore);
+    comparisonAfter = rebind(comparisonAfter);
+    final edit = inpaintEditSession;
+    if (edit != null &&
+        (changed.containsKey(edit.source.filePath) ||
+            (edit.original != null &&
+                changed.containsKey(edit.original!.filePath)))) {
+      inpaintEditSession = InpaintEditSession(
+        source: rebind(edit.source)!,
+        original: rebind(edit.original),
+        sourceMode: edit.sourceMode,
+        engine: edit.engine,
+        sizeMode: edit.sizeMode,
+        customSize: edit.customSize,
+        region: edit.region,
+        maskBytes: edit.maskBytes,
+        strokes: edit.strokes,
+        inverted: edit.inverted,
+      );
+    }
+  }
   void _rebindConvertedHistoryPaths(List<HistoryItem> previous) {
     final live = {for (final item in history) item.id: item};
     final changed = <String, String>{};
@@ -4881,20 +5039,7 @@ class AppState extends ChangeNotifier {
       final next = live[item.id];
       if (next != null && next.filePath != item.filePath) changed[item.filePath] = next.filePath;
     }
-    if (changed.isEmpty) return;
-    for (final oldPath in changed.keys) { unawaited(imageFileProvider(File(oldPath)).evict()); }
-    final selected = current;
-    if (selected != null && live.containsKey(selected.id)) current = live[selected.id];
-    WorkingImage? rebind(WorkingImage? image) {
-      final path = image == null ? null : changed[image.filePath];
-      return path == null ? image : WorkingImage(filePath: path, width: image!.width, height: image.height);
-    }
-    if (workbenchImage != null && changed.containsKey(workbenchImage!.filePath)) _workbenchLoadRevision++;
-    workbenchImage = rebind(workbenchImage);
-    i2iOriginalImage = rebind(i2iOriginalImage);
-    _latestI2IResult = rebind(_latestI2IResult);
-    comparisonBefore = rebind(comparisonBefore);
-    comparisonAfter = rebind(comparisonAfter);
+    _rebindHistoryPaths(changed, liveById: live);
   }
   bool get hasPendingHistoryReconciliation => storage.historyReconcilePending;
   bool _reconcilingHistory=false;
@@ -4931,8 +5076,10 @@ class AppState extends ChangeNotifier {
         try {await storage.discardRenameCopy(renamed);}catch(_){}
         rethrow;
       }
-      if (current?.id==id) current=committed;
-      if(workbenchImage?.filePath==original.filePath)workbenchImage=WorkingImage(filePath:committed.filePath,width:committed.width,height:committed.height);
+      _rebindHistoryPaths(
+        {original.filePath: committed.filePath},
+        liveById: {committed.id: committed},
+      );
       final cleaned=await storage.finishRenameCopy(original,renamed,
         deleteOriginal:!history.any((item)=>item.id!=id&&item.filePath==original.filePath));
       if(!cleaned){status=switch(settings.language){
@@ -4984,6 +5131,9 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       await storage.deleteHistoryFiles(targets);
+      for (final path in targets) {
+        evictImageFileCache(path);
+      }
     } catch (_) {
       final restored = List<HistoryItem>.of(history);
       for (final entry in removed) {

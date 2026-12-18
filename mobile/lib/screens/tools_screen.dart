@@ -187,7 +187,7 @@ class _InpaintPanelState extends State<_InpaintPanel> {
         child: Stack(fit: StackFit.expand, children: [
           imageFile(File(workbench.filePath), fit: BoxFit.fill),
           CustomPaint(key: const ValueKey('inpaint-mask-exact-preview'),
-            painter: _InpaintMaskRasterPainter(raster: raster, inverted: inverted,
+            painter: _InpaintMaskRasterPainter(raster: raster, revision: raster.revision, inverted: inverted,
               color: maskColor.withOpacity(maskOpacity))),
         ]),
       )]);
@@ -319,6 +319,7 @@ class _InpaintPanelState extends State<_InpaintPanel> {
                                   'inpaint-mask-summary-preview'),
                               painter: _InpaintMaskRasterPainter(
                                 raster: raster,
+                                revision: raster.revision,
                                 inverted: inverted,
                                 color: maskColor.withOpacity(maskOpacity),
                               ),
@@ -414,7 +415,7 @@ class _InpaintPanelState extends State<_InpaintPanel> {
               label: t('tools.stylePrompt'),
               value: state.params.stylePrompt,
               lockKind: 'style',
-              onChanged: (v) => state.setParam((p) => p.stylePrompt = v),
+              onChanged: (v) => state.setTypingParam((p) => p.stylePrompt = v),
             ),
             const SizedBox(height: 12),
             PromptEditor(
@@ -435,7 +436,8 @@ class _InpaintPanelState extends State<_InpaintPanel> {
               value: state.params.negativePrompt,
               maxLines: 3,
               lockKind: 'negative',
-              onChanged: (v) => state.setParam((p) => p.negativePrompt = v),
+              onChanged: (v) =>
+                  state.setTypingParam((p) => p.negativePrompt = v),
             ),
             const SizedBox(height: 12),
             if(state.inpaintEngine=='novelai') InpaintSizeControls(mode: state.inpaintSizeMode, language: language, custom: state.inpaintCustomSize,
@@ -586,11 +588,13 @@ class _InpaintPanelState extends State<_InpaintPanel> {
 
 class _InpaintMaskRasterPainter extends CustomPainter {
   final InpaintMaskRaster raster;
+  final int revision;
   final bool inverted;
   final Color color;
 
   const _InpaintMaskRasterPainter({
     required this.raster,
+    required this.revision,
     required this.inverted,
     required this.color,
   });
@@ -604,7 +608,11 @@ class _InpaintMaskRasterPainter extends CustomPainter {
       );
 
   @override
-  bool shouldRepaint(covariant _InpaintMaskRasterPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _InpaintMaskRasterPainter oldDelegate) =>
+      oldDelegate.raster != raster ||
+      oldDelegate.revision != revision ||
+      oldDelegate.inverted != inverted ||
+      oldDelegate.color != color;
 }
 
 // Generation parameters for redraw, mirroring the generate screen (model is the
@@ -651,7 +659,9 @@ class _RedrawParams extends StatelessWidget {
             max: 50,
             divisions: 49,
             display: '${p.steps}',
-            onChanged: (v) => state.setParam((x) => x.steps = v.round()),
+            onChanged: (v) =>
+                state.setParamTransient((x) => x.steps = v.round()),
+            onChangeEnd: (_) => state.flushParamPersistence(),
           ),
           _ParamSlider(
             label: 'CFG Scale',
@@ -660,8 +670,9 @@ class _RedrawParams extends StatelessWidget {
             max: 10,
             divisions: 45,
             display: p.cfgScale.toStringAsFixed(1),
-            onChanged: (v) => state.setParam(
+            onChanged: (v) => state.setParamTransient(
                 (x) => x.cfgScale = double.parse(v.toStringAsFixed(1))),
+            onChangeEnd: (_) => state.flushParamPersistence(),
           ),
           _ParamSlider(
             label: 'CFG Rescale',
@@ -670,8 +681,9 @@ class _RedrawParams extends StatelessWidget {
             max: 1,
             divisions: 100,
             display: p.cfgRescale.toStringAsFixed(2),
-            onChanged: (v) => state.setParam(
+            onChanged: (v) => state.setParamTransient(
                 (x) => x.cfgRescale = double.parse(v.toStringAsFixed(2))),
+            onChangeEnd: (_) => state.flushParamPersistence(),
           ),
           const SizedBox(height: 8),
           StudioDropdownButtonFormField<int>(
@@ -742,6 +754,7 @@ class _ParamSlider extends StatelessWidget {
   final int divisions;
   final String display;
   final ValueChanged<double> onChanged;
+  final ValueChanged<double>? onChangeEnd;
   const _ParamSlider({
     required this.label,
     required this.value,
@@ -750,6 +763,7 @@ class _ParamSlider extends StatelessWidget {
     required this.divisions,
     required this.display,
     required this.onChanged,
+    this.onChangeEnd,
   });
 
   @override
@@ -766,6 +780,7 @@ class _ParamSlider extends StatelessWidget {
             max: max,
             divisions: divisions,
             onChanged: onChanged,
+            onChangeEnd: onChangeEnd,
           ),
         ],
       );

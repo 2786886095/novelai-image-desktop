@@ -1,4 +1,5 @@
 import { desktopUiText } from "./i18n";
+import { compactRemoteErrorText } from "./error-message";
 import { OUTFIT_REFERENCE_TYPES } from "./types";
 import {EditableGroupMenu} from './components/EditableGroupMenu';
 import {PreviewImageViewer} from './components/PreviewImageViewer';
@@ -216,16 +217,32 @@ export function ReferencePresetQuickSaveDialog({ source, onClose }: { source: Qu
   const [groups, setGroups] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    void window.naiDesktop.listReferencePresets().then((library) => setGroups(library.groups));
+    void window.naiDesktop.listReferencePresets().then((library) => setGroups(library.groups)).catch(() => undefined);
   }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector(".select-menu-popover[data-disclosure-open='true'], .app-confirm-backdrop")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
   const save = async () => {
     if (!name.trim()) return setToast(text.chooseRequired);
     setBusy(true);
-    const { previewUrl: _previewUrl, ...payload } = source;
-    const result = await window.naiDesktop.saveReferencePreset({ ...payload, name, group });
-    setBusy(false);
-    setToast(result.ok ? text.saved : result.message || text.chooseRequired);
-    if (result.ok) onClose();
+    try {
+      const { previewUrl: _previewUrl, ...payload } = source;
+      const result = await window.naiDesktop.saveReferencePreset({ ...payload, name, group });
+      setToast(result.ok ? text.saved : result.message || text.chooseRequired);
+      if (result.ok) onClose();
+    } catch (error) {
+      setToast(compactRemoteErrorText(error, { fallback: text.chooseRequired }));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <AppPortal>
@@ -306,8 +323,23 @@ export default function ReferencePresetManager({
     window.addEventListener("langbai:reference-presets-changed", onImported);
     return () => window.removeEventListener("langbai:reference-presets-changed", onImported);
   }, [refresh]);
-  useEffect(() => { globalThis.localStorage?.setItem(LOCAL_GRID_COLUMNS_KEY, String(gridColumns)); }, [gridColumns]);
-  useEffect(() => { globalThis.localStorage?.setItem(LOCAL_PAGE_SIZE_KEY, String(localPageSize)); }, [localPageSize]);
+  useEffect(() => { try { globalThis.localStorage?.setItem(LOCAL_GRID_COLUMNS_KEY, String(gridColumns)); } catch { /* ignore */ } }, [gridColumns]);
+  useEffect(() => { try { globalThis.localStorage?.setItem(LOCAL_PAGE_SIZE_KEY, String(localPageSize)); } catch { /* ignore */ } }, [localPageSize]);
+  useEffect(() => {
+    if (!deleteGroupTarget && !showCreate && !(modal && onBack)) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (previewPreset) return;
+      if (document.querySelector(".select-menu-popover[data-disclosure-open='true'], .app-confirm-backdrop")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (deleteGroupTarget) setDeleteGroupTarget(null);
+      else if (showCreate) setShowCreate(false);
+      else if (modal && onBack) onBack();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [deleteGroupTarget, showCreate, previewPreset, modal, onBack]);
   useLayoutEffect(() => {
     if (!sectionRef.current || document.hidden || motionReduced()) return;
     return animateStudioEntry(sectionRef.current, 150);
@@ -339,17 +371,22 @@ export default function ReferencePresetManager({
   const save = async () => {
     if (!source || !name.trim()) return setToast(text.chooseRequired);
     setBusy(true);
-    const result = await window.naiDesktop.saveReferencePreset({
-      name, group, kind, base64: source.base64, extension: source.extension,
-      infoExtracted, strength, preciseType, fidelity, informationExtracted: 1,
-      width: source.width, height: source.height,
-    });
-    setBusy(false);
-    if (!result.ok) return setToast(result.message || text.chooseRequired);
-    setLibrary(result.library || EMPTY_LIBRARY);
-    setName(""); setSource(null);
-    setShowCreate(false);
-    setToast(text.saved);
+    try {
+      const result = await window.naiDesktop.saveReferencePreset({
+        name, group, kind, base64: source.base64, extension: source.extension,
+        infoExtracted, strength, preciseType, fidelity, informationExtracted: 1,
+        width: source.width, height: source.height,
+      });
+      if (!result.ok) return setToast(result.message || text.chooseRequired);
+      setLibrary(result.library || EMPTY_LIBRARY);
+      setName(""); setSource(null);
+      setShowCreate(false);
+      setToast(text.saved);
+    } catch (error) {
+      setToast(compactRemoteErrorText(error, { fallback: text.chooseRequired }));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const applyOne = async (preset: ReferencePreset) => {
@@ -421,47 +458,67 @@ export default function ReferencePresetManager({
 
   const runOperation = async (operation: () => Promise<{ ok: boolean; message?: string; library?: ReferencePresetLibrary }>, success: string) => {
     setBusy(true);
-    const result = await operation();
-    setBusy(false);
-    if (result.library) setLibrary(result.library);
-    else if (result.ok) await refresh();
-    setToast(result.ok ? success : result.message || success);
+    try {
+      const result = await operation();
+      if (result.library) setLibrary(result.library);
+      else if (result.ok) await refresh();
+      setToast(result.ok ? success : result.message || success);
+    } catch (error) {
+      setToast(compactRemoteErrorText(error));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const createGroup = async () => {
     const nextGroup = newGroupName.trim();
     if (!nextGroup) return setToast(text.groupName);
     setBusy(true);
-    const result = await window.naiDesktop.createReferencePresetGroup(nextGroup);
-    setBusy(false);
-    if (!result.ok) return setToast(result.message || text.groupName);
-    setLibrary(result.library || EMPTY_LIBRARY);
-    setGroupFilter(nextGroup);
-    setGroup(nextGroup);
-    setNewGroupName("");
-    setToast(text.groupCreated);
+    try {
+      const result = await window.naiDesktop.createReferencePresetGroup(nextGroup);
+      if (!result.ok) return setToast(result.message || text.groupName);
+      setLibrary(result.library || EMPTY_LIBRARY);
+      setGroupFilter(nextGroup);
+      setGroup(nextGroup);
+      setNewGroupName("");
+      setToast(text.groupCreated);
+    } catch (error) {
+      setToast(compactRemoteErrorText(error));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const moveToGroup = async (presetId: string, nextGroup: string) => {
     setBusy(true);
-    const result = await window.naiDesktop.moveReferencePresetToGroup(presetId, nextGroup);
-    setBusy(false);
-    if (result.library) setLibrary(result.library);
-    setToast(result.ok ? text.moved : result.message || text.moved);
+    try {
+      const result = await window.naiDesktop.moveReferencePresetToGroup(presetId, nextGroup);
+      if (result.library) setLibrary(result.library);
+      setToast(result.ok ? text.moved : result.message || text.moved);
+    } catch (error) {
+      setToast(compactRemoteErrorText(error));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const deleteGroup = async () => {
     if (!deleteGroupTarget || busy) return;
     const target = deleteGroupTarget;
     setBusy(true);
-    const result = await window.naiDesktop.deleteReferencePresetGroup(target);
-    setBusy(false);
-    if (!result.ok) return setToast(result.message || navText.deleteGroup);
-    setLibrary(result.library || EMPTY_LIBRARY);
-    setGroupFilter("__all__");
-    if (group === target) setGroup("");
-    setDeleteGroupTarget(null);
-    setToast(navText.deleteGroupDone);
+    try {
+      const result = await window.naiDesktop.deleteReferencePresetGroup(target);
+      if (!result.ok) return setToast(result.message || navText.deleteGroup);
+      setLibrary(result.library || EMPTY_LIBRARY);
+      setGroupFilter("__all__");
+      if (group === target) setGroup("");
+      setDeleteGroupTarget(null);
+      setToast(navText.deleteGroupDone);
+    } catch (error) {
+      setToast(compactRemoteErrorText(error));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const selectGroup = (value: string) => {

@@ -41,5 +41,14 @@ test('late witness requires a referenced, unique, focused nonempty editor in the
   const text=header+'\n'+line;write(text);assert.equal(focusedFailureTree(dir,42)?.kind,'post-timeout-focused-editor');assert.equal(focusedFailureTree(dir,43),null);
   for(const invalid of [text.replace('Keyboard Focused','Not Focused'),text.replace('19.0','0.0'),text.replace('DOC.inlineRenameField','UISearchBarTextField'),text+'\n'+line]){write(invalid);assert.equal(focusedFailureTree(dir,42),null);}
   write(text,'unrelated-attachment');assert.equal(focusedFailureTree(dir,42),null);
+  // Regression: an unrelated xcresult blob that compresses < 2 MiB but inflates > 8 MiB must not throw ERR_BUFFER_TOO_LARGE.
+  write(text);
+  fs.writeFileSync(file('c'),zstdCompressSync(Buffer.alloc(9*1024*1024,0x41)));
+  assert.equal(focusedFailureTree(dir,42)?.kind,'post-timeout-focused-editor');
+  // A referenced payload whose own uncompressed size exceeds 8 MiB must safely return null instead of throwing.
+  fs.writeFileSync(file('d'),zstdCompressSync(Buffer.alloc(9*1024*1024,0x42)));
+  fs.rmSync(file('b'),{force:true});
+  fs.writeFileSync(file('e'),zstdCompressSync(Buffer.from('K4:name[S6:StringK2:_vV44:final-picker-state-actual-accessibility-tree]K10:payloadRef[S9:ReferenceK2:id[S6:StringK2:_vV90:'+id('d')+']]K11:payloadSize[S3:IntK2:_vV7:'+(9*1024*1024)+']')));
+  assert.equal(focusedFailureTree(dir,42),null);
  } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });

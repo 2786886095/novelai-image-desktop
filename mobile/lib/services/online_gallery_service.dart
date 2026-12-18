@@ -335,13 +335,108 @@ String _safeCollectionId(Object? value) {
       : '';
 }
 
+class GalleryCancelToken {
+  bool _cancelled = false;
+  final Completer<void> _completer = Completer<void>();
+  final List<void Function()> _listeners = [];
+
+  bool get isCancelled => _cancelled;
+  Future<void> get onCancel => _completer.future;
+
+  void addListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+    } else {
+      _listeners.add(listener);
+    }
+  }
+
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    if (!_completer.isCompleted) _completer.complete();
+    final callbacks = List<void Function()>.of(_listeners);
+    _listeners.clear();
+    for (final callback in callbacks) {
+      try {
+        callback();
+      } catch (_) {}
+    }
+  }
+}
+
+class GalleryRequestCancelledException implements Exception {
+  const GalleryRequestCancelledException();
+  @override
+  String toString() => 'GalleryRequestCancelledException';
+}
+
+Future<T> raceGalleryCancel<T>(
+  Future<T> future,
+  GalleryCancelToken? cancelToken, {
+  Duration? timeout,
+  String timeoutMessage = 'Gallery request timed out',
+}) {
+  if (cancelToken?.isCancelled == true) {
+    unawaited(future.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
+    return Future<T>.error(const GalleryRequestCancelledException());
+  }
+  if (cancelToken == null && timeout == null) return future;
+  final completer = Completer<T>();
+  Timer? timer;
+  if (timeout != null) {
+    timer = Timer(timeout, () {
+      if (!completer.isCompleted) {
+        completer.completeError(TimeoutException(timeoutMessage));
+      }
+    });
+  }
+  cancelToken?.onCancel.then((_) {
+    timer?.cancel();
+    if (!completer.isCompleted) {
+      completer.completeError(const GalleryRequestCancelledException());
+    }
+  });
+  future.then((value) {
+    timer?.cancel();
+    if (!completer.isCompleted) completer.complete(value);
+  }, onError: (Object error, StackTrace stack) {
+    timer?.cancel();
+    if (!completer.isCompleted) completer.completeError(error, stack);
+  });
+  return completer.future;
+}
+
+Future<void> _delayOrCancel(
+  Duration duration,
+  GalleryCancelToken? cancelToken,
+) {
+  if (cancelToken?.isCancelled == true) {
+    return Future<void>.error(const GalleryRequestCancelledException());
+  }
+  final completer = Completer<void>();
+  final timer = Timer(duration, () {
+    if (!completer.isCompleted) completer.complete();
+  });
+  cancelToken?.onCancel.then((_) {
+    timer.cancel();
+    if (!completer.isCompleted) {
+      completer.completeError(const GalleryRequestCancelledException());
+    }
+  });
+  return completer.future;
+}
+
 class OnlineGalleryService {
   final http.Client _client;
+  final bool _ownsClient;
+  http.Client? _searchClient;
   final Duration requestTimeout;
   final Duration globalSearchTimeout;
   late final TagsGalleryClient _tagsGallery = TagsGalleryClient(_client);
   _QuickCatalog? _quickCatalog;
-  Future<_QuickCatalog>? _quickPending;
+  ({Future<_QuickCatalog> future, GalleryCancelToken? cancelToken})?
+      _quickPending;
   DateTime? _quickExpires;
   int _cacheEpoch = 0;
   final DateTime Function() clock;
@@ -351,7 +446,21 @@ class OnlineGalleryService {
   OnlineGalleryService({http.Client? client, DateTime Function()? clock,
     this.requestTimeout = const Duration(seconds: 30),
     this.globalSearchTimeout = const Duration(seconds: 20),
-  }) : clock=clock??DateTime.now, _client = client ?? http.Client();
+  })  : clock = clock ?? DateTime.now,
+        _ownsClient = client == null,
+        _client = client ?? http.Client();
+
+  http.Client _activeSearchClient() =>
+      _ownsClient ? (_searchClient ??= http.Client()) : _client;
+
+  /// Immediately aborts any in-flight socket on an owned search transport so
+  /// switching away from a stalled source does not linger for the full timeout.
+  void cancelActiveSearch() {
+    if (!_ownsClient) return;
+    final current = _searchClient;
+    _searchClient = null;
+    current?.close();
+  }
 
   Map<String, String> _headers(String referer) => {
         'Accept': 'application/json',
@@ -360,32 +469,53 @@ class OnlineGalleryService {
       };
 
   Future<http.Response> _quickGet(Uri uri, String referer,
-      {Duration? timeout}) async {
+      {Duration? timeout,
+      GalleryCancelToken? cancelToken,
+      http.Client? clientOverride}) async {
+    final activeClient = clientOverride ?? _client;
     final deadline = DateTime.now().add(timeout ?? requestTimeout);
     for (var attempt = 0;; attempt++) {
+      if (cancelToken?.isCancelled == true) {
+        throw const GalleryRequestCancelledException();
+      }
       final remaining = deadline.difference(DateTime.now());
       if (remaining <= Duration.zero) throw TimeoutException("Gallery request timed out");
       try {
-        final response =
-            await _client.get(uri, headers: _headers(referer)).timeout(remaining);
+        final response = await raceGalleryCancel(
+          activeClient.get(uri, headers: _headers(referer)),
+          cancelToken,
+          timeout: remaining,
+        );
         if (attempt == 0 && [502, 503, 504].contains(response.statusCode)) {
-          await Future<void>.delayed(const Duration(milliseconds: 250));
+          await _delayOrCancel(
+            const Duration(milliseconds: 250),
+            cancelToken,
+          );
           continue;
         }
         return response;
       } catch (error) {
+        if (error is GalleryRequestCancelledException ||
+            cancelToken?.isCancelled == true) {
+          throw const GalleryRequestCancelledException();
+        }
         final transient = error is SocketException ||
             error is HandshakeException ||
             error is TimeoutException ||
             error is http.ClientException;
         if (attempt >= 1 || !transient || deadline.difference(DateTime.now()).inMilliseconds <= 250) rethrow;
-        await Future<void>.delayed(const Duration(milliseconds: 250));
+        await _delayOrCancel(
+          const Duration(milliseconds: 250),
+          cancelToken,
+        );
       }
     }
   }
 
-  Future<Object?> _getJson(Uri uri, String referer) async {
-    final response = await _quickGet(uri, referer);
+  Future<Object?> _getJson(Uri uri, String referer,
+      {GalleryCancelToken? cancelToken, http.Client? clientOverride}) async {
+    final response = await _quickGet(uri, referer,
+        cancelToken: cancelToken, clientOverride: clientOverride);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw http.ClientException('HTTP ${response.statusCode}', uri);
     }
@@ -403,22 +533,28 @@ class OnlineGalleryService {
     bool searchAll = false,
     String collectionType = '',
     int pageSize = 12,
+    GalleryCancelToken? cancelToken,
   }) {
     final targetPage = page.clamp(1, 100000).toInt();
     final safeQuery = query.trim();
+    final searchClient = _activeSearchClient();
     return switch (source) {
       OnlineGallerySource.danbooru ||
       OnlineGallerySource.safebooru =>
-        _searchDonmai(source, targetPage, safeQuery, safeOnly),
+        _searchDonmai(source, targetPage, safeQuery, safeOnly,
+            cancelToken: cancelToken, clientOverride: searchClient),
       OnlineGallerySource.gelbooru =>
-        _searchGelbooru(targetPage, safeQuery, safeOnly),
+        _searchGelbooru(targetPage, safeQuery, safeOnly,
+            cancelToken: cancelToken, clientOverride: searchClient),
       OnlineGallerySource.tagsGallery when categoryPath.isEmpty || categoryPath.first == 'v5_artist' => searchV5Artists(targetPage,pageSize,safeQuery,sort),
-      OnlineGallerySource.tagsGallery => _tagsGallery.search(
+      OnlineGallerySource.tagsGallery => _tagsGallery.searchWithCancel(
           categoryPath.firstOrNull ?? 'artist',
           targetPage,
           pageSize,
           safeQuery,
-          sort),
+          sort: sort,
+          cancelToken: cancelToken,
+          clientOverride: searchClient),
       OnlineGallerySource.quicktag => _searchQuickTag(
           targetPage,
           safeQuery,
@@ -427,7 +563,9 @@ class OnlineGalleryService {
           categoryPath,
           searchAll,
           collectionType,
-          [12, 24, 48, 60].contains(pageSize) ? pageSize : 12),
+          [12, 24, 48, 60].contains(pageSize) ? pageSize : 12,
+          cancelToken: cancelToken,
+          clientOverride: searchClient),
       OnlineGallerySource.aitag => Future.error(
           ArgumentError('AITag is handled by its dedicated data service')),
       OnlineGallerySource.artistRanking => Future.error(
@@ -441,8 +579,10 @@ class OnlineGalleryService {
     OnlineGallerySource source,
     int page,
     String query,
-    bool safeOnly,
-  ) async {
+    bool safeOnly, {
+    GalleryCancelToken? cancelToken,
+    http.Client? clientOverride,
+  }) async {
     final now = clock();
     final preferFallback = source == OnlineGallerySource.safebooru &&
         _safebooruFallbackUntil != null &&
@@ -461,7 +601,8 @@ class OnlineGalleryService {
         'limit': '$_pageSize',
         'page': '$page',
       });
-      final decoded = await _getJson(uri, base);
+      final decoded = await _getJson(uri, base,
+          cancelToken: cancelToken, clientOverride: clientOverride);
       final raw = _list(decoded);
       final items = raw
           .map((item) => _parseDonmai(item, source))
@@ -477,7 +618,11 @@ class OnlineGalleryService {
 
     try {
       return await loadFrom(primaryBase);
-    } catch (_) {
+    } catch (error) {
+      if (error is GalleryRequestCancelledException ||
+          cancelToken?.isCancelled == true) {
+        throw const GalleryRequestCancelledException();
+      }
       if (source != OnlineGallerySource.safebooru || preferFallback) rethrow;
       _safebooruFallbackUntil = clock().add(const Duration(minutes: 10));
       return await loadFrom('https://danbooru.donmai.us');
@@ -534,8 +679,10 @@ class OnlineGalleryService {
   Future<OnlineGalleryPage> _searchGelbooru(
     int page,
     String query,
-    bool safeOnly,
-  ) async {
+    bool safeOnly, {
+    GalleryCancelToken? cancelToken,
+    http.Client? clientOverride,
+  }) async {
     final tags = [query, if (safeOnly) 'rating:general']
         .where((item) => item.isNotEmpty)
         .join(' ');
@@ -552,7 +699,8 @@ class OnlineGalleryService {
         'user_id': _gelbooruUserId,
       },
     );
-    final decoded = await _getJson(uri, OnlineGallerySource.gelbooru.siteUrl);
+    final decoded = await _getJson(uri, OnlineGallerySource.gelbooru.siteUrl,
+        cancelToken: cancelToken, clientOverride: clientOverride);
     final raw = decoded is List ? decoded : _list(_map(decoded)['post']);
     final items = raw
         .map(_parseGelbooru)
@@ -600,26 +748,44 @@ class OnlineGalleryService {
     );
   }
 
-  Future<_QuickCatalog> _loadQuickCatalog() async {
+  Future<_QuickCatalog> _loadQuickCatalog(
+      {GalleryCancelToken? cancelToken, http.Client? clientOverride}) async {
+    if (cancelToken?.isCancelled == true) {
+      throw const GalleryRequestCancelledException();
+    }
     if (_quickCatalog != null && _quickExpires!.isAfter(clock())) return _quickCatalog!;
-    if (_quickPending != null) return _quickPending!;
-    final epoch=_cacheEpoch;
-    final pending=_readQuickCatalog();
-    _quickPending=pending;
+    final existing = _quickPending;
+    if (existing != null && existing.cancelToken?.isCancelled != true) {
+      try {
+        return await raceGalleryCancel(existing.future, cancelToken);
+      } on GalleryRequestCancelledException {
+        if (cancelToken?.isCancelled == true) rethrow;
+        // Previous owner cancelled its token; fall through and start a fresh fetch.
+      }
+    }
+    final epoch = _cacheEpoch;
+    final pending = _readQuickCatalog(
+        cancelToken: cancelToken, clientOverride: clientOverride);
+    final entry = (future: pending, cancelToken: cancelToken);
+    _quickPending = entry;
     try {
-      final latest=await pending;
-      if(epoch==_cacheEpoch){
-        if(_quickCatalog?.releaseBaseUrl!=latest.releaseBaseUrl) _quickCodexes.clear();
-        _quickCatalog=latest;
-        _quickExpires=clock().add(const Duration(minutes:30));
+      final latest = await pending;
+      if (epoch == _cacheEpoch) {
+        if (_quickCatalog?.releaseBaseUrl != latest.releaseBaseUrl) _quickCodexes.clear();
+        _quickCatalog = latest;
+        _quickExpires = clock().add(const Duration(minutes: 30));
       }
       return latest;
-    } finally { if(identical(_quickPending,pending)) _quickPending=null; }
+    } finally {
+      if (identical(_quickPending, entry)) _quickPending = null;
+    }
   }
 
-  Future<_QuickCatalog> _readQuickCatalog() async {
+  Future<_QuickCatalog> _readQuickCatalog(
+      {GalleryCancelToken? cancelToken, http.Client? clientOverride}) async {
     final source = _map(await _getJson(
-        Uri.parse(_quickTagSource), OnlineGallerySource.quicktag.siteUrl));
+        Uri.parse(_quickTagSource), OnlineGallerySource.quicktag.siteUrl,
+        cancelToken: cancelToken, clientOverride: clientOverride));
     final baseUrl = _https(source['baseUrl']);
     final pointerName = _text(source['pointer']);
     if (baseUrl.isEmpty ||
@@ -633,8 +799,9 @@ class OnlineGalleryService {
     // normalize the bootstrap URL as a directory before resolving its pointer.
     final root = baseUrl.endsWith('/') ? baseUrl : '$baseUrl/';
     final pointerUrl = _trustedQuickUri(Uri.parse(root).resolve(pointerName));
-    final pointer =
-        _map(await _getJson(pointerUrl, OnlineGallerySource.quicktag.siteUrl));
+    final pointer = _map(await _getJson(
+        pointerUrl, OnlineGallerySource.quicktag.siteUrl,
+        cancelToken: cancelToken, clientOverride: clientOverride));
     final release = _safeCollectionId(pointer['release']);
     final manifestPath = _text(pointer['manifest']);
     if (release.isEmpty ||
@@ -646,14 +813,20 @@ class OnlineGalleryService {
         Uri.parse(root).resolve('releases/$release/').toString();
     final manifest = _map(await _getJson(
         _trustedQuickUri(Uri.parse(root).resolve(manifestPath)),
-        OnlineGallerySource.quicktag.siteUrl));
+        OnlineGallerySource.quicktag.siteUrl,
+        cancelToken: cancelToken,
+        clientOverride: clientOverride));
     final files = _map(manifest['files']);
     final rawCodexes = await _getJson(
         _trustedQuickUri(Uri.parse(releaseBase).resolve('codexes.json')),
-        OnlineGallerySource.quicktag.siteUrl);
+        OnlineGallerySource.quicktag.siteUrl,
+        cancelToken: cancelToken,
+        clientOverride: clientOverride);
     final media = _map(await _getJson(
         _trustedQuickUri(Uri.parse(releaseBase).resolve('media.json')),
-        OnlineGallerySource.quicktag.siteUrl));
+        OnlineGallerySource.quicktag.siteUrl,
+        cancelToken: cancelToken,
+        clientOverride: clientOverride));
     final catalog = _QuickCatalog(
       releaseBaseUrl: releaseBase,
       mediaBaseUrl:
@@ -716,7 +889,8 @@ class OnlineGalleryService {
     );
   }
 
-  Future<_QuickCodex> _loadQuickCodex(_QuickCatalog catalog, String id) async {
+  Future<_QuickCodex> _loadQuickCodex(_QuickCatalog catalog, String id,
+      {GalleryCancelToken? cancelToken, http.Client? clientOverride}) async {
     final epoch=_cacheEpoch;
     final cacheKey='${catalog.releaseBaseUrl}:$id';
     if (_quickCodexes.containsKey(cacheKey)) return _quickCodexes[cacheKey]!;
@@ -727,7 +901,8 @@ class OnlineGalleryService {
         ? Uri.parse(meta.dataUrl)
         : _trustedQuickUri(
             Uri.parse(catalog.releaseBaseUrl).resolve(canonicalName));
-    final response = await _quickGet(url, OnlineGallerySource.quicktag.siteUrl);
+    final response = await _quickGet(url, OnlineGallerySource.quicktag.siteUrl,
+        cancelToken: cancelToken, clientOverride: clientOverride);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw http.ClientException('HTTP ${response.statusCode}', url);
     }
@@ -848,8 +1023,12 @@ class OnlineGalleryService {
       List<String> requestedPath,
       bool searchAll,
       String requestedType,
-      int pageSize) async {
-    final catalog = await _loadQuickCatalog();
+      int pageSize, {
+      GalleryCancelToken? cancelToken,
+      http.Client? clientOverride,
+    }) async {
+    final catalog = await _loadQuickCatalog(
+        cancelToken: cancelToken, clientOverride: clientOverride);
     final link = quickLink(query);
     final search = link?['query'] as String? ?? query;
     final id = quickResolveCollection(
@@ -920,6 +1099,9 @@ class OnlineGalleryService {
       var deadlineReached = false;
       await Future.wait(List.generate(available.length.clamp(0, 3), (_) async {
         while (next < available.length) {
+          if (cancelToken?.isCancelled == true) {
+            throw const GalleryRequestCancelledException();
+          }
           final index = next++, meta = available[next - 1];
           final remaining = deadline.difference(DateTime.now());
           if (deadlineReached || remaining <= Duration.zero) {
@@ -927,7 +1109,9 @@ class OnlineGalleryService {
             continue;
           }
           try {
-            final codex = await _loadQuickCodex(catalog, meta.id).timeout(remaining, onTimeout: () {
+            final codex = await _loadQuickCodex(catalog, meta.id,
+                    cancelToken: cancelToken, clientOverride: clientOverride)
+                .timeout(remaining, onTimeout: () {
               // Latch the shared budget even if timer rounding fires before DateTime.now().
               deadlineReached = true;
               throw TimeoutException('Global gallery search timed out');
@@ -937,14 +1121,19 @@ class OnlineGalleryService {
                     (!safeOnly || quickSafe(e.$2)) && quickMatch(e.$2, search))
                 .map((e) => _quickEntry(catalog, codex, e.$2, e.$1))
                 .toList();
-          } catch (_) {
+          } catch (error) {
+            if (error is GalleryRequestCancelledException ||
+                cancelToken?.isCancelled == true) {
+              rethrow;
+            }
             (navigation['failedCollections'] as List<String>).add(meta.title);
           }
         }
       }));
       return slice(groups.expand((g) => g).toList());
     }
-    final codex = await _loadQuickCodex(catalog, id);
+    final codex = await _loadQuickCodex(catalog, id,
+        cancelToken: cancelToken, clientOverride: clientOverride);
     if (safeOnly && codex.meta.nsfw) {
       throw StateError('This collection is hidden by the all-ages filter');
     }
@@ -1108,7 +1297,11 @@ class OnlineGalleryService {
     _tagsGallery.clear();
   }
 
-  void close() => _client.close();
+  void close() {
+    _searchClient?.close();
+    _searchClient = null;
+    _client.close();
+  }
 }
 
 extension _NullableIterableFirst<T> on Iterable<T> {

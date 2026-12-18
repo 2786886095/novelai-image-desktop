@@ -318,6 +318,8 @@ PromptCodexSnapshot _parsePages(Map<String, Object?> payload) {
 class PromptCodexService {
   static const _asset = 'assets/prompt_codex.json';
   static const _cacheName = 'prompt-codex-v1.json';
+  static PromptCodexSnapshot? _memoryCache;
+  static Future<PromptCodexSnapshot>? _inFlightLoad;
 
   Future<File> _cacheFile() async {
     final directory = await getApplicationSupportDirectory();
@@ -325,13 +327,29 @@ class PromptCodexService {
   }
 
   Future<PromptCodexSnapshot> load() async {
-    try {
-      final cache = await _cacheFile();
-      if (await cache.exists()) {
-        return compute(_decodeSnapshot, await cache.readAsString());
+    if (_memoryCache != null) return _memoryCache!;
+    if (_inFlightLoad != null) return _inFlightLoad!;
+    final future = () async {
+      try {
+        try {
+          final cache = await _cacheFile();
+          if (await cache.exists()) {
+            final snapshot =
+                await compute(_decodeSnapshot, await cache.readAsString());
+            _memoryCache = snapshot;
+            return snapshot;
+          }
+        } catch (_) {}
+        final snapshot = await compute(
+            _decodeSnapshot, await rootBundle.loadString(_asset));
+        _memoryCache = snapshot;
+        return snapshot;
+      } finally {
+        _inFlightLoad = null;
       }
-    } catch (_) {}
-    return compute(_decodeSnapshot, await rootBundle.loadString(_asset));
+    }();
+    _inFlightLoad = future;
+    return future;
   }
 
   Future<PromptCodexSnapshot> update() async {
@@ -356,6 +374,7 @@ class PromptCodexService {
     final cache = await _cacheFile();
     final encoded = await compute(_encodeSnapshot, updated.toJson());
     await cache.writeAsString(encoded, flush: true);
+    _memoryCache = updated;
     return updated;
   }
 }

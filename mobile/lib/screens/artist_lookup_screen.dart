@@ -29,7 +29,9 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
   final _input = TextEditingController();
   late final _service = widget.service ?? ArtistTagService();
   final _index = ArtistIdentityIndex();
-  bool _busy = false, _v5 = true;
+  bool _searching = false, _importing = false, _v5 = true;
+  bool get _busy => _searching || _importing;
+  int _importGeneration = 0;
   String _notice = '';
   List<_Result> _results = [];
   final _weights = <String, double>{};
@@ -61,9 +63,9 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
     }
     FocusScope.of(context).unfocus();
     final settings = context.read<AppState>().settings;
+    final runGeneration = ++_generation;
     setState(() {
-      _generation++;
-      _busy = true;
+      _searching = true;
       _notice = '';
       _results = [];
       _weights.clear();
@@ -73,7 +75,7 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
     });
     try {
       final cached = await _index.load();
-      if (!mounted) return;
+      if (!mounted || runGeneration != _generation) return;
       final updates = <ArtistIndexRow>[];
       final results = <_Result>[];
       Future<_Result> lookup(ArtistProfile profile) async {
@@ -109,9 +111,13 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
         }
       }
 
-      for (var i = 0; i < batch.profiles.length && mounted; i += 3) {
-        results.addAll(
-            await Future.wait(batch.profiles.skip(i).take(3).map(lookup)));
+      for (var i = 0;
+          i < batch.profiles.length && mounted && runGeneration == _generation;
+          i += 3) {
+        final chunk =
+            await Future.wait(batch.profiles.skip(i).take(3).map(lookup));
+        if (!mounted || runGeneration != _generation) return;
+        results.addAll(chunk);
       }
       var saveFailed = false, count = cached.length;
       if (updates.isNotEmpty) {
@@ -121,7 +127,7 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
           saveFailed = true;
         }
       }
-      if (mounted) {
+      if (mounted && runGeneration == _generation) {
         setState(() {
           _results = results;
           _indexCount = count;
@@ -136,18 +142,30 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
         });
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && runGeneration == _generation) {
         setState(
             () => _notice = _l('无法读取本地索引。', 'Could not read the local index.'));
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && runGeneration == _generation) {
+        setState(() => _searching = false);
+      }
     }
+  }
+
+  void _cancelLookup() {
+    if (!_searching) return;
+    setState(() {
+      _generation++;
+      _searching = false;
+      _notice = _l('已取消查询。', 'Lookup cancelled.');
+    });
   }
 
   Future<void> _import() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    final runImport = ++_importGeneration;
+    setState(() => _importing = true);
     try {
       final picked = await FilePicker.platform
           .pickFiles(type: FileType.custom, allowedExtensions: ['json']);
@@ -167,7 +185,7 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
       final count = (await _index
               .merge(readArtistIndex(utf8.decode(bytes), imported: true)))
           .length;
-      if (mounted) {
+      if (mounted && runImport == _importGeneration) {
         setState(() {
           _indexCount = count;
           _notice = _l('已合并本地身份索引。导入记录未经过在线验证。',
@@ -175,12 +193,14 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
         });
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && runImport == _importGeneration) {
         setState(() => _notice = _l('无法导入：请选择不超过 2 MiB 的 v1 身份索引 JSON。',
             'Could not import: choose a v1 identity index JSON up to 2 MiB.'));
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && runImport == _importGeneration) {
+        setState(() => _importing = false);
+      }
     }
   }
 
@@ -325,7 +345,7 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    context.watch<AppState>();
+    context.select<AppState, String>((s) => s.settings.language);
     final prompt = formatLookupPrompt(_weights, v5: _v5);
     return Scaffold(
       appBar: workbenchAppBar(
@@ -359,6 +379,11 @@ class _ArtistLookupScreenState extends State<ArtistLookupScreen> {
               OutlinedButton(
                   onPressed: _busy ? null : () => _search(offline: true),
                   child: Text(_l('仅查本地', 'Search local only'))),
+              if (_searching)
+                OutlinedButton.icon(
+                    onPressed: _cancelLookup,
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: Text(_l('取消', 'Cancel'))),
             ]),
             ExpansionTile(
                 tilePadding: EdgeInsets.zero,

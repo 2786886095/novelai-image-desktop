@@ -973,6 +973,8 @@ class _MetadataInspectorScreenState extends State<MetadataInspectorScreen> with 
                                   File(_filePath!),
                                   width: compact ? double.infinity : 150,
                                   height: 150,
+                                  cacheWidth: 480,
+                                  filterQuality: FilterQuality.low,
                                   fit: BoxFit.contain,
                                 ),
                               )

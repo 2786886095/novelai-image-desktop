@@ -32,6 +32,7 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
   String date = '', layout = 'grid';
   int page = 1, pageSize = 24;
   bool busy = false;
+  int _loadRevision = 0;
 
   @override
   void initState() {
@@ -47,10 +48,11 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
   }
 
   Future<void> _load() async {
+    final revision = ++_loadRevision;
     try {
       final result = await store.list();
       final isDefault = await store.isDefaultDirectory(result.directory);
-      if (mounted) {
+      if (mounted && revision == _loadRevision) {
         setState(() {
           library = result;
           usingDefaultDirectory = isDefault;
@@ -67,7 +69,7 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted && revision == _loadRevision) setState(() => error = '$e');
     }
   }
 
@@ -282,7 +284,35 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
                       TextStyle(color: Theme.of(context).colorScheme.error))),
         Expanded(
             child: current == null
-                ? const Center(child: CircularProgressIndicator())
+                ? (error != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text('${t('error')}: $error',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .error)),
+                              const SizedBox(height: 12),
+                              FilledButton.icon(
+                                onPressed: () {
+                                  setState(() => error = null);
+                                  _load();
+                                },
+                                icon: const Icon(Icons.refresh),
+                                label: Text(language.startsWith('zh')
+                                    ? '重试'
+                                    : 'Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : const Center(child: CircularProgressIndicator()))
                 : visible.isEmpty
                     ? Center(child: Text(t('empty')))
                     : LayoutBuilder(builder: (context, bounds) {
@@ -359,6 +389,7 @@ class _LocalFavoritesScreenState extends State<LocalFavoritesScreen> {
             ? imageFile(file,
                 width: double.infinity,
                 fit: masonry ? BoxFit.contain : BoxFit.cover,
+                filterQuality: FilterQuality.low,
                 cacheWidth: 440)
             : Center(child: Text(localFavoritesText(language, 'missing'))));
     return Card(

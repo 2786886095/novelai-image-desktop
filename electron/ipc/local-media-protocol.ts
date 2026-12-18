@@ -1,6 +1,7 @@
 import { protocol } from "electron";
 import fs from "fs/promises";
 import path from "path";
+import { Readable } from "stream";
 import { fileURLToPath, pathToFileURL } from "url";
 
 export const LOCAL_MEDIA_SCHEME = "nai-local";
@@ -136,41 +137,74 @@ function requestedRange(value: string | null, size: number): { start: number; en
   return { start, end };
 }
 
+export async function handleLocalMediaRequest(request: Request): Promise<Response> {
+  if (request.signal?.aborted) return errorResponse(499, "Local media request aborted");
+  const filePath = localMediaUrlToPath(request.url);
+  if (!filePath) return errorResponse(400, "Invalid local media URL");
+  let handle: fs.FileHandle | null = null;
+  let nodeStream: Readable | null = null;
+  try {
+    handle = await fs.open(filePath, "r");
+    if (request.signal?.aborted) return errorResponse(499, "Local media request aborted");
+    const stat = await handle.stat();
+    if (request.signal?.aborted) return errorResponse(499, "Local media request aborted");
+    if (!stat.isFile()) return errorResponse(404, "Local media was not found");
+    const contentType = MEDIA_TYPES[path.extname(filePath).toLowerCase()] ?? "application/octet-stream";
+    const rangeHeader = request.headers.get("range");
+    const range = requestedRange(rangeHeader, stat.size);
+    if (rangeHeader && !range) {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Content-Range": `bytes */${stat.size}`,
+        },
+      });
+    }
+    const byteLength = range ? range.end - range.start + 1 : stat.size;
+    const headers: Record<string, string> = {
+      "Access-Control-Allow-Origin": "*",
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "no-store",
+      "Content-Length": String(byteLength),
+      "Content-Type": contentType,
+    };
+    if (range) headers["Content-Range"] = `bytes ${range.start}-${range.end}/${stat.size}`;
+    if (byteLength === 0) return new Response(null, { status: range ? 206 : 200, headers });
+    // Transfer FileHandle ownership ONLY after createReadStream succeeds so a
+    // construction error still closes handle in finally.
+    const createdStream = handle.createReadStream({
+      ...(range ? { start: range.start, end: range.end } : {}),
+      autoClose: true,
+    });
+    handle = null;
+    nodeStream = createdStream;
+    const abortStream = () => createdStream.destroy();
+    request.signal?.addEventListener?.("abort", abortStream, { once: true });
+    createdStream.once("close", () => request.signal?.removeEventListener?.("abort", abortStream));
+    if (request.signal?.aborted) {
+      createdStream.destroy();
+      nodeStream = null;
+      return errorResponse(499, "Local media request aborted");
+    }
+    const webStream = Readable.toWeb(createdStream) as ReadableStream<Uint8Array>;
+    const response = new Response(webStream, { status: range ? 206 : 200, headers });
+    nodeStream = null;
+    return response;
+  } catch {
+    if (nodeStream) nodeStream.destroy();
+    return errorResponse(404, "Local media was not found");
+  } finally {
+    if (handle) {
+      await handle.close().catch(() => undefined);
+    }
+  }
+}
+
 /** Install after app.whenReady(), before creating the BrowserWindow. */
 export async function installLocalMediaProtocol() {
   if (protocol.isProtocolHandled(LOCAL_MEDIA_SCHEME)) {
     await protocol.unhandle(LOCAL_MEDIA_SCHEME);
   }
-  await protocol.handle(LOCAL_MEDIA_SCHEME, async (request) => {
-    const filePath = localMediaUrlToPath(request.url);
-    if (!filePath) return errorResponse(400, "Invalid local media URL");
-    try {
-      const [buffer, stat] = await Promise.all([fs.readFile(filePath), fs.stat(filePath)]);
-      if (!stat.isFile()) return errorResponse(404, "Local media was not found");
-      const contentType = MEDIA_TYPES[path.extname(filePath).toLowerCase()] ?? "application/octet-stream";
-      const rangeHeader = request.headers.get("range");
-      const range = requestedRange(rangeHeader, buffer.byteLength);
-      if (rangeHeader && !range) {
-        return new Response(null, {
-          status: 416,
-          headers: {
-            "Access-Control-Allow-Origin": "*",
-            "Content-Range": `bytes */${buffer.byteLength}`,
-          },
-        });
-      }
-      const body = range ? buffer.subarray(range.start, range.end + 1) : buffer;
-      const headers: Record<string, string> = {
-        "Access-Control-Allow-Origin": "*",
-        "Accept-Ranges": "bytes",
-        "Cache-Control": "no-store",
-        "Content-Length": String(body.byteLength),
-        "Content-Type": contentType,
-      };
-      if (range) headers["Content-Range"] = `bytes ${range.start}-${range.end}/${buffer.byteLength}`;
-      return new Response(body, { status: range ? 206 : 200, headers });
-    } catch {
-      return errorResponse(404, "Local media was not found");
-    }
-  });
+  await protocol.handle(LOCAL_MEDIA_SCHEME, handleLocalMediaRequest);
 }

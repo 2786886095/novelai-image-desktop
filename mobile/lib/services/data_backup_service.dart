@@ -7,7 +7,9 @@ import 'package:flutter/services.dart' show MissingPluginException;
 import '../images/image_file_access.dart';
 import 'unified_storage.dart';
 import 'bounded_backup_archive.dart';
+import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'compatible_image_backup.dart';
 import 'dart:io';
 import '../batch/batch_sources.dart';
@@ -34,6 +36,33 @@ import '../prompts/template_library.dart';
 import '../references/reference_presets.dart';
 import 'storage.dart';
 import 'portable_projects.dart';
+
+Future<String> _sha256BytesAsync(Uint8List bytes) async {
+  if (bytes.length <= 64 * 1024) {
+    return sha256.convert(bytes).toString();
+  }
+  final transfer = TransferableTypedData.fromList([bytes]);
+  return Isolate.run<String>(() {
+    return sha256.convert(transfer.materialize().asUint8List()).toString();
+  });
+}
+
+Future<String> _sha256FileAsync(String path) => Isolate.run<String>(() async {
+      final digest = await sha256.bind(File(path).openRead()).first;
+      return digest.toString();
+    });
+
+Future<Map<String, String>> _hashFilesByPath(List<String> paths) async {
+  final result = <String, String>{};
+  for (final path in paths) {
+    try {
+      final file = File(path);
+      final digest = await sha256.bind(file.openRead()).first;
+      result[path] = digest.toString();
+    } catch (_) {}
+  }
+  return result;
+}
 
 // Only small JSON and disk paths cross the isolate boundary. Image libraries
 // are hashed and streamed entry-by-entry instead of duplicated in RAM.
@@ -404,7 +433,7 @@ class DataBackupService {
     if(isImage&&Platform.isIOS) {
       if(!ImageFiles.keepVisible(file.path)) return null;
       final bytes=await ImageFiles.read(file.path,maxBytes:_maxAssetBytes);
-      size=bytes.length; digest=sha256.convert(bytes).toString();
+      size=bytes.length; digest=await _sha256BytesAsync(bytes);
       final stage=_assetStages[archive]!;
       final staged=File('${stage.path}/$digest');
       await staged.writeAsBytes(bytes,flush:true);
@@ -415,7 +444,9 @@ class DataBackupService {
       size=await file.length();
       if(size<=0) return null;
       if(size>_maxAssetBytes) throw const FormatException('Backup image/attachment exceeds 64 MiB mobile limit; original data retained.');
-      digest=(await sha256.bind(file.openRead()).first).toString();
+      digest=size > 64 * 1024
+          ? await _sha256FileAsync(file.path)
+          : (await sha256.bind(file.openRead()).first).toString();
     }
     final previous=assets[digest];
     if(previous!=null) return Map<String,dynamic>.from(previous);
@@ -642,6 +673,8 @@ class DataBackupService {
         .toList();
   }
 
+  static final Object _archivedCorruptHistoryZoneKey = Object();
+
   Future<File> createBackup(
     Set<DataBackupCategory> requested, {
     bool includeAssets = true,
@@ -740,7 +773,25 @@ class DataBackupService {
     }
 
     if (requested.contains(DataBackupCategory.imageHistory)) {
-      final history = await storage.getHistory();
+      List<HistoryItem> history;
+      try {
+        history = await storage.getHistory();
+      } on CorruptHistoryException catch (error) {
+        if (error.partialForensicFailed) rethrow;
+        // Preserve raw corrupt history payload forensically so rescue backups
+        // and explicit restore flows can still complete safely. Fail loudly if
+        // the raw corrupt payload itself cannot be read so nothing overwrites it.
+        final rawCorrupt = await storage.readRawHistoryForRescue();
+        if (rawCorrupt == null || rawCorrupt.isEmpty) {
+          throw StateError('损坏的历史记录原文无法读取，已中止备份以保护原数据。');
+        }
+        final rawBytes = utf8.encode(rawCorrupt);
+        archive.addFile(ArchiveFile(
+            'data/corrupt-image-history.raw.txt', rawBytes.length, rawBytes));
+        (Zone.current[_archivedCorruptHistoryZoneKey] as List<String>?)
+            ?.add(rawCorrupt);
+        history = const <HistoryItem>[];
+      }
       final items = <Map<String, dynamic>>[];
       var assetBytes = 0;
       for (final item in history) {
@@ -1251,7 +1302,7 @@ class DataBackupService {
     return value;
   }
 
-  Uint8List? _assetBytes(_ArchiveBundle bundle, Object? raw) {
+  Future<Uint8List?> _assetBytesAsync(_ArchiveBundle bundle, Object? raw) async {
     final reference = _assetReference(raw);
     if (reference == null) return null;
     final file = bundle.archive.findFile(reference['asset'].toString());
@@ -1259,24 +1310,64 @@ class DataBackupService {
     final bytes = _entryBytes(file);
     if (bytes.isEmpty ||
         bytes.length > _maxAssetBytes ||
-        sha256.convert(bytes).toString() != reference['sha256']) {
+        await _sha256BytesAsync(bytes) != reference['sha256']) {
       throw const FormatException('Backup asset checksum failed.');
     }
     return bytes;
   }
 
   Future<Map<String, List<HistoryItem>>> _historyHashes(
-      Iterable<HistoryItem> items) async {
+    Iterable<HistoryItem> items, {
+    Set<int>? allowedByteLengths,
+  }) async {
     final result = <String, List<HistoryItem>>{};
+    if (allowedByteLengths != null && allowedByteLengths.isEmpty) {
+      return result;
+    }
+    final candidates = <HistoryItem>[];
     for (final item in items) {
       try {
-        final file = File(item.filePath);
-        if (!ImageFiles.keepVisible(file.path)) continue;
-        final digest = sha256.convert(await ImageFiles.read(file.path)).toString();
+        if (!ImageFiles.keepVisible(item.filePath)) continue;
+        if (allowedByteLengths != null && !ImageFiles.reader.coordinated) {
+          final length = await File(item.filePath).length();
+          if (!allowedByteLengths.contains(length)) continue;
+        }
+        candidates.add(item);
+      } catch (_) {}
+    }
+    if (candidates.isEmpty) return result;
+    if (!ImageFiles.reader.coordinated) {
+      final uniquePaths =
+          candidates.map((item) => item.filePath).toSet().toList();
+      final digests = await compute(_hashFilesByPath, uniquePaths);
+      for (final item in candidates) {
+        final digest = digests[item.filePath];
+        if (digest != null) {
+          result.putIfAbsent(digest, () => []).add(item);
+        }
+      }
+      return result;
+    }
+    for (final item in candidates) {
+      try {
+        final bytes = await ImageFiles.read(item.filePath);
+        if (allowedByteLengths != null &&
+            !allowedByteLengths.contains(bytes.length)) {
+          continue;
+        }
+        final digest = await _sha256BytesAsync(bytes);
         result.putIfAbsent(digest, () => []).add(item);
       } catch (_) {}
     }
     return result;
+  }
+
+  void _collectAssetSizesFromRecord(Object? raw, Set<int> sizes) {
+    if (raw is! Map) return;
+    final ref = _assetReference(raw['asset']);
+    if (ref == null) return;
+    final bytes = (ref['bytes'] as num?)?.toInt() ?? 0;
+    if (bytes > 0) sizes.add(bytes);
   }
 
   Future<File> _uniqueFile(Directory directory, String requested) async {
@@ -1396,7 +1487,7 @@ class DataBackupService {
     _Counters counters,
   ) async {
     final reference = _assetReference(raw['asset']);
-    final bytes = _assetBytes(bundle, reference);
+    final bytes = await _assetBytesAsync(bundle, reference);
     if (reference == null || bytes == null) {
       counters.skipped++;
       return null;
@@ -1481,7 +1572,7 @@ class DataBackupService {
         final raw = Map<String, dynamic>.from(value);
         if (reverse && raw['sourceAsset'] != null) {
           final reference = _assetReference(raw['sourceAsset']);
-          final bytes = _assetBytes(bundle, reference);
+          final bytes = await _assetBytesAsync(bundle, reference);
           if (reference != null && bytes != null) {
             final target = await _uniqueFile(sourceDirectory,
                 reference['originalName']?.toString() ?? 'source.png');
@@ -1537,16 +1628,14 @@ class DataBackupService {
     final hashes = <String>{};
     for (final preset in presets) {
       try {
-        hashes.add(sha256
-            .convert(await ImageFiles.read(preset.filePath))
-            .toString());
+        hashes.add(await _sha256BytesAsync(await ImageFiles.read(preset.filePath)));
       } catch (_) {}
     }
     for (final value in payload['presets'] as List? ?? const []) {
       if (value is! Map) continue;
       final raw = Map<String, dynamic>.from(value);
       final reference = _assetReference(raw['asset']);
-      final bytes = _assetBytes(bundle, reference);
+      final bytes = await _assetBytesAsync(bundle, reference);
       if (reference == null ||
           bytes == null ||
           hashes.contains(reference['sha256'])) {
@@ -1588,9 +1677,7 @@ class DataBackupService {
     final hashes = <String>{};
     for (final preview in previews) {
       try {
-        hashes.add(sha256
-            .convert(await ImageFiles.read(preview.filePath))
-            .toString());
+        hashes.add(await _sha256BytesAsync(await ImageFiles.read(preview.filePath)));
       } catch (_) {}
     }
     final documents = await UnifiedStorage.documents();
@@ -1603,7 +1690,7 @@ class DataBackupService {
       if (previews.length >= 3 || value is! Map) break;
       final raw = Map<String, dynamic>.from(value);
       final reference = _assetReference(raw['asset']);
-      final bytes = _assetBytes(bundle, reference);
+      final bytes = await _assetBytesAsync(bundle, reference);
       if (reference == null ||
           bytes == null ||
           hashes.contains(reference['sha256'])) {
@@ -2029,7 +2116,7 @@ class DataBackupService {
     Map<String, String> restored,
   ) async {
     final reference = _assetReference(raw['asset']);
-    final bytes = _assetBytes(bundle, reference);
+    final bytes = await _assetBytesAsync(bundle, reference);
     if (reference == null || bytes == null) return null;
     final hash = reference['sha256'].toString();
     var filePath = restored[hash];
@@ -2228,12 +2315,23 @@ class DataBackupService {
     final portable = PortableProjects.inspect(
         bundle.archive, requested.map((c) => c.id).toSet());
     // No write is permitted until a complete rescue archive reaches disk.
-    final rescue = await createBackup(
-      DataBackupCategory.values.toSet(),
-      includeAssets: true,
-      lowMemory: Platform.isAndroid || Platform.isIOS,
-      prefix: 'before-import',
-      internal: true,
+    // Merge-only lightweight imports (e.g. prompt presets only) do not touch
+    // gallery image files, so omit full gallery image blobs from their rescue
+    // archive while keeping full JSON/index/configuration rescue intact.
+    final includeRescueImageAssets =
+        requested.contains(DataBackupCategory.configuration) ||
+            requested.contains(DataBackupCategory.imageHistory) ||
+            requested.contains(DataBackupCategory.artistLibrary);
+    final archivedCorruptRaw = <String>[];
+    final rescue = await runZoned(
+      () => createBackup(
+        DataBackupCategory.values.toSet(),
+        includeAssets: includeRescueImageAssets,
+        lowMemory: Platform.isAndroid || Platform.isIOS,
+        prefix: 'before-import',
+        internal: true,
+      ),
+      zoneValues: {_archivedCorruptHistoryZoneKey: archivedCorruptRaw},
     );
     await PortableProjects.restore(portable);
     final counters = _Counters();
@@ -2309,9 +2407,67 @@ class DataBackupService {
       await storage.writeGroups(groups);
     }
 
-    final history = await storage.getHistory();
-    final historyHashes = await _historyHashes(history);
-    final historyIds = history.map((item) => item.id).toSet();
+    final addedHistory = <HistoryItem>[];
+    var historyWasCorrupt = false;
+    final touchesHistory =
+        requested.contains(DataBackupCategory.imageHistory) ||
+            requested.contains(DataBackupCategory.artistLibrary);
+    Map<String, dynamic>? artistPayload;
+    final incomingAssetSizes = <int>{};
+    if (requested.contains(DataBackupCategory.imageHistory) &&
+        historyPayload is Map) {
+      for (final value in historyPayload['items'] as List? ?? const []) {
+        _collectAssetSizesFromRecord(value, incomingAssetSizes);
+      }
+    }
+    if (requested.contains(DataBackupCategory.artistLibrary)) {
+      final rawArtist = _readJson(bundle, 'data/artist-library.json', const {});
+      if (rawArtist is Map) {
+        artistPayload = Map<String, dynamic>.from(rawArtist);
+        final collections = artistPayload['collections'];
+        if (collections is Map) {
+          for (final key in _artistPreferenceKeys.keys) {
+            for (final value in collections[key] as List? ?? const []) {
+              if (value is Map && value['image'] is Map) {
+                _collectAssetSizesFromRecord(value['image'], incomingAssetSizes);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    var existingHistory = <HistoryItem>[];
+    String? corruptHistoryRawSnapshot;
+    Map<String, List<HistoryItem>> historyHashes = {};
+    Set<String> historyIds = {};
+    if (touchesHistory && incomingAssetSizes.isNotEmpty) {
+      try {
+        existingHistory = await storage.getHistory();
+      } on CorruptHistoryException catch (error) {
+        if (error.partialForensicFailed ||
+            !requested.contains(DataBackupCategory.imageHistory)) {
+          rethrow;
+        }
+        // Bind overwrite authorization strictly to the EXACT raw payload
+        // archived into the pre-import rescue ZIP above — never re-read from
+        // disk later to fabricate fresh authorization if history mutated after rescue.
+        corruptHistoryRawSnapshot =
+            archivedCorruptRaw.isNotEmpty ? archivedCorruptRaw.last : null;
+        if (corruptHistoryRawSnapshot == null ||
+            corruptHistoryRawSnapshot.isEmpty) {
+          throw StateError('损坏的历史记录未能匹配救援归档副本，已中止导入覆盖。');
+        }
+        historyWasCorrupt = true;
+        existingHistory = <HistoryItem>[];
+      }
+      historyHashes = await _historyHashes(
+        existingHistory,
+        allowedByteLengths: incomingAssetSizes,
+      );
+      historyIds = existingHistory.map((item) => item.id).toSet();
+    }
+
     if (requested.contains(DataBackupCategory.imageHistory) &&
         historyPayload is Map) {
       for (final value in historyPayload['items'] as List? ?? const []) {
@@ -2319,7 +2475,7 @@ class DataBackupService {
           await _restoreHistoryItem(
             bundle,
             Map<String, dynamic>.from(value),
-            history,
+            addedHistory,
             groups,
             groupIds,
             historyHashes,
@@ -2338,20 +2494,17 @@ class DataBackupService {
       }
     }
 
-    if (requested.contains(DataBackupCategory.artistLibrary)) {
-      final payload = _readJson(bundle, 'data/artist-library.json', const {});
-      if (payload is Map) {
-        await _restoreArtistLibrary(
-          bundle,
-          Map<String, dynamic>.from(payload),
-          history,
-          groups,
-          groupIds,
-          historyHashes,
-          historyIds,
-          counters,
-        );
-      }
+    if (artistPayload != null) {
+      await _restoreArtistLibrary(
+        bundle,
+        artistPayload,
+        addedHistory,
+        groups,
+        groupIds,
+        historyHashes,
+        historyIds,
+        counters,
+      );
     }
 
     if (requested.contains(DataBackupCategory.referencePresets)) {
@@ -2445,8 +2598,16 @@ class DataBackupService {
     } else {
       await storage.setSettings(settings);
     }
-    history.sort((left, right) => right.createdAt.compareTo(left.createdAt));
-    await storage.writeHistory(history);
+    if (addedHistory.isNotEmpty) {
+      // Atomically merge against latest history inside historyTransaction. Even
+      // when history started corrupt, re-check inside the lock so a concurrent
+      // recovery or generation is merged instead of overwritten.
+      await storage.mergeOrRecoverHistory(
+        addedHistory,
+        nextId: _id,
+        expectedCorruptRaw: historyWasCorrupt ? corruptHistoryRawSnapshot : null,
+      );
+    }
 
     if (requested.contains(DataBackupCategory.workspaceData)) {
       final mobile = _readJson(bundle, 'data/mobile-state.json');

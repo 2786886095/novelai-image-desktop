@@ -82,15 +82,12 @@ class _QuickTagNavigationState extends State<QuickTagNavigation> {
         ChoiceChip(
             label: Text(ui['sections']!),
             selected: type == '',
-            onSelected:
-                widget.loading ? null : (_) => widget.onGroup?.call('')),
+            onSelected: (_) => widget.onGroup?.call('')),
         ...groups.map((g) => ChoiceChip(
             label: Text(
                 '${ui[g['id']] ?? g['id']} ${g['visible'] == g['count'] ? g['count'] : "${g['visible']}/${g['count']}"}'),
             selected: type == g['id'],
-            onSelected: widget.loading
-                ? null
-                : (_) => widget.onGroup?.call(g['id'] as String))),
+            onSelected: (_) => widget.onGroup?.call(g['id'] as String))),
       ]),
       if (nav?['catalogTotal'] != null)
         Text(
@@ -117,21 +114,16 @@ class _QuickTagNavigationState extends State<QuickTagNavigation> {
                 child: Text('${c['title']} (${c['count']})',
                     maxLines: 1, overflow: TextOverflow.ellipsis)))
           ],
-          onChanged:
-              widget.loading ? null : (id) => widget.onSelect(id ?? '', [])),
+          onChanged: (id) => widget.onSelect(id ?? '', [])),
       if (widget.collectionId.isNotEmpty) ...[
         const SizedBox(height: 8),
         Wrap(spacing: 4, children: [
           TextButton(
-              onPressed: widget.loading
-                  ? null
-                  : () => widget.onSelect(widget.collectionId, []),
+              onPressed: () => widget.onSelect(widget.collectionId, []),
               child: Text(ui['all']!)),
           ...active.indexed.map((p) => TextButton(
-              onPressed: widget.loading
-                  ? null
-                  : () => widget.onSelect(
-                      widget.collectionId, active.take(p.$1 + 1).toList()),
+              onPressed: () => widget.onSelect(
+                  widget.collectionId, active.take(p.$1 + 1).toList()),
               child: Text(p.$2))),
         ]),
         if (nav?['loadedCount'] != null)
@@ -188,10 +180,8 @@ class _QuickTagNavigationState extends State<QuickTagNavigation> {
                                             .colorScheme
                                             .secondaryContainer)
                                     : null,
-                                onPressed: widget.loading
-                                    ? null
-                                    : () => widget.onSelect(
-                                        widget.collectionId, path),
+                                onPressed: () => widget.onSelect(
+                                    widget.collectionId, path),
                                 child: Row(children: [
                                   Expanded(child: Text(path.last)),
                                   const SizedBox(width: 8),
@@ -205,7 +195,7 @@ class _QuickTagNavigationState extends State<QuickTagNavigation> {
           contentPadding: EdgeInsets.zero,
           title: Text(ui['scope']!),
           value: widget.searchAll,
-          onChanged: widget.loading ? null : (v) => widget.onScope(v ?? false)),
+          onChanged: (v) => widget.onScope(v ?? false)),
       Text(ui['hint']!, style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 8),
       StudioDropdownButtonFormField<int>(
@@ -215,7 +205,7 @@ class _QuickTagNavigationState extends State<QuickTagNavigation> {
           items: [12, 24, 48, 60]
               .map((n) => DropdownMenuItem(value: n, child: Text('$n')))
               .toList(),
-          onChanged: widget.loading ? null : (n) => widget.onPageSize(n ?? 12)),
+          onChanged: (n) => widget.onPageSize(n ?? 12)),
       if (failures.isNotEmpty)
         Text('${ui['partial']}${failures.join(' · ')}',
             style: TextStyle(color: Theme.of(context).colorScheme.error)),

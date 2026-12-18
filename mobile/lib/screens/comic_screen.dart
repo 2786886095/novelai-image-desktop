@@ -451,6 +451,8 @@ class _PreciseReferenceSection extends StatelessWidget {
                                 File(reference.filePath),
                                 width: 84,
                                 height: 112,
+                                cacheWidth: 256,
+                                filterQuality: FilterQuality.low,
                                 fit: BoxFit.contain,
                                 errorBuilder: (_, __, ___) => const SizedBox(
                                   width: 84,
@@ -1057,6 +1059,8 @@ class _PanelPreciseReferences extends StatelessWidget {
                             child: imageFile(File(asset.filePath),
                                 width: 48,
                                 height: 48,
+                                cacheWidth: 160,
+                                filterQuality: FilterQuality.low,
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, __, ___) =>
                                     const Icon(Icons.broken_image_outlined)),

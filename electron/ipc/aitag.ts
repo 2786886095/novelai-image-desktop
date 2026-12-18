@@ -9,18 +9,39 @@ const AITAG_API_PAGE_SIZE = 60;
 const REQUEST_TIMEOUT = 30_000;
 const MAX_SEARCH_LENGTH = 2_000;
 const DATA_CACHE_TTL_MS = 10 * 60_000;
+const MAX_SEARCH_CACHE = 64;
+const MAX_WORK_CACHE = 200;
 type CachedRequest = { expires: number; promise: Promise<unknown> };
 let configCache: CachedRequest | null = null;
 const searchCache = new Map<string, CachedRequest>();
 const workCache = new Map<number, CachedRequest>();
+
+function setBoundedCache<K>(map: Map<K, CachedRequest>, key: K, value: CachedRequest, limit: number): void {
+  map.delete(key);
+  if (!value.expires) return;
+  const now = Date.now();
+  for (const [k, entry] of map) {
+    if (entry.expires <= now) map.delete(k);
+  }
+  while (map.size >= limit) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  map.set(key, value);
+}
 let defaultSnapshot: { config: unknown; search: unknown } | null = null;
 let defaultFreshInFlight: Promise<unknown> | null = null;
+let cacheGeneration = 0;
 
 function cached(cache: CachedRequest | undefined | null, load: () => Promise<unknown>, save: (value: CachedRequest) => void) {
   if (cache && cache.expires > Date.now()) return cache.promise;
+  const gen = cacheGeneration;
   const value: CachedRequest = { expires: Date.now() + DATA_CACHE_TTL_MS, promise: load() };
   save(value);
-  value.promise.catch(() => save({ expires: 0, promise: Promise.resolve(undefined) }));
+  value.promise.catch(() => {
+    if (gen === cacheGeneration) save({ expires: 0, promise: Promise.resolve(undefined) });
+  });
   return value.promise;
 }
 
@@ -89,7 +110,7 @@ export async function searchAitag(raw: unknown): Promise<unknown> {
   const request = normalizeAitagSearchRequest(raw);
   const cacheKey = JSON.stringify(request);
   return cached(searchCache.get(cacheKey), () => searchAitagNetwork(request), (value) => {
-    if (value.expires) searchCache.set(cacheKey, value); else searchCache.delete(cacheKey);
+    setBoundedCache(searchCache, cacheKey, value, MAX_SEARCH_CACHE);
   });
 }
 
@@ -138,22 +159,27 @@ export async function searchAitagFresh(raw: unknown): Promise<unknown> {
   const request = normalizeAitagSearchRequest(raw);
   const isDefault = request.page === 1 && request.pageSize === AITAG_PAGE_SIZE && !request.query && !request.prompt && request.sort === "new" && request.timeRange === "all";
   if (isDefault && defaultFreshInFlight) return defaultFreshInFlight;
+  const gen = cacheGeneration;
   const networkRequest = searchAitagNetwork(request);
   if (isDefault) defaultFreshInFlight = networkRequest;
   let value: unknown;
   try {
     value = await networkRequest;
   } finally {
-    if (isDefault) defaultFreshInFlight = null;
+    if (isDefault && defaultFreshInFlight === networkRequest) defaultFreshInFlight = null;
   }
+  // A pre-clear request must never repopulate searchCache or defaultSnapshot after clearAitagDataCache().
+  if (gen !== cacheGeneration) return value;
   const cacheKey = JSON.stringify(request);
   const cachedValue = Promise.resolve(value);
-  searchCache.set(cacheKey, { expires: Date.now() + DATA_CACHE_TTL_MS, promise: cachedValue });
+  setBoundedCache(searchCache, cacheKey, { expires: Date.now() + DATA_CACHE_TTL_MS, promise: cachedValue }, MAX_SEARCH_CACHE);
   if (isDefault) {
     // Optional CDN/filter configuration must not discard a successful page.
     void getAitagConfig().then(config => {
       // A superseded/cleared page must not repopulate the current snapshot.
-      if (searchCache.get(cacheKey)?.promise === cachedValue) defaultSnapshot = { config, search: value };
+      if (gen === cacheGeneration && searchCache.get(cacheKey)?.promise === cachedValue) {
+        defaultSnapshot = { config, search: value };
+      }
     }).catch(() => undefined);
   }
   return value;
@@ -169,22 +195,28 @@ export async function getAitagWork(rawId: unknown): Promise<unknown> {
   return cached(workCache.get(id), async () => {
     return requestJson(`/api/work/${id}`, "work");
   }, (value) => {
-    if (value.expires) workCache.set(id, value); else workCache.delete(id);
+    setBoundedCache(workCache, id, value, MAX_WORK_CACHE);
   });
 }
 
 export function clearAitagDataCache() {
+  cacheGeneration += 1;
   configCache = null;
   searchCache.clear();
   workCache.clear();
   defaultSnapshot = null;
+  defaultFreshInFlight = null;
 }
 
 export async function prewarmAitag(rawRetentionDays: unknown) {
+  const gen = cacheGeneration;
   const [rawConfig, rawSearch] = await Promise.all([
     getAitagConfig(),
     searchAitagFresh({ page: 1, query: "", prompt: "", sort: "new", timeRange: "all" }),
   ]);
+  if (gen !== cacheGeneration) {
+    return { works: 0, images: 0 };
+  }
   defaultSnapshot = { config: rawConfig, search: rawSearch };
   const config = normalizeAitagConfig(rawConfig);
   const result = normalizeAitagSearch(rawSearch);
@@ -192,9 +224,11 @@ export async function prewarmAitag(rawRetentionDays: unknown) {
   let cursor = 0;
   const worker = async () => {
     while (cursor < queue.length) {
+      if (gen !== cacheGeneration) return;
       const work = queue[cursor++];
       try {
         const detail = normalizeAitagDetail(await getAitagWork(work.id));
+        if (gen !== cacheGeneration) return;
         const first = detail.images[0];
         if (first) await cacheAitagImage(aitagImageUrl(config, first), rawRetentionDays);
       } catch {

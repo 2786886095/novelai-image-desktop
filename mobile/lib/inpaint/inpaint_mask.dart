@@ -190,6 +190,9 @@ class InpaintMaskRaster {
   final Uint8List _cells;
   // Only cells split by a non-grid-aligned box need per-pixel coverage.
   final _edges = <int, Uint8List>{};
+  int _revision = 0;
+
+  int get revision => _revision;
 
   InpaintMaskRaster({
     required this.sourceWidth,
@@ -220,12 +223,14 @@ class InpaintMaskRaster {
     if (!hasSelection) return false;
     _edges.clear();
     _cells.fillRange(0, _cells.length, 0);
+    _revision++;
     return true;
   }
 
   void rebuild(Iterable<InpaintStroke> strokes) {
     _edges.clear();
     _cells.fillRange(0, _cells.length, 0);
+    _revision++;
     for (final stroke in strokes) {
       applyStroke(stroke);
     }
@@ -299,6 +304,7 @@ class InpaintMaskRaster {
           setCell(col, row);
         }
       }
+      if (changed) _revision++;
       return changed;
     }
     final samples =
@@ -313,6 +319,7 @@ class InpaintMaskRaster {
           }
         }
       }
+      if (changed) _revision++;
       return changed;
     }
 
@@ -325,6 +332,7 @@ class InpaintMaskRaster {
         setCell(centerX + cell.$1, centerY + cell.$2);
       }
     }
+    if (changed) _revision++;
     return changed;
   }
 

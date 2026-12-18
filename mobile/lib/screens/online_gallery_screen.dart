@@ -1,5 +1,6 @@
 import 'nax_gallery_screen.dart';
 import '../ui/compact_workbench.dart';
+import '../ui/managed_dialog.dart';
 import '../ui/global_typography.dart';
 import '../services/aitag_service.dart';
 import 'style_library_screen.dart';
@@ -452,6 +453,61 @@ String _replaceArtistText(String value, Map<String, Object> fields) =>
         (output, entry) =>
             output.replaceAll('{${entry.key}}', '${entry.value}'));
 
+String _loadingSourceText(OnlineGallerySource source, Object? language) {
+  final name = _sourceLabel(source, language);
+  return switch (normalizeAppLocaleCode(language)) {
+    'zh-TW' => '正在載入 $name…',
+    'en-US' => 'Loading $name…',
+    'ja-JP' => '$name を読み込み中…',
+    'ko-KR' => '$name 불러오는 중…',
+    _ => '正在加载 $name…',
+  };
+}
+
+String _switchOtherSourceHint(Object? language) =>
+    switch (normalizeAppLocaleCode(language)) {
+      'zh-TW' => '可隨時切換其他畫廊來源',
+      'en-US' => 'Switch to another source anytime',
+      'ja-JP' => 'いつでも他のギャラリーに切り替えできます',
+      'ko-KR' => '언제든지 다른 갤러리 소스로 전환할 수 있습니다',
+      _ => '可随时切换其他画廊来源',
+    };
+
+List<OnlineGallerySource> _fallbackSources(OnlineGallerySource current) {
+  const candidates = [
+    OnlineGallerySource.aitag,
+    OnlineGallerySource.tagsGallery,
+    OnlineGallerySource.quicktag,
+    OnlineGallerySource.artistRanking,
+    OnlineGallerySource.safebooru,
+  ];
+  return candidates.where((item) => item != current).take(4).toList();
+}
+
+class _SourceSnapshot {
+  final OnlineGalleryPage page;
+  final String queryText;
+  final bool safeOnly;
+  final String collectionId;
+  final List<String> categoryPath;
+  final String collectionType;
+  final bool searchAll;
+  final String tagsSort;
+  final int quickPageSize;
+
+  const _SourceSnapshot({
+    required this.page,
+    required this.queryText,
+    required this.safeOnly,
+    required this.collectionId,
+    required this.categoryPath,
+    required this.collectionType,
+    required this.searchAll,
+    required this.tagsSort,
+    required this.quickPageSize,
+  });
+}
+
 class OnlineGalleryScreen extends StatefulWidget {
   final OnlineGalleryService? service;
   final AitagService? aitagService;
@@ -469,6 +525,7 @@ class OnlineGalleryScreen extends StatefulWidget {
 }
 
 class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
+  static const _selectedSourceKey = 'online_gallery_selected_source';
   static const _artistRankingPageSizeKey =
       'online_gallery_artist_ranking_page_size';
   static const _artistRankingPageSizes = [12, 24, 48, 60];
@@ -493,8 +550,12 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   bool searchAll = false;
   int quickPageSize = 12;
   int searchRevision = 0;
+  bool _userChangedSource = false;
+  GalleryCancelToken? _activeSearchCancel;
+  final Map<OnlineGallerySource, _SourceSnapshot> _sourceSnapshots = {};
   final aitagRefresh = ValueNotifier<int>(0);
   List<ArtistTagRecord> artistRanking = const [];
+  String _committedArtistRankingQuery = '';
   DateTime? artistRankingUpdatedAt;
   int artistRankingPage = 1;
   int artistRankingPageSize = 12;
@@ -507,17 +568,83 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   void initState() {
     super.initState();
     _restoreArtistRankingPageSize();
-    if (widget.initialSource == null) {
-      if (source == OnlineGallerySource.artistRanking) {
-        unawaited(_loadArtistRanking());
-      } else if (source != OnlineGallerySource.aitag) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && result == null && !loading && error.isEmpty) {
-            unawaited(_search(1));
-          }
-        });
-      }
+    if (widget.initialSource == null && widget.aitagService == null) {
+      unawaited(_restoreSourceAndLoad());
     }
+  }
+
+  Future<void> _restoreSourceAndLoad() async {
+    OnlineGallerySource? savedSource;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final savedId = preferences.getString(_selectedSourceKey);
+      if (savedId != null && savedId.isNotEmpty) {
+        for (final candidate in OnlineGallerySource.values) {
+          if (candidate.id == savedId) {
+            savedSource = candidate;
+            break;
+          }
+        }
+      }
+    } catch (_) {}
+    if (!mounted || _userChangedSource) return;
+    if (savedSource != null && savedSource != source) {
+      setState(() => source = savedSource!);
+    }
+    if (!mounted || _userChangedSource) return;
+    if (source == OnlineGallerySource.artistRanking) {
+      await _loadArtistRanking();
+    } else if (source != OnlineGallerySource.aitag &&
+        result == null &&
+        !loading &&
+        error.isEmpty) {
+      await _search(1);
+    }
+  }
+
+  Future<void> _persistSelectedSource(OnlineGallerySource value) async {
+    if (widget.initialSource != null) return;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(_selectedSourceKey, value.id);
+    } catch (_) {}
+  }
+
+  void _cancelActiveSearch({bool abortTransport = true}) {
+    final active = _activeSearchCancel;
+    _activeSearchCancel = null;
+    active?.cancel();
+    if (abortTransport) service.cancelActiveSearch();
+  }
+
+  void _commitSourceSnapshot({
+    required OnlineGallerySource targetSource,
+    required OnlineGalleryPage page,
+    required String queryText,
+    required bool safeOnlyValue,
+    required String collectionIdValue,
+    required List<String> categoryPathValue,
+    required String collectionTypeValue,
+    required bool searchAllValue,
+    required String tagsSortValue,
+    required int quickPageSizeValue,
+  }) {
+    if (page.source != targetSource ||
+        targetSource == OnlineGallerySource.aitag ||
+        targetSource == OnlineGallerySource.artistRanking) {
+      return;
+    }
+    _sourceSnapshots[targetSource] = _SourceSnapshot(
+      page: page,
+      queryText: queryText,
+      safeOnly: safeOnlyValue,
+      collectionId: collectionIdValue,
+      categoryPath: List<String>.of(categoryPathValue),
+      collectionType: collectionTypeValue,
+      searchAll: searchAllValue,
+      tagsSort: tagsSortValue,
+      quickPageSize: quickPageSizeValue,
+    );
   }
 
   Future<void> _restoreArtistRankingPageSize() async {
@@ -529,19 +656,34 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
     } catch (_) {}
   }
 
+  int _artistRankingPageSizeSeq = 0;
+
   Future<void> _setArtistRankingPageSize(int value) async {
     if (!_artistRankingPageSizes.contains(value)) return;
+    final pageSizeSeq = ++_artistRankingPageSizeSeq;
+    final capturedSource = source;
+    final capturedRevision = searchRevision;
+    final capturedQuery = _committedArtistRankingQuery;
+    bool isStillCurrent() =>
+        mounted &&
+        pageSizeSeq == _artistRankingPageSizeSeq &&
+        source == capturedSource &&
+        source == OnlineGallerySource.artistRanking &&
+        searchRevision == capturedRevision &&
+        _committedArtistRankingQuery == capturedQuery;
     try {
       final preferences = await SharedPreferences.getInstance();
+      if (!isStillCurrent()) return;
       await preferences.setInt(_artistRankingPageSizeKey, value);
     } catch (_) {}
-    if (!mounted) return;
-    await _loadArtistRanking(page: 1, pageSize: value);
+    if (!isStillCurrent()) return;
+    await _loadArtistRanking(page: 1, pageSize: value, search: capturedQuery);
   }
 
   @override
   void dispose() {
     searchRevision++;
+    _cancelActiveSearch(abortTransport: true);
     query.dispose();
     scrollController.dispose();
     service.close();
@@ -551,31 +693,55 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   }
 
   Future<void> _selectSource(OnlineGallerySource value) async {
+    _userChangedSource = true;
+    unawaited(_persistSelectedSource(value));
     if (value == source) {
+      if (loading) return;
       if (value == OnlineGallerySource.artistRanking &&
-          artistRanking.isEmpty &&
-          !loading) {
+          artistRanking.isEmpty) {
         await _loadArtistRanking();
-      } else if (value != OnlineGallerySource.aitag &&
-          result == null &&
-          !loading) {
+      } else if (value != OnlineGallerySource.aitag && result == null) {
         await _search(1);
       }
       return;
     }
+    // Snapshots are written atomically on successful search commit only, so
+    // unsubmitted filter edits made before switching sources never pollute a
+    // cached page with mismatched query conditions.
+    _cancelActiveSearch(abortTransport: loading);
+    artistSearchDebounce?.cancel();
     searchRevision++;
+    final cached = _sourceSnapshots[value];
     setState(() {
       source = value;
-      result = null;
+      loading = false;
       error = '';
-      collectionId = '';
-      categoryPath = [];
-      collectionType = '';
-      searchAll = false;
-      query.clear();
+      if (cached != null) {
+        result = cached.page;
+        safeOnly = cached.safeOnly;
+        collectionId = cached.collectionId;
+        categoryPath = List<String>.of(cached.categoryPath);
+        collectionType = cached.collectionType;
+        searchAll = cached.searchAll;
+        tagsSort = cached.tagsSort;
+        quickPageSize = cached.quickPageSize;
+        query.text = cached.queryText;
+      } else {
+        result = null;
+        collectionId = '';
+        categoryPath = [];
+        collectionType = '';
+        searchAll = false;
+        if (value == OnlineGallerySource.artistRanking) {
+          query.text = _committedArtistRankingQuery;
+        } else {
+          query.clear();
+        }
+      }
     });
+    if (cached != null) return;
     if (value == OnlineGallerySource.artistRanking) {
-      await _loadArtistRanking();
+      if (artistRanking.isEmpty) await _loadArtistRanking();
     } else if (value != OnlineGallerySource.aitag) {
       await _search(1);
     }
@@ -587,31 +753,41 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
     int? pageSize,
     String? search,
   }) async {
+    _cancelActiveSearch(abortTransport: false);
+    final sequence = ++searchRevision;
     setState(() {
       loading = true;
       error = '';
     });
+    final submittedSearch = search ?? query.text;
     try {
       final settings = context.read<AppState>().settings;
-      final result = await artistService.rankingPage(
+      final loaded = await artistService.rankingPage(
         settings,
         page: page ?? artistRankingPage,
         pageSize: pageSize ?? artistRankingPageSize,
-        query: search ?? query.text,
+        query: submittedSearch,
         force: force,
       );
-      if (!mounted) return;
+      if (!mounted || sequence != searchRevision) return;
+      _committedArtistRankingQuery = submittedSearch;
       setState(() {
-        artistRanking = result.items;
-        artistRankingUpdatedAt = result.updatedAt;
-        artistRankingPage = result.page;
-        artistRankingPageSize = result.pageSize;
-        artistRankingTotal = result.total;
+        artistRanking = loaded.items;
+        artistRankingUpdatedAt = loaded.updatedAt;
+        artistRankingPage = loaded.page;
+        artistRankingPageSize = loaded.pageSize;
+        artistRankingTotal = loaded.total;
       });
     } catch (exception) {
-      if (mounted) setState(() => error = exception.toString());
+      if (mounted && sequence == searchRevision) {
+        final language = context.read<AppState>().settings.language;
+        setState(() => error = _friendlyGalleryError(
+            exception, OnlineGallerySource.artistRanking, language));
+      }
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && sequence == searchRevision) {
+        setState(() => loading = false);
+      }
     }
   }
 
@@ -619,8 +795,9 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
     final labels =
         _artistRankingText(context.read<AppState>().settings.language);
     final controller = TextEditingController(text: '$artistRankingPage');
-    final chosen = await showDialog<int>(
+    final chosen = await showManagedDialog<int>(
       context: context,
+      disposables: [controller],
       builder: (dialogContext) => AlertDialog(
         title: Text(_replaceArtistText(labels.pageRange, {'pages': pageCount})),
         content: TextField(
@@ -643,12 +820,11 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
         ],
       ),
     );
-    controller.dispose();
     if (chosen == null || !mounted) return;
     await _loadArtistRanking(page: chosen.clamp(1, pageCount).toInt());
   }
 
-  Future<void> _search(int page) async {
+  Future<void> _search(int page, {bool clearCache = false}) async {
     if (source == OnlineGallerySource.artistRanking) {
       await _loadArtistRanking(force: true);
       return;
@@ -657,50 +833,96 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
       aitagRefresh.value++;
       return;
     }
+    _cancelActiveSearch(abortTransport: loading);
+    if (clearCache) {
+      _sourceSnapshots.remove(source);
+      service.clearDataCache();
+    }
+    final cancelToken = GalleryCancelToken();
+    _activeSearchCancel = cancelToken;
     final sequence = ++searchRevision;
+    // Capture immutable request parameters at launch so the committed snapshot
+    // always pairs the exact query conditions with the returned result page.
+    final requestSource = source;
+    final requestQueryText = query.text;
+    final requestTagsSort = tagsSort;
+    final requestCollectionId = collectionId;
+    final requestSafeOnly = safeOnly;
+    final requestCategoryPath = List<String>.of(categoryPath);
+    final requestSearchAll = searchAll;
+    final requestCollectionType = collectionType;
+    final requestQuickPageSize = quickPageSize;
     setState(() {
       loading = true;
       error = '';
     });
     try {
-      final autoCatalogue=source==OnlineGallerySource.tagsGallery && categoryPath.isEmpty;
-      var resolvedPath=autoCatalogue?<String>['v5:artist']:categoryPath;
-      Future<OnlineGalleryPage> readPage()=>service.search(
-        source: source,
-        page: page,
-        query: source == OnlineGallerySource.tagsGallery
-            ? galleryTagQuery(
-                query.text, context.read<AppState>().settings.language)
-            : query.text,
-        sort: tagsSort,
-        collectionId: collectionId,
-        safeOnly: safeOnly,
-        categoryPath: resolvedPath,
-        searchAll: searchAll,
-        collectionType: collectionType,
-        pageSize: quickPageSize,
-      );
+      final autoCatalogue =
+          requestSource == OnlineGallerySource.tagsGallery &&
+              requestCategoryPath.isEmpty;
+      var resolvedPath =
+          autoCatalogue ? <String>['v5:artist'] : requestCategoryPath;
+      Future<OnlineGalleryPage> readPage() => service.search(
+            source: requestSource,
+            page: page,
+            query: requestSource == OnlineGallerySource.tagsGallery
+                ? galleryTagQuery(
+                    requestQueryText, context.read<AppState>().settings.language)
+                : requestQueryText,
+            sort: requestTagsSort,
+            collectionId: requestCollectionId,
+            safeOnly: requestSafeOnly,
+            categoryPath: resolvedPath,
+            searchAll: requestSearchAll,
+            collectionType: requestCollectionType,
+            pageSize: requestQuickPageSize,
+            cancelToken: cancelToken,
+          );
       late final OnlineGalleryPage value;
-      try{value=await readPage();}catch(_){
-        if(!autoCatalogue || !mounted || sequence!=searchRevision)rethrow;
-        resolvedPath=['v5_artist'];value=await readPage();
+      try {
+        value = await readPage();
+      } catch (err) {
+        if (err is GalleryRequestCancelledException ||
+            cancelToken.isCancelled) {
+          rethrow;
+        }
+        if (!autoCatalogue || !mounted || sequence != searchRevision) rethrow;
+        resolvedPath = ['v5_artist'];
+        value = await readPage();
       }
       if (!mounted || sequence != searchRevision) return;
+      final nextCollectionType =
+          value.navigation?['collectionType'] as String? ?? '';
+      final nextCollectionId = value.collectionId;
+      final nextSearchAll =
+          nextCollectionId.isNotEmpty ? false : requestSearchAll;
+      final nextCategoryPath = requestSource == OnlineGallerySource.tagsGallery
+          ? List<String>.of(resolvedPath)
+          : List<String>.from(value.navigation?['categoryPath'] ?? []);
       setState(() {
         result = value;
-        collectionType = value.navigation?['collectionType'] as String? ?? '';
-        collectionId = value.collectionId;
-        if (collectionId.isNotEmpty) searchAll = false;
-        if (source == OnlineGallerySource.tagsGallery) {
-          categoryPath=resolvedPath;
-        } else {
-          categoryPath =
-              List<String>.from(value.navigation?['categoryPath'] ?? []);
-        }
+        collectionType = nextCollectionType;
+        collectionId = nextCollectionId;
+        searchAll = nextSearchAll;
+        categoryPath = nextCategoryPath;
       });
+      _commitSourceSnapshot(
+        targetSource: requestSource,
+        page: value,
+        queryText: requestQueryText,
+        safeOnlyValue: requestSafeOnly,
+        collectionIdValue: nextCollectionId,
+        categoryPathValue: nextCategoryPath,
+        collectionTypeValue: nextCollectionType,
+        searchAllValue: nextSearchAll,
+        tagsSortValue: requestTagsSort,
+        quickPageSizeValue: requestQuickPageSize,
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (scrollController.hasClients) scrollController.jumpTo(0);
       });
+    } on GalleryRequestCancelledException {
+      // Superseded by source switch, new search, or screen disposal.
     } catch (exception) {
       if (mounted && sequence == searchRevision) {
         final language = context.read<AppState>().settings.language;
@@ -710,6 +932,9 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                 : _friendlyGalleryError(exception, source, language));
       }
     } finally {
+      if (identical(_activeSearchCancel, cancelToken)) {
+        _activeSearchCancel = null;
+      }
       if (mounted && sequence == searchRevision) {
         setState(() => loading = false);
       }
@@ -752,11 +977,9 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                     overflow: TextOverflow.ellipsis),
               ))
           .toList(),
-      onChanged: loading
-          ? null
-          : (value) {
-              if (value != null) _selectSource(value);
-            },
+      onChanged: (value) {
+        if (value != null) _selectSource(value);
+      },
     );
     return Material(
       color: Theme.of(context).colorScheme.surface,
@@ -777,6 +1000,36 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
     );
   }
 
+  Widget _quickSwitchSourcesBar(BuildContext context, String language) {
+    final fallbacks = _fallbackSources(source);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(height: 16),
+        Text(
+          _switchOtherSourceHint(language),
+          style: Theme.of(context).textTheme.bodySmall,
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            for (final candidate in fallbacks)
+              ActionChip(
+                key: ValueKey('gallery-quick-switch-${candidate.id}'),
+                avatar: const Icon(Icons.swap_horiz, size: 16),
+                label: Text(_sourceLabel(candidate, language)),
+                onPressed: () => _selectSource(candidate),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final language =
@@ -794,7 +1047,7 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
           const GalleryFavoritesButton(),
           IconButton(
             tooltip: text.refresh,
-            onPressed: loading ? null : () => _search(result?.page ?? 1),
+            onPressed: () => _search(result?.page ?? 1, clearCache: true),
             icon: const Icon(Icons.refresh),
           ),
           IconButton(
@@ -815,6 +1068,19 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                     service: widget.aitagService,
                     refreshSignal: aitagRefresh,
                     showAppBar: false,
+                    onQuickSwitchSource: (targetId) {
+                      for (final candidate in OnlineGallerySource.values) {
+                        if (candidate.id == targetId) {
+                          unawaited(_selectSource(candidate));
+                          break;
+                        }
+                      }
+                    },
+                    fallbackSources: [
+                      for (final candidate
+                          in _fallbackSources(OnlineGallerySource.aitag))
+                        (id: candidate.id, label: _sourceLabel(candidate, language)),
+                    ],
                   )
                 : source == OnlineGallerySource.artistRanking
                     ? _buildArtistRanking(context, text, language)
@@ -839,15 +1105,57 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
     final pageCount =
         math.max(1, (artistRankingTotal / artistRankingPageSize).ceil());
     if (loading && artistRanking.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 12),
+              Text(_loadingSourceText(
+                  OnlineGallerySource.artistRanking, language)),
+              _quickSwitchSourcesBar(context, language),
+            ],
+          ),
+        ),
+      );
     }
     if (error.isNotEmpty && artistRanking.isEmpty) {
       return Center(
-          child: OutlinedButton.icon(
-        onPressed: () => _loadArtistRanking(),
-        icon: const Icon(Icons.refresh),
-        label: Text(text.retry),
-      ));
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off_outlined, size: 36),
+              const SizedBox(height: 10),
+              Text(error, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => _loadArtistRanking(),
+                    icon: const Icon(Icons.refresh),
+                    label: Text(text.retry),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => launchUrl(
+                        Uri.parse(OnlineGallerySource.artistRanking.siteUrl),
+                        mode: LaunchMode.externalApplication),
+                    icon: const Icon(Icons.open_in_new),
+                    label: Text(text.openSource),
+                  ),
+                ],
+              ),
+              _quickSwitchSourcesBar(context, language),
+            ],
+          ),
+        ),
+      );
     }
     return Column(children: [
       Padding(
@@ -1096,8 +1404,9 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
   Future<void> _chooseQuickPage() async {
     final ui = quickTagUi(context.read<AppState>().settings.language);
     final input = TextEditingController(text: '${result?.page ?? 1}');
-    final page = await showDialog<int>(
+    final page = await showManagedDialog<int>(
         context: context,
+        disposables: [input],
         builder: (ctx) => AlertDialog(
                 title: Text(ui['jump']!),
                 content: TextField(
@@ -1115,7 +1424,6 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                           Navigator.pop(ctx, int.tryParse(input.text)),
                       child: Text(ui['jump']!))
                 ]));
-    input.dispose();
     if (page != null && mounted) {
       final maxPage = result?.total == null
           ? 100000
@@ -1187,7 +1495,7 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                             StudioDropdownButtonFormField<String>(
                               value:activeTagModel,
                               items:[for(final model in tagsModels) DropdownMenuItem(value:model,child:Text(tagsModelLabels[model]!))],
-                              onChanged: loading ? null : (model){
+                              onChanged: (model){
                                 if(model==null)return;
                                 final cat=activeTagKey=='v5_artist'?'artist':tagsRoute(activeTagKey).category;
                                 setState(()=>categoryPath=[model=='v4-5'?cat:'$model:$cat']);
@@ -1210,14 +1518,11 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                                       for (final (index,id) in tagsGalleryCategories.indexed)
                                         DropdownMenuItem(value:model=='v4-5'?id:'$model:$id',child:Text('${tagsModelLabels[model]} · ${tagsGalleryLabels(context.read<AppState>().settings.language)[index]}')),
                                   ],
-                                  onChanged: loading
-                                      ? null
-                                      : (value) {
-                                          if (value == null) return;
-                                          setState(
-                                              () => categoryPath = [value]);
-                                          _search(1);
-                                        },
+                                  onChanged: (value) {
+                                    if (value == null) return;
+                                    setState(() => categoryPath = [value]);
+                                    _search(1);
+                                  },
                                 )),
                           if (source == OnlineGallerySource.quicktag)
                             QuickTagNavigation(
@@ -1266,17 +1571,15 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                             Align(
                               alignment: AlignmentDirectional.centerStart,
                               child: TextButton.icon(
-                                onPressed: loading
-                                    ? null
-                                    : () {
-                                        setState(() {
-                                          collectionId = '';
-                                          categoryPath = [];
-                                          searchAll = false;
-                                          query.clear();
-                                        });
-                                        _search(1);
-                                      },
+                                onPressed: () {
+                                  setState(() {
+                                    collectionId = '';
+                                    categoryPath = [];
+                                    searchAll = false;
+                                    query.clear();
+                                  });
+                                  _search(1);
+                                },
                                 icon: const Icon(Icons.arrow_back),
                                 label: Text(text.backCollections),
                               ),
@@ -1296,15 +1599,12 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                                       DropdownMenuItem(
                                           value: size, child: Text('$size'))
                                   ],
-                                  onChanged: loading
-                                      ? null
-                                      : (size) {
-                                          if (size != null) {
-                                            setState(
-                                                () => quickPageSize = size);
-                                            _search(1);
-                                          }
-                                        },
+                                  onChanged: (size) {
+                                    if (size != null) {
+                                      setState(() => quickPageSize = size);
+                                      _search(1);
+                                    }
+                                  },
                                 )),
                           TextField(
                             controller: query,
@@ -1327,15 +1627,13 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                                       size: 18),
                                   label: Text(text.safeOnly),
                                   selected: safeOnly,
-                                  onSelected: loading
-                                      ? null
-                                      : (value) {
-                                          setState(() => safeOnly = value);
-                                          _search(1);
-                                        },
+                                  onSelected: (value) {
+                                    setState(() => safeOnly = value);
+                                    _search(1);
+                                  },
                                 ),
                               FilledButton.icon(
-                                onPressed: loading ? null : () => _search(1),
+                                onPressed: () => _search(1),
                                 icon: const Icon(Icons.search),
                                 label: Text(text.search),
                               ),
@@ -1359,11 +1657,17 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: Center(
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      const CircularProgressIndicator(),
-                      const SizedBox(height: 12),
-                      Text(text.loading),
-                    ]),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 12),
+                        Text(_loadingSourceText(
+                            source, context.read<AppState>().settings.language)),
+                        _quickSwitchSourcesBar(context,
+                            context.read<AppState>().settings.language),
+                      ]),
+                    ),
                   ),
                 )
               else if (error.isNotEmpty && (result?.items.isEmpty ?? true))
@@ -1377,11 +1681,27 @@ class _OnlineGalleryScreenState extends State<OnlineGalleryScreen> {
                         const SizedBox(height: 10),
                         Text(error, textAlign: TextAlign.center),
                         const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          onPressed: () => _search(result?.page ?? 1),
-                          icon: const Icon(Icons.refresh),
-                          label: Text(text.retry),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => _search(result?.page ?? 1),
+                              icon: const Icon(Icons.refresh),
+                              label: Text(text.retry),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () => launchUrl(
+                                  Uri.parse(source.siteUrl),
+                                  mode: LaunchMode.externalApplication),
+                              icon: const Icon(Icons.open_in_new),
+                              label: Text(text.openSource),
+                            ),
+                          ],
                         ),
+                        _quickSwitchSourcesBar(context,
+                            context.read<AppState>().settings.language),
                       ]),
                     ),
                   ),
@@ -1505,33 +1825,38 @@ class _GalleryCard extends StatelessWidget {
     final coverAspectRatio = item.cover.width > 0 && item.cover.height > 0
         ? item.cover.width / item.cover.height
         : 4 / 3;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Align(
-                alignment: Alignment.centerRight,
-                child: GalleryFavoriteButton(
-                    item: GalleryFavorite.fromItem(item))),
-            GalleryImageAspect(
-                enabled: item.cover.previewUrl.isNotEmpty,
-                provider:
-                    _galleryImageProvider(item.cover.previewUrl, item.source),
-                fallback: coverAspectRatio,
-                builder: (context, ratio) => AspectRatio(
-                      aspectRatio: ratio,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          _NetworkGalleryImage(
-                            url: item.cover.previewUrl,
-                            source: item.source,
-                            fit: BoxFit.contain,
-                            cacheWidth: 480,
-                          ),
+    final cardCacheWidth =
+        item.cover.width > 0 && item.cover.width <= 480 ? null : 480;
+    final previewProvider = ResizeImage.resizeIfNeeded(cardCacheWidth, null,
+        _galleryImageProvider(item.cover.previewUrl, item.source));
+    return RepaintBoundary(
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Align(
+                  alignment: Alignment.centerRight,
+                  child: GalleryFavoriteButton(
+                      item: GalleryFavorite.fromItem(item))),
+              GalleryImageAspect(
+                  enabled: item.cover.previewUrl.isNotEmpty,
+                  provider: previewProvider,
+                  fallback: coverAspectRatio,
+                  builder: (context, ratio) => AspectRatio(
+                        aspectRatio: ratio,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            _NetworkGalleryImage(
+                              url: item.cover.previewUrl,
+                              source: item.source,
+                              fit: BoxFit.contain,
+                              cacheWidth: cardCacheWidth,
+                              provider: previewProvider,
+                            ),
                           PositionedDirectional(
                             top: 7,
                             start: 7,
@@ -1582,6 +1907,7 @@ class _GalleryCard extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }
@@ -1597,12 +1923,14 @@ class _NetworkGalleryImage extends StatelessWidget {
   final OnlineGallerySource source;
   final BoxFit fit;
   final int? cacheWidth;
+  final ImageProvider? provider;
 
   const _NetworkGalleryImage({
     required this.url,
     required this.source,
     required this.fit,
     this.cacheWidth,
+    this.provider,
   });
 
   @override
@@ -1611,15 +1939,14 @@ class _NetworkGalleryImage extends StatelessWidget {
       return const Center(
           child: Icon(Icons.image_not_supported_outlined, size: 36));
     }
-    return Image.network(
-      url,
+    final imageProvider = provider ??
+        ResizeImage.resizeIfNeeded(
+            cacheWidth, null, _galleryImageProvider(url, source));
+    return Image(
+      image: imageProvider,
       fit: fit,
-      cacheWidth: cacheWidth,
       filterQuality: cacheWidth != null ? FilterQuality.low : FilterQuality.medium,
-      headers: {
-        'Referer': '${source.siteUrl}/',
-        'User-Agent': 'Langbai-NovelAI-Studio-Mobile'
-      },
+      gaplessPlayback: true,
       frameBuilder: (context, child, frame, syncLoaded) {
         if (syncLoaded || frame != null) return child;
         return const Center(child: CircularProgressIndicator(strokeWidth: 2));

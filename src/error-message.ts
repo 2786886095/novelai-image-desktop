@@ -111,7 +111,10 @@ export function compactRemoteErrorText(
   const fallback = options.fallback?.trim() || "请求失败，请稍后重试。";
   const service = options.serviceLabel?.trim() || "上游服务";
   const maxLength = Math.max(80, Math.min(2_000, options.maxLength ?? 420));
-  const raw = errorValueText(value).trim();
+  const raw = errorValueText(value)
+    .trim()
+    .replace(/^(?:Error:\s*)?(?:Error invoking remote method '[^']+':\s*)+(?:Error:\s*)?/i, "")
+    .trim();
   if (!raw) return fallback;
 
   const status = options.status ?? objectStatus(value) ?? detectedHttpStatus(raw);

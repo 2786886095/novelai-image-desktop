@@ -37,8 +37,161 @@ import '../references/reference_presets.dart';
 // large, so a big library never janks the UI thread at boot or on a save. Small
 // payloads stay inline — spawning an isolate isn't worth it.
 const int _kIsolateJsonThreshold = 64 * 1024;
-List<dynamic> _decodeJsonList(String raw) => jsonDecode(raw) as List<dynamic>;
 String _encodeJsonList(List<dynamic> data) => jsonEncode(data);
+
+class CorruptHistoryException implements Exception {
+  final String message;
+  final Object? cause;
+  final String? forensicBackupPath;
+  final bool partialForensicFailed;
+  CorruptHistoryException(
+    this.message, {
+    this.cause,
+    this.forensicBackupPath,
+    this.partialForensicFailed = false,
+  });
+  @override
+  String toString() => forensicBackupPath == null
+      ? message
+      : '$message ($forensicBackupPath)';
+}
+
+Object? _freezeJsonValue(Object? value) {
+  if (value is Map) {
+    return <String, dynamic>{
+      for (final entry in value.entries)
+        entry.key.toString(): _freezeJsonValue(entry.value),
+    };
+  }
+  if (value is List) {
+    return List<dynamic>.generate(
+      value.length,
+      (i) => _freezeJsonValue(value[i]),
+      growable: false,
+    );
+  }
+  return value;
+}
+
+int _estimateJsonStringUtf8Bytes(String value, int budget) {
+  var total = 2; // surrounding quotes
+  final units = value.codeUnits;
+  for (var i = 0; i < units.length; i++) {
+    final unit = units[i];
+    if (unit < 0x20) {
+      // \b, \t, \n, \f, \r encode to 2 bytes; other ASCII control chars to \u00XX (6 bytes).
+      total += (unit == 0x08 ||
+              unit == 0x09 ||
+              unit == 0x0A ||
+              unit == 0x0C ||
+              unit == 0x0D)
+          ? 2
+          : 6;
+    } else if (unit == 0x22 || unit == 0x5C) {
+      total += 2; // \" or \\
+    } else if (unit <= 0x7F) {
+      total += 1;
+    } else if (unit <= 0x7FF) {
+      total += 2;
+    } else if (unit >= 0xD800 && unit <= 0xDBFF) {
+      // Valid UTF-16 surrogate pair encodes to 4 UTF-8 bytes; lone high
+      // surrogate escapes to \uD8XX (6 JSON ASCII bytes in dart:convert).
+      if (i + 1 < units.length &&
+          units[i + 1] >= 0xDC00 &&
+          units[i + 1] <= 0xDFFF) {
+        total += 4;
+        i++;
+      } else {
+        total += 6;
+      }
+    } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+      // Lone low surrogate escapes to \uDCXX (6 JSON ASCII bytes).
+      total += 6;
+    } else {
+      // BMP non-ASCII (e.g., CJK / Chinese) encodes to 3 UTF-8 bytes.
+      total += 3;
+    }
+    if (total >= budget) return total;
+  }
+  return total;
+}
+
+int _estimateJsonUtf8Bytes(Object? value, [int budget = _kIsolateJsonThreshold]) {
+  if (budget <= 0) return 0;
+  if (value == null || value is bool || value is num) return 8;
+  if (value is String) return _estimateJsonStringUtf8Bytes(value, budget);
+  var total = 2;
+  if (value is List) {
+    for (final item in value) {
+      total += _estimateJsonUtf8Bytes(item, budget - total) + 1;
+      if (total >= budget) return total;
+    }
+    return total;
+  }
+  if (value is Map) {
+    for (final entry in value.entries) {
+      total += _estimateJsonStringUtf8Bytes(entry.key.toString(), budget - total) + 2;
+      if (total >= budget) return total;
+      total += _estimateJsonUtf8Bytes(entry.value, budget - total);
+      if (total >= budget) return total;
+    }
+    return total;
+  }
+  return 8;
+}
+
+@visibleForTesting
+bool shouldEncodeSettingsInIsolate(Map<String, dynamic> map) =>
+    _estimateJsonUtf8Bytes(map) >= _kIsolateJsonThreshold;
+
+@visibleForTesting
+int settingsIsolateEncodeCountForTest = 0;
+
+({List<HistoryItem> items, int quarantinedCount}) _decodeHistoryItems(
+    String raw) {
+  if (raw.trim().isEmpty) {
+    throw CorruptHistoryException('历史记录索引为空或已截断，已保留原数据未覆盖');
+  }
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } catch (error) {
+    throw CorruptHistoryException('历史记录索引 JSON 损坏，已保留原数据未覆盖', cause: error);
+  }
+  if (decoded is! List) {
+    throw CorruptHistoryException('历史记录索引结构异常，已保留原数据未覆盖');
+  }
+  if (decoded.isEmpty) {
+    return (items: const <HistoryItem>[], quarantinedCount: 0);
+  }
+  final valid = <HistoryItem>[];
+  var quarantined = 0;
+  for (final entry in decoded) {
+    if (entry is! Map) {
+      quarantined++;
+      continue;
+    }
+    try {
+      valid.add(HistoryItem.fromJson(Map<String, dynamic>.from(entry)));
+    } catch (_) {
+      // Quarantine only the single damaged record instead of discarding the
+      // entire history index; caller preserves a forensic raw copy before any write.
+      quarantined++;
+    }
+  }
+  if (valid.isEmpty) {
+    throw CorruptHistoryException('历史记录索引条目均无法解析，已保留原数据未覆盖');
+  }
+  return (items: valid, quarantinedCount: quarantined);
+}
+
+Object? _decodeJsonPayload(String raw) => jsonDecode(raw);
+
+String _encodeJsonMap(Map<String, dynamic> map) => jsonEncode(map);
+
+Future<Object?> _decodeJsonAsync(String raw) => raw.length > _kIsolateJsonThreshold
+    ? compute(_decodeJsonPayload, raw)
+    : Future<Object?>.value(jsonDecode(raw));
 
 class SavedImageHistoryException implements Exception {
   final HistoryItem item;
@@ -473,10 +626,11 @@ class Storage {
       error is PlatformException;
 
   Future<AppSettings> getSettings() async {
-    final raw = (await _prefs).getString(_kSettings);
+    final raw = await (await _prefs).getStringAsync(_kSettings);
     if (raw == null) return AppSettings();
     try {
-      return AppSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      final decoded = await _decodeJsonAsync(raw);
+      return AppSettings.fromJson(Map<String, dynamic>.from(decoded as Map));
     } catch (error) {
       if (_isFatalStorageReadError(error) ||
           UnifiedStorage.active != null ||
@@ -487,10 +641,14 @@ class Storage {
 
   Future<void> setSettings(AppSettings settings) {
     _assertWritable();
-    final snapshot = AppSettings.fromJson(
-        jsonDecode(jsonEncode(settings.toJson())) as Map<String, dynamic>);
+    // Deep-freeze mutable lists/maps synchronously BEFORE entering the settings
+    // transaction queue so later in-place mutations on `settings` can never
+    // contaminate an earlier queued save snapshot.
+    final capturedJson =
+        _freezeJsonValue(settings.toJson()) as Map<String, dynamic>;
     final imageCommit = Zone.current[_imageCommitZone] == true;
     return _settingsTransaction(() async {
+      final snapshot = AppSettings.fromJson(capturedJson);
       final current = await getSettings();
       // An unrelated settings save queued with an old image revision must not
       // resurrect an old key/endpoint or undo an Agent provider change.
@@ -499,14 +657,19 @@ class Storage {
               .isNotEmpty &&
           current.compatibleImage['credentialId'] !=
               snapshot.compatibleImage['credentialId']) {
-        snapshot.compatibleImage = current.compatibleImage;
+        snapshot.compatibleImage = Map<String, dynamic>.from(current.compatibleImage);
         snapshot.imageProvider = current.imageProvider;
       }
       if (current.openAIEdit['credentialId'] != snapshot.openAIEdit['credentialId']) {
-        snapshot.openAIEdit=current.openAIEdit;
+        snapshot.openAIEdit = Map<String, dynamic>.from(current.openAIEdit);
       }
-      if (!await (await _prefs)
-          .setString(_kSettings, jsonEncode(snapshot.toJson()))) {
+      final outMap = snapshot.toJson();
+      final isLarge = shouldEncodeSettingsInIsolate(outMap);
+      if (isLarge) settingsIsolateEncodeCountForTest++;
+      final encoded = isLarge
+          ? await compute(_encodeJsonMap, outMap)
+          : _encodeJsonMap(outMap);
+      if (!await (await _prefs).setString(_kSettings, encoded)) {
         throw StateError('Settings could not be saved.');
       }
       settings.compatibleImage = snapshot.compatibleImage;
@@ -516,11 +679,12 @@ class Storage {
   }
 
   Future<AgentWorkspace> getAgentWorkspace() async {
-    final raw = (await _prefs).getString(_kAgentWorkspace);
+    final raw = await (await _prefs).getStringAsync(_kAgentWorkspace);
     if (raw == null || raw.trim().isEmpty) return AgentWorkspace();
     try {
+      final decoded = await _decodeJsonAsync(raw);
       return AgentWorkspace.fromJson(
-        Map<String, dynamic>.from(jsonDecode(raw) as Map),
+        Map<String, dynamic>.from(decoded as Map),
       );
     } catch (error) {
       if (_isFatalStorageReadError(error) ||
@@ -531,11 +695,12 @@ class Storage {
   }
 
   Future<AgentWorkspace> getAgentWorkspaceStrict() async {
-    final raw = (await _prefs).getString(_kAgentWorkspace);
+    final raw = await (await _prefs).getStringAsync(_kAgentWorkspace);
     if (raw == null || raw.trim().isEmpty) return AgentWorkspace();
     try {
+      final decoded = await _decodeJsonAsync(raw);
       return AgentWorkspace.fromJson(
-          Map<String, dynamic>.from(jsonDecode(raw) as Map));
+          Map<String, dynamic>.from(decoded as Map));
     } catch (_) {
       throw StateError('本机酒馆资料格式错误，请在软件内检查备份；未用空资料替代。');
     }
@@ -722,11 +887,12 @@ class Storage {
   }
 
   Future<ReferencePresetLibrary> getReferencePresetLibrary() async {
-    final raw = (await _prefs).getString(_kReferencePresetLibrary);
+    final raw = await (await _prefs).getStringAsync(_kReferencePresetLibrary);
     if (raw == null || raw.isEmpty) return const ReferencePresetLibrary();
     try {
+      final decoded = await _decodeJsonAsync(raw);
       final library = ReferencePresetLibrary.fromJson(
-          jsonDecode(raw) as Map<String, dynamic>);
+          Map<String, dynamic>.from(decoded as Map));
       if (UnifiedStorage.backupSnapshot != null) return library;
       final valid = library.presets
           .where((preset) => ImageFiles.keepVisible(preset.filePath))
@@ -921,7 +1087,7 @@ class Storage {
       AppSettings settings) async {
     Map<String, dynamic> raw = {};
     try {
-      final stored = (await _prefs).getString(_kParams);
+      final stored = await (await _prefs).getStringAsync(_kParams);
       if (stored != null) raw = jsonDecode(stored) as Map<String, dynamic>;
     } on FormatException {
       // Recover the legacy text when the old params JSON is damaged.
@@ -943,7 +1109,7 @@ class Storage {
   }
 
   Future<GenerateParams> getParams() async {
-    final raw = (await _prefs).getString(_kParams);
+    final raw = await (await _prefs).getStringAsync(_kParams);
     Map<String, dynamic> decoded = {};
     try {
       if (raw != null) decoded = jsonDecode(raw) as Map<String, dynamic>;
@@ -977,7 +1143,7 @@ class Storage {
   }
 
   Future<List<CharCaptionItem>> getCharacterPrompts() async {
-    final raw = (await _prefs).getString('character_prompts_v1');
+    final raw = await (await _prefs).getStringAsync('character_prompts_v1');
     if (raw == null) return [];
     try {
       final list = jsonDecode(raw);
@@ -1005,11 +1171,12 @@ class Storage {
   Future<ComicProject> getComicProject(GenerateParams fallbackParams) async {
     final prefs = await _prefs;
     await prefs.private.reload();
-    final raw = prefs.getString(_kComicProject);
+    final raw = await prefs.getStringAsync(_kComicProject);
     if (raw == null) return ComicProject.empty(fallbackParams);
     // Preserve malformed original data instead of replacing it with an empty project.
+    final decoded = await _decodeJsonAsync(raw);
     return ComicProject.fromJson(
-        jsonDecode(raw) as Map<String, dynamic>, fallbackParams,
+        Map<String, dynamic>.from(decoded as Map), fallbackParams,
         trustOutputs: true);
   }
 
@@ -1020,7 +1187,7 @@ class Storage {
     try {
       if (!await prefs.setString(key, value)) throw StateError(error);
       await prefs.private.reload();
-      if (prefs.getString(key) != value) throw StateError('$error：回读不一致');
+      if (await prefs.getStringAsync(key) != value) throw StateError('$error：回读不一致');
     } catch (_) {
       await prefs.private.reload();
       rethrow;
@@ -1039,10 +1206,10 @@ class Storage {
   }
 
   Future<Map<String, dynamic>?> getComicRun() async {
-    final raw = (await _prefs).getString('comic_run_v1');
+    final raw = await (await _prefs).getStringAsync('comic_run_v1');
     return raw == null
         ? null
-        : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        : Map<String, dynamic>.from(await _decodeJsonAsync(raw) as Map);
   }
 
   Future<void> setComicRun(Map<String, dynamic> run) {
@@ -1060,9 +1227,10 @@ class Storage {
   Future<ComicProject> getJapaneseComicProject(GenerateParams fallbackParams) async {
     final prefs = await _prefs;
     await prefs.private.reload();
-    final raw = prefs.getString('japanese_comic_project_v1');
+    final raw = await prefs.getStringAsync('japanese_comic_project_v1');
     if (raw == null) return ComicProject.empty(fallbackParams);
-    return ComicProject.fromJson(jsonDecode(raw) as Map<String, dynamic>, fallbackParams, trustOutputs: true);
+    final decoded = await _decodeJsonAsync(raw);
+    return ComicProject.fromJson(Map<String, dynamic>.from(decoded as Map), fallbackParams, trustOutputs: true);
   }
 
   Future<void> setJapaneseComicProject(ComicProject project) => _saveVerifiedString(
@@ -1071,8 +1239,10 @@ class Storage {
   Future<ComicProject?> getJapaneseComicBackup(GenerateParams fallbackParams) async {
     final prefs = await _prefs;
     await prefs.private.reload();
-    final raw = prefs.getString('japanese_comic_project_backup_v1');
-    return raw == null ? null : ComicProject.fromJson(jsonDecode(raw) as Map<String, dynamic>, fallbackParams, trustOutputs: true);
+    final raw = await prefs.getStringAsync('japanese_comic_project_backup_v1');
+    if (raw == null) return null;
+    final decoded = await _decodeJsonAsync(raw);
+    return ComicProject.fromJson(Map<String, dynamic>.from(decoded as Map), fallbackParams, trustOutputs: true);
   }
 
   Future<void> setJapaneseComicBackup(ComicProject project) => _saveVerifiedString(
@@ -1081,7 +1251,7 @@ class Storage {
   Future<Map<String, dynamic>?> getJapaneseComicRun() async {
     final prefs = await _prefs;
     await prefs.private.reload();
-    final raw = prefs.getString('japanese_comic_run_v1');
+    final raw = await prefs.getStringAsync('japanese_comic_run_v1');
     return raw == null ? null : Map<String, dynamic>.from(jsonDecode(raw) as Map);
   }
 
@@ -1096,7 +1266,7 @@ class Storage {
   Future<String?> getComicPromptDraft(String owner) async {
     final key = _comicDraftKey(owner), prefs = await _prefs;
     await prefs.private.reload();
-    return prefs.getString(key);
+    return prefs.getStringAsync(key);
   }
 
   Future<void> setComicPromptDraft(String owner, String raw) => _saveVerifiedString(
@@ -1121,11 +1291,11 @@ class Storage {
   }
   Future<bool> hasBatchForRestore() async =>
       batchRestoreEditor?.pendingBatchEdits == true ||
-      (await _prefs).getString(_kBatchRedrawProject) != null;
+      await (await _prefs).getStringAsync(_kBatchRedrawProject) != null;
 
   Future<BatchRedrawProject> getBatchRedrawProject(
       GenerateParams fallbackParams) => _batchIO(() async {
-    final raw = (await _prefs).getString(_kBatchRedrawProject);
+    final raw = await (await _prefs).getStringAsync(_kBatchRedrawProject);
     _batchViewGeneration = _batchGeneration;
     if (raw == null) return BatchRedrawProject.empty(fallbackParams);
     return _loadBatchManifest(raw, fallbackParams);
@@ -1154,7 +1324,7 @@ class Storage {
     try {
       if(editor!=null){ await editor.reserveBatchRestore(); reserved=true; }
       final prefs=await _prefs;
-      final previous=await _batchIO(() async => prefs.getString(_kBatchRedrawProject));
+      final previous=await _batchIO(() => prefs.getStringAsync(_kBatchRedrawProject));
       if(previous!=null && policy==BatchRestorePolicy.keep){
         return BatchRestorePlan(() async => BatchRestoreResult.kept,release);
       }
@@ -1165,7 +1335,7 @@ class Storage {
           ? await compute(_stageBatchRestore,(raw,stage!.path))
           : await prepareAssets(stage!);
       return BatchRestorePlan(() => _batchIO(() async {
-        if (!identical(editor,batchRestoreEditor) || prefs.getString(_kBatchRedrawProject)!=previous) {
+        if (!identical(editor,batchRestoreEditor) || await prefs.getStringAsync(_kBatchRedrawProject)!=previous) {
           throw StateError('批量工程在恢复期间已变化，请重新检查');
         }
         await staged.installBlobs(root);
@@ -1173,7 +1343,7 @@ class Storage {
         try {
           await _saveVerifiedString(_kBatchRedrawProject,staged.manifest,'批量工程恢复失败');
         } catch (_) {
-          if (prefs.getString(_kBatchRedrawProject)==staged.manifest) {
+          if (await prefs.getStringAsync(_kBatchRedrawProject)==staged.manifest) {
             if(previous!=null) {
               await _saveVerifiedString(_kBatchRedrawProject,previous,'批量工程回滚失败');
             } else if(UnifiedStorage.active==null){
@@ -1196,7 +1366,7 @@ class Storage {
     if (raw.length > BatchSources.maxJson) {
       throw const FormatException('批量工程过大，原记录已保留');
     }
-    final json = jsonDecode(raw) as Map<String, dynamic>;
+    final json = Map<String, dynamic>.from(await _decodeJsonAsync(raw) as Map);
     final rows = json['items'] as List? ?? const [];
     if (rows.length > BatchSources.maxCount) {
       throw const FormatException('批量原图过多');
@@ -1232,48 +1402,177 @@ class Storage {
   });
 
   Future<Map<String, dynamic>?> getBatchRun() async {
-    final raw = (await _prefs).getString('batch_run_v1');
+    final raw = await (await _prefs).getStringAsync('batch_run_v1');
     return raw == null
         ? null
-        : Map<String, dynamic>.from(jsonDecode(raw) as Map);
+        : Map<String, dynamic>.from(await _decodeJsonAsync(raw) as Map);
   }
 
   Future<void> setBatchRun(Map<String, dynamic> run) =>
       _saveVerifiedString('batch_run_v1', jsonEncode(run), '批量任务记录保存失败');
 
+  String? _lastForensicCorruptHistoryRaw;
+  String? _lastForensicCorruptHistoryPath;
+
+  Future<Directory?> _resolveForensicDirectory() async {
+    final preferred = UnifiedStorage.active ?? UnifiedStorage.privateKvDir;
+    if (preferred != null) return preferred;
+    try {
+      final support = await getApplicationSupportDirectory();
+      return Directory(path_util.join(support.path, 'forensic'));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<({bool preserved, String? path})> _preserveCorruptHistoryForensicCopy(
+      String raw) async {
+    if (raw == _lastForensicCorruptHistoryRaw &&
+        _lastForensicCorruptHistoryPath != null &&
+        await File(_lastForensicCorruptHistoryPath!).exists()) {
+      return (preserved: true, path: _lastForensicCorruptHistoryPath);
+    }
+    final dir = await _resolveForensicDirectory();
+    if (dir == null) return (preserved: false, path: null);
+    try {
+      await dir.create(recursive: true);
+      final ts = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final file = File(path_util.join(dir.path, 'history-corrupt-$ts.json'));
+      await file.writeAsString(raw, flush: true);
+      _lastForensicCorruptHistoryRaw = raw;
+      _lastForensicCorruptHistoryPath = file.path;
+      return (preserved: true, path: file.path);
+    } catch (_) {
+      return (preserved: false, path: null);
+    }
+  }
+
+  Future<String?> readRawHistoryForRescue() async {
+    // Do NOT swallow storage read failures as null: rescue backup & recovery
+    // flows must fail loudly if the raw corrupt payload cannot be read.
+    return (await _prefs).getStringAsync(_kHistory);
+  }
+
+  /// Atomically merges [added] into the latest history inside [historyTransaction].
+  /// If the live history is still corrupt AND matches [expectedCorruptRaw]
+  /// (confirming the exact raw payload was preserved in a rescue backup),
+  /// replaces it with [added]; if a concurrent operation already repaired or
+  /// modified history, performs a normal non-destructive merge instead.
+  Future<void> mergeOrRecoverHistory(
+    List<HistoryItem> added, {
+    required String Function() nextId,
+    String? expectedCorruptRaw,
+  }) =>
+      historyTransaction(() async {
+        _assertWritable();
+        List<HistoryItem> latest;
+        try {
+          latest = await getHistory();
+        } on CorruptHistoryException catch (error) {
+          if (error.partialForensicFailed ||
+              expectedCorruptRaw == null ||
+              expectedCorruptRaw.isEmpty) {
+            rethrow;
+          }
+          final currentRaw = await readRawHistoryForRescue();
+          if (currentRaw != expectedCorruptRaw) {
+            throw StateError(
+              '损坏的历史记录在导入期间已变化，已中止覆盖以保留最新数据。',
+            );
+          }
+          // Defense-in-depth: never destructively replace a mixed-corrupt array
+          // that still contains surviving valid history records!
+          var hasValidRecords = false;
+          try {
+            final probe = _decodeHistoryItems(currentRaw!);
+            hasValidRecords = probe.items.isNotEmpty;
+          } on CorruptHistoryException {
+            // Confirmed root-corrupt (0 valid items); proceed with authorized recovery.
+          }
+          if (hasValidRecords) {
+            throw StateError('历史索引仍包含有效记录，已中止整体覆盖。');
+          }
+          final sorted = List<HistoryItem>.of(added)
+            ..sort((left, right) => right.createdAt.compareTo(left.createdAt));
+          await _writeHistory(sorted);
+          return;
+        }
+        final existingIds = latest.map((item) => item.id).toSet();
+        final merged = List<HistoryItem>.of(latest);
+        for (final item in added) {
+          if (existingIds.add(item.id)) {
+            merged.add(item);
+          } else if (!latest.any((row) => row.filePath == item.filePath)) {
+            final freshId = nextId();
+            existingIds.add(freshId);
+            merged.add(HistoryItem.fromJson({...item.toJson(), 'id': freshId}));
+          }
+        }
+        merged.sort((left, right) => right.createdAt.compareTo(left.createdAt));
+        await _writeHistory(merged);
+      });
+
   Future<List<HistoryItem>> getHistory() async {
     if (UnifiedStorage.backupSnapshot != null) {
-      final raw = (await _prefs).getString(_kHistory);
+      final raw = await (await _prefs).getStringAsync(_kHistory);
       if (raw == null) return [];
-      final rows = await compute(_decodeJsonList, raw);
-      return rows.map((e) => HistoryItem.fromJson(e as Map<String, dynamic>)).toList();
+      final decoded = raw.length > _kIsolateJsonThreshold
+          ? await compute(_decodeHistoryItems, raw)
+          : _decodeHistoryItems(raw);
+      return decoded.items;
     }
     while (true) {
       final readRevision = _historyRevision;
       if (_cacheRevision != readRevision) _historyCache = null;
       _cacheRevision = readRevision;
       if (_historyCache != null) return List.of(_historyCache!);
-      final raw = (await _prefs).getString(_kHistory);
-      List<HistoryItem> items;
-      try {
-        // Large parsing yields to a worker isolate. A same-instance commit may
-        // install a newer cache while this read (including a failed decode) waits.
-        final list = raw == null ? const <dynamic>[]
-            : raw.length > _kIsolateJsonThreshold
-                ? await compute(_decodeJsonList, raw)
-                : _decodeJsonList(raw);
-        items = list
-            .map((e) => HistoryItem.fromJson(e as Map<String, dynamic>))
-            .toList();
-      } catch (error) {
-        if (_isFatalStorageReadError(error)) rethrow;
-        items = [];
+      final raw = await (await _prefs).getStringAsync(_kHistory);
+      if (raw == null) {
+        if (_historyRevision != readRevision) continue;
+        _historyCache = const [];
+        return [];
       }
-      // Applies equally to decoded, absent and invalid snapshots. Never tag an
-      // older result with a newer revision or return it over a completed commit.
+      ({List<HistoryItem> items, int quarantinedCount}) decoded;
+      try {
+        // Large parsing and model mapping yield to a worker isolate. A
+        // same-instance or cross-instance commit may install a newer snapshot
+        // while this read waits; recheck revision before throwing or caching.
+        decoded = raw.length > _kIsolateJsonThreshold
+            ? await compute(_decodeHistoryItems, raw)
+            : _decodeHistoryItems(raw);
+      } catch (error) {
+        if (_historyRevision != readRevision) continue;
+        if (_isFatalStorageReadError(error)) rethrow;
+        final forensic = await _preserveCorruptHistoryForensicCopy(raw);
+        if (error is CorruptHistoryException) {
+          throw CorruptHistoryException(
+            error.message,
+            cause: error.cause,
+            forensicBackupPath: forensic.path ?? error.forensicBackupPath,
+          );
+        }
+        throw CorruptHistoryException(
+          '历史记录索引解析失败，已保留原数据未覆盖',
+          cause: error,
+          forensicBackupPath: forensic.path,
+        );
+      }
+      if (decoded.quarantinedCount > 0) {
+        // Preserve the original raw index forensically before caching or
+        // allowing any future write to omit damaged entries. If forensic
+        // preservation fails (e.g. unwritable or unavailable directory), block
+        // caching/overwriting so raw metadata cannot be permanently lost.
+        final forensic = await _preserveCorruptHistoryForensicCopy(raw);
+        if (!forensic.preserved) {
+          throw CorruptHistoryException(
+            '历史记录包含损坏条目且无法保存取证副本，已阻止覆盖以保留原始数据',
+            partialForensicFailed: true,
+          );
+        }
+      }
       if (_historyRevision != readRevision) continue;
-      _historyCache = items;
-      return List.of(items);
+      _historyCache = decoded.items;
+      return List.of(decoded.items);
     }
   }
 
@@ -1317,20 +1616,20 @@ class Storage {
     void Function(List<TextToolHistoryItem>) writeCache,
   ) async {
     if (UnifiedStorage.backupSnapshot != null) {
-      final raw = (await _prefs).getString(key);
+      final raw = await (await _prefs).getStringAsync(key);
       if (raw == null) return [];
-      final list = jsonDecode(raw) as List<dynamic>;
+      final list = await _decodeJsonAsync(raw) as List<dynamic>;
       return list.map((e) => TextToolHistoryItem.fromJson(e as Map<String, dynamic>)).toList();
     }
     final cached = readCache();
     if (cached != null) return List.of(cached);
-    final raw = (await _prefs).getString(key);
+    final raw = await (await _prefs).getStringAsync(key);
     if (raw == null) {
       writeCache([]);
       return [];
     }
     try {
-      final list = jsonDecode(raw) as List<dynamic>;
+      final list = await _decodeJsonAsync(raw) as List<dynamic>;
       final items = list
           .map((e) => TextToolHistoryItem.fromJson(e as Map<String, dynamic>))
           .toList();
@@ -1355,10 +1654,10 @@ class Storage {
   }
 
   Future<List<HistoryGroup>> getGroups() async {
-    final raw = (await _prefs).getString(_kGroups);
+    final raw = await (await _prefs).getStringAsync(_kGroups);
     if (raw == null) return [];
     try {
-      final list = jsonDecode(raw) as List;
+      final list = await _decodeJsonAsync(raw) as List;
       return list
           .map((e) => HistoryGroup.fromJson(e as Map<String, dynamic>))
           .toList();

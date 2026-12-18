@@ -1,4 +1,5 @@
 import '../ui/compact_workbench.dart';
+import '../ui/managed_dialog.dart';
 import '../images/coordinated_file_image.dart';
 import '../ui/global_typography.dart';
 import 'dart:io';
@@ -168,9 +169,16 @@ class StyleLibraryScreen extends StatefulWidget {
 }
 
 class _StyleLibraryScreenState extends State<StyleLibraryScreen> {
+  final TextEditingController _searchCtrl = TextEditingController();
   String query = '', group = '';
   bool busy = false;
   String? error;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
   Future<void> run(Future<void> Function() work) async {
     setState(() {
       busy = true;
@@ -195,8 +203,9 @@ class _StyleLibraryScreenState extends State<StyleLibraryScreen> {
 
   Future<String?> ask(String title) async {
     final c = TextEditingController();
-    final value = await showDialog<String>(
+    return showManagedDialog<String>(
         context: context,
+        disposables: [c],
         builder: (context) => AlertDialog(
                 title: Text(title),
                 content: TextField(controller: c, autofocus: true),
@@ -216,8 +225,6 @@ class _StyleLibraryScreenState extends State<StyleLibraryScreen> {
                           .settings
                           .language)['save']!))
                 ]));
-    c.dispose();
-    return value;
   }
 
   @override
@@ -285,9 +292,19 @@ class _StyleLibraryScreenState extends State<StyleLibraryScreen> {
               padding: const EdgeInsets.all(12),
               child: Column(children: [
                 TextField(
+                    controller: _searchCtrl,
                     decoration: InputDecoration(
                         labelText: t['search'],
-                        prefixIcon: const Icon(Icons.search)),
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: query.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.clear),
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  setState(() => query = '');
+                                },
+                              )),
                     onChanged: (v) => setState(() => query = v)),
                 Row(children: [
                   Expanded(

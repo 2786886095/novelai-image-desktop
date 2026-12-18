@@ -1055,6 +1055,8 @@ class _RemoteCatalogImageState extends State<_RemoteCatalogImage> {
     return Image.network(
       widget.urls[_index],
       fit: widget.fit,
+      cacheWidth: 480,
+      filterQuality: FilterQuality.low,
       gaplessPlayback: true,
       frameBuilder: (context, child, frame, synchronous) =>
           frame != null || synchronous

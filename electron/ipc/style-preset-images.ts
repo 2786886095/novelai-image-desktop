@@ -31,19 +31,28 @@ function manifestPath(presetId: string, userDataRoot: string) {
   return path.join(stylePromptPreviewDirectory(presetId, userDataRoot), MANIFEST_NAME);
 }
 
+function indexDirectoryImages(directory: string): Map<string, string> {
+  const byStem = new Map<string, string>();
+  if (!fs.existsSync(directory)) return byStem;
+  for (const name of fs.readdirSync(directory)) {
+    const parsed = path.parse(name);
+    if (!SUPPORTED_EXTENSIONS.has(parsed.ext.toLowerCase())) continue;
+    if (!byStem.has(parsed.name)) byStem.set(parsed.name, name);
+  }
+  return byStem;
+}
+
 function normalizeStoredImage(
   image: Partial<StylePromptPreviewImage>,
   directory: string,
+  directoryIndex?: ReadonlyMap<string, string>,
 ): StylePromptPreviewImage | null {
   if (typeof image.id !== "string" || !image.id.trim()) return null;
   const safeId = image.id.trim().replace(/[^a-zA-Z0-9_-]/g, "");
   if (!safeId) return null;
-  const matchingFile = fs.existsSync(directory)
-    ? fs.readdirSync(directory).find((name) => {
-        const parsed = path.parse(name);
-        return parsed.name === safeId && SUPPORTED_EXTENSIONS.has(parsed.ext.toLowerCase());
-      })
-    : undefined;
+  const matchingFile = directoryIndex
+    ? directoryIndex.get(safeId)
+    : indexDirectoryImages(directory).get(safeId);
   if (!matchingFile) return null;
   const filePath = path.join(directory, matchingFile);
   return {
@@ -104,19 +113,19 @@ export function reconcileStylePromptPreviewImages(
   const directory = stylePromptPreviewDirectory(presetId, userDataRoot);
   if (!fs.existsSync(directory)) return [];
 
+  const directoryIndex = indexDirectoryImages(directory);
   const candidates = [...knownImages, ...readManifest(presetId, userDataRoot)];
   const restored = new Map<string, StylePromptPreviewImage>();
   for (const candidate of candidates) {
-    const normalized = normalizeStoredImage(candidate, directory);
+    const normalized = normalizeStoredImage(candidate, directory, directoryIndex);
     if (normalized && !restored.has(normalized.id)) restored.set(normalized.id, normalized);
   }
-  for (const name of fs.readdirSync(directory)) {
-    const parsed = path.parse(name);
-    if (!SUPPORTED_EXTENSIONS.has(parsed.ext.toLowerCase()) || restored.has(parsed.name)) continue;
+  for (const [stem, name] of directoryIndex) {
+    if (restored.has(stem)) continue;
     const filePath = path.join(directory, name);
     const stats = fs.statSync(filePath);
-    restored.set(parsed.name, {
-      id: parsed.name,
+    restored.set(stem, {
+      id: stem,
       name,
       filePath,
       fileUrl: toLocalMediaUrl(filePath),

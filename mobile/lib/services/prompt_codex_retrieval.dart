@@ -159,6 +159,9 @@ class PromptCodexRetrievalService {
     return triggers.any((trigger) => text.contains(_normalize(trigger)));
   }
 
+  static final RegExp _cjkPattern = RegExp(r'[\u4e00-\u9fff]');
+  static final RegExp _whitespacePattern = RegExp(r'\s+');
+
   double _score(String query, Set<String> terms, List<String> fields) {
     final normalizedFields = fields.map(_normalize).toList(growable: false);
     final joined = normalizedFields.join('\n');
@@ -169,7 +172,7 @@ class PromptCodexRetrievalService {
     }
     for (final term in terms) {
       if (!joined.contains(term)) continue;
-      final isChinese = RegExp(r'[\u4e00-\u9fff]').hasMatch(term);
+      final isChinese = _cjkPattern.hasMatch(term);
       score += isChinese
           ? (term.length * 3).clamp(0, 12)
           : (term.length / 2).clamp(2, 8);
@@ -184,7 +187,7 @@ class PromptCodexRetrievalService {
   }
 
   String _excerpt(String value, [int limit = 260]) {
-    final cleaned = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final cleaned = value.replaceAll(_whitespacePattern, ' ').trim();
     return cleaned.length <= limit
         ? cleaned
         : '${cleaned.substring(0, limit - 1)}…';

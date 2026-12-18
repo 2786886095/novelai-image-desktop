@@ -589,29 +589,49 @@ class _GalleryScreenState extends State<GalleryScreen> with WidgetsBindingObserv
   Future<void> _createGroup(BuildContext context) async {
     final language = context.read<AppState>().settings.language;
     String t(String key) => mobileUiTextFor(language, key);
+    var creating = false;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(t('gallery.createGroup')),
-        content: TextField(
-          controller: groupCtrl,
-          autofocus: true,
-          decoration: InputDecoration(labelText: t('gallery.groupName')),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(t('gallery.createGroup')),
+          content: TextField(
+            controller: groupCtrl,
+            autofocus: true,
+            enabled: !creating,
+            decoration: InputDecoration(labelText: t('gallery.groupName')),
+          ),
+          actions: [
+            TextButton(
+              onPressed: creating ? null : () => Navigator.pop(dialogContext),
+              child: Text(t('common.cancel')),
+            ),
+            FilledButton(
+              onPressed: creating
+                  ? null
+                  : () async {
+                      setDialogState(() => creating = true);
+                      try {
+                        await context
+                            .read<AppState>()
+                            .createGroup(groupCtrl.text);
+                        groupCtrl.clear();
+                        if (dialogContext.mounted) Navigator.pop(dialogContext);
+                      } catch (error) {
+                        if (dialogContext.mounted) {
+                          setDialogState(() => creating = false);
+                        }
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('$error')),
+                          );
+                        }
+                      }
+                    },
+              child: Text(t('common.create')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(t('common.cancel')),
-          ),
-          FilledButton(
-            onPressed: () async {
-              await context.read<AppState>().createGroup(groupCtrl.text);
-              groupCtrl.clear();
-              if (dialogContext.mounted) Navigator.pop(dialogContext);
-            },
-            child: Text(t('common.create')),
-          ),
-        ],
       ),
     );
   }
@@ -624,7 +644,16 @@ class _GalleryScreenState extends State<GalleryScreen> with WidgetsBindingObserv
         context,
         mobileUiTextFor(state.settings.language, 'gallery.renameGroup'),
         selected.name);
-    if (value != null) await state.renameGroup(selected.id, value);
+    if (value != null) {
+      try {
+        await state.renameGroup(selected.id, value);
+      } catch (error) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('$error')));
+        }
+      }
+    }
   }
 
   Future<void> _deleteSelectedGroup(BuildContext context) async {
@@ -648,8 +677,15 @@ class _GalleryScreenState extends State<GalleryScreen> with WidgetsBindingObserv
       ),
     );
     if (confirmed != true || !context.mounted) return;
-    await context.read<AppState>().deleteGroup(group);
-    if (mounted) setState(() => group = '');
+    try {
+      await context.read<AppState>().deleteGroup(group);
+      if (mounted) setState(() => group = '');
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
   }
 
   Future<void> _export(
