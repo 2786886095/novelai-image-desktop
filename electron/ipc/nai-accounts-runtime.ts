@@ -48,9 +48,10 @@ export function getNaiAccountSummary(snapshot=currentNaiAccount()):AccountSummar
 }
 export function rememberNaiAccountSummary(snapshot:NaiAccountSnapshot,summary:NaiAccountSummary){
   const previous=getNaiAccountSummary(snapshot),stable=stableNaiAccountSummary(summary);
-  const known=stable.anlasBalance!==undefined;
-  const merged={...stable,anlasBalance:known?stable.anlasBalance:previous.anlasBalance,stale:!known,
-    opusUsage:summary.opusUsage,opusUsageUpdatedAt:summary.opusUsageUpdatedAt};
+  const known=stable.anlasBalance!==undefined||summary.opusUsage!==undefined;
+  const merged={...stable,anlasBalance:stable.anlasBalance!==undefined?stable.anlasBalance:previous.anlasBalance,stale:!known,
+    opusUsage:summary.opusUsage??(known?undefined:previous.opusUsage),
+    opusUsageUpdatedAt:summary.opusUsageUpdatedAt??(known?undefined:previous.opusUsageUpdatedAt)};
   summaryStorage?.write(snapshot.id,merged);summaries.set(summaryKey(snapshot),merged);
 }
 export function forgetNaiAccountSummary(id:string){

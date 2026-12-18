@@ -153,4 +153,48 @@ void main() {
     await expectLater(v.addVerified(label:'C',method:'token',token:'C-FIXTURE',verify:(_)=>gate.future),throwsStateError);
     gate.complete(const AccountSummary(hasToken:true));await save;expect(v.locked,false);
   });
+  test('relay response with subscription.usage preserves V5 battery while keeping hasActiveSubscription false', () async {
+    final vault = await memoryVault();
+    final api = NovelAiAccountApi(
+      vault,
+      clientFactory: (_, __) => MockClient((r) async {
+        if (r.url.path.endsWith('/user/data')) {
+          return http.Response(
+            jsonEncode({
+              'subscription': {
+                'tier': 3,
+                'active': true,
+                'trainingStepsLeft': 450,
+                'usage': {
+                  'percent': 73.4,
+                  'isNegative': false,
+                  'timeUntilNextPercent': 6042,
+                },
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('', 404);
+      }),
+    );
+    final saved = await vault.addVerified(
+      label: 'Shared Proxy',
+      method: 'relay',
+      token: 'FIXTURE-BATTERY-KEY',
+      apiBaseUrl: 'https://battery-relay.invalid',
+      imageBaseUrl: '',
+      verify: (snapshot) => api.verifyCandidate(snapshot, AppSettings()),
+    );
+    final cached = vault.cachedSummary(saved.id, stale: false);
+    expect(cached.hasToken, true);
+    expect(cached.tierLevel, 3);
+    expect(cached.anlasBalance, 450);
+    expect(cached.hasActiveSubscription, false);
+    expect(cached.stale, false);
+    expect(cached.opusUsage?.percent, closeTo(73.4, 0.0001));
+    expect(cached.opusUsage?.isNegative, false);
+    expect(cached.opusUsage?.timeUntilNextPercent, closeTo(6042, 0.0001));
+    expect(cached.opusUsageUpdatedAt, isNotNull);
+  });
 }

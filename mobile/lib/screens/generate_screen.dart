@@ -232,9 +232,11 @@ Future<void> _showOpusUsageDialog(BuildContext context) async {
                       borderRadius: BorderRadius.circular(StudioRadii.pill),
                     ),
                   ),
-                  const SizedBox(height: 14),
-                  Text(
-                      '${text['refill']} ${refill.toStringAsFixed(refill % 1 == 0 ? 0 : 1)}% (~$refillImages ${text['images']})'),
+                  if (refill > 0) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                        '${text['refill']} ${refill.toStringAsFixed(refill % 1 == 0 ? 0 : 1)}% (~$refillImages ${text['images']})'),
+                  ],
                   const SizedBox(height: 10),
                   Row(
                     children: [
@@ -337,7 +339,8 @@ class GenerateScreen extends StatelessWidget {
     final landscapePhone = _isRoomyPhoneLandscape(context);
     final wide = windowClass != StudioWindowClass.phone || landscapePhone;
     final showV5Allowance =
-        state.account.tierLevel == 3 && p.model.startsWith('nai-diffusion-5-');
+        (state.account.tierLevel == 3 || state.account.opusUsage != null) &&
+            p.model.startsWith('nai-diffusion-5-');
     final title = state.workbenchImage == null
         ? text.titleTextToImage
         : text.titleImageLoaded;

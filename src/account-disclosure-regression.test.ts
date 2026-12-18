@@ -26,6 +26,12 @@ describe('NovelAI allowance actual React render (controlled state, not native UI
  });
  it('keeps the unconfigured account and setup flow',()=>{const html=render({hasToken:false});expect(html).toContain('account-allowance-empty');expect(html).toContain(desktopUiText('zh-CN','account.setupFirst'));expect(html).toContain(desktopUiText('zh-CN','account.notSet'));});
  for(const percent of [0,20])it(`keeps real V5 Opus allowance ${percent}% visible`,()=>{const html=render({hasToken:true,tierLevel:3,anlasBalance:0,opusUsage:{percent,isNegative:false,timeUntilNextPercent:86400}});expect(html).toContain('account-opus-usage');expect(html).toContain(`aria-valuenow="${percent}"`);expect(html).not.toContain('account-allowance-empty');});
+ it('displays V5 battery usage reported by a relay even without official subscription or tier 3',()=>{
+  const html=render({hasToken:true,tierLevel:0,hasActiveSubscription:false,anlasBalance:120,opusUsage:{percent:64.5,isNegative:false,timeUntilNextPercent:3600}});
+  expect(html).toContain('account-opus-usage');expect(html).toContain('aria-valuenow="64.5"');
+  const legacyHtml=render({hasToken:true,tierLevel:0,hasActiveSubscription:false,anlasBalance:120,opusUsage:{percent:64.5,isNegative:false,timeUntilNextPercent:3600}},'nai-diffusion-4-5-full');
+  expect(legacyHtml).not.toContain('account-opus-usage');
+ });
  it('does not show unavailable hint for Opus on a non-V5 model',()=>{const html=render({hasToken:true,tierLevel:3},'nai-diffusion-4-5-full');expect(html).not.toContain('account-opus-usage');expect(html).not.toContain('account-allowance-empty');});
  for(const language of ['zh-CN','zh-TW','en-US','ja-JP','ko-KR'] as const)it(`retains sign-in localization and verification detail: ${language}`,()=>{expect(desktopUiText(language,'account.allowanceSignIn')).not.toContain('account.allowanceSignIn');const passed=naiAccountText(language,'validationPassed');expect(passed.length).toBeGreaterThan(0);expect(passed.length).toBeLessThan(25);});
 });

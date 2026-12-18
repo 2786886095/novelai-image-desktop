@@ -677,11 +677,11 @@ class NovelAiAccountApi extends NaiApi {
     final usage = map(sub['usage']);
     final percent = finite(usage?['percent']),
         seconds = finite(usage?['timeUntilNextPercent']);
-    final opus = !relay && percent != null && seconds != null
+    final opus = percent != null
         ? OpusGenerationUsage(
             percent: percent.toDouble(),
             isNegative: usage?['isNegative'] == true,
-            timeUntilNextPercent: max(0, seconds.toDouble()))
+            timeUntilNextPercent: max(0, (seconds ?? 0).toDouble()))
         : null;
     return AccountSummary(
         hasToken: true,

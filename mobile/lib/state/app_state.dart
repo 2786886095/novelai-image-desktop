@@ -1263,7 +1263,7 @@ class AppState extends ChangeNotifier {
 
   void _scheduleOpusUsageRefresh() {
     _opusUsageTimer?.cancel();
-    if (account.tierLevel != 3) return;
+    if (account.tierLevel != 3 && account.opusUsage == null) return;
     _opusUsageTimer = Timer.periodic(
       const Duration(minutes: 1),
       (_) => unawaited(_refreshOpusUsageSilently()),

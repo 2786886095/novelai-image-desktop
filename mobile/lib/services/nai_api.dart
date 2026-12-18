@@ -587,11 +587,11 @@ class NaiApi {
     if (usage is Map) {
       final percent = usage['percent'];
       final seconds = usage['timeUntilNextPercent'];
-      if (percent is num && seconds is num) {
+      if (percent is num) {
         opusUsage = OpusGenerationUsage(
           percent: percent.toDouble(),
           isNegative: usage['isNegative'] == true,
-          timeUntilNextPercent: max(0, seconds.toDouble()),
+          timeUntilNextPercent: seconds is num ? max(0, seconds.toDouble()) : 0.0,
         );
       }
     }

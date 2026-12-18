@@ -759,7 +759,7 @@ function OpusUsageDialog({ onClose }: { onClose: () => void }) {
           <div className="opus-usage-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={remainingPercent}>
             <div style={{ width: `${remainingPercent}%` }} />
           </div>
-          <p className="opus-usage-refill">{f("opusUsage.refill", { percent: refillPercent, images: refillImages })}</p>
+          {refillPercent > 0 && <p className="opus-usage-refill">{f("opusUsage.refill", { percent: refillPercent, images: refillImages })}</p>}
           {usage.isNegative && <p className="opus-usage-warning">{t("opusUsage.empty")}</p>}
         </> : <p className="opus-usage-warning">{t("opusUsage.unavailable")}</p>}
         <footer>
@@ -3699,7 +3699,9 @@ function AccountAndRunButton({
   );
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
   const f = useCallback((key: string, values: Record<string, unknown>) => desktopUiFormat(language, key, values), [language]);
-  const showV5Allowance = account.tierLevel === 3 && Boolean(model && isNAIV5Model(model));
+  const showV5Allowance =
+    (account.tierLevel === 3 && Boolean(model && isNAIV5Model(model))) ||
+    Boolean(account.opusUsage && model && isNAIV5Model(model));
   const usagePercent = account.opusUsage
     ? Math.round(Math.min(100, Math.max(0, account.opusUsage.isNegative ? 0 : account.opusUsage.percent)) * 10) / 10
     : null;

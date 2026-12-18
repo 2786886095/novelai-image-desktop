@@ -18,8 +18,8 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Choose from history for Positive Prompt Preset reference images**: added the same five-language "Choose from history" picker as Style Presets to both desktop and mobile Positive Prompt Presets so you can attach generated history images directly without exporting or browsing local folders.
-- **Includes recent mobile performance & storage recovery fixes**: retains lazy preview builders, O(N) daily gallery caching, off-main-thread tag decoding, thumbnail `cacheWidth` scaling, and Android boot OOM streaming offload with read-only data protection.
+- **Display V5 battery / allowance reported by relays & reverse proxies**: desktop and mobile now preserve `subscription.usage` returned by compatible relays (including percent-only or non-tier-3 dual-pool proxies) to render the V5 progress bar, detail dialog, and periodic refresh while never fabricating missing values and keeping relay billing safety (`hasActiveSubscription: false`) intact.
+- **Choose from history for Positive Prompt Preset reference images**: both desktop and mobile Positive Prompt Presets include a five-language "Choose from history" picker to attach generated history images directly.
 
 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

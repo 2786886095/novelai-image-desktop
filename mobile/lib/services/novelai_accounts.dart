@@ -508,7 +508,7 @@ class NovelAiAccounts {
         hasActiveSubscription: fresh.hasActiveSubscription,
         opusUsage: fresh.opusUsage,
         opusUsageUpdatedAt: fresh.opusUsageUpdatedAt,
-        stale: fresh.anlasBalance == null);
+        stale: fresh.anlasBalance == null && fresh.opusUsage == null);
   }
 
   /// All production save paths use this verify-then-single-vault-commit operation.

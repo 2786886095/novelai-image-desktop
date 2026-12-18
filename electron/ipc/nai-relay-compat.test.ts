@@ -38,8 +38,34 @@ describe('relay request boundaries',()=>{
       ? {status:200,data:{subscription:{active:true,tier:1}}}:{status:404,data:''});
     const result=await validateNaiAccountReadOnly({label:'Fixture',method:'relay',relayProtocol:'native',token:'fixture',apiBaseUrl:state.url,imageBaseUrl:state.url});
     expect(result.ok).toBe(true);
+    expect(result.account?.opusUsage).toBeUndefined();
+    expect(result.account?.hasActiveSubscription).toBe(false);
     expect(get.mock.calls.map(([url])=>url)).toEqual(['https://relay.invalid/prefix/user/data']);
     expect(axios.post).not.toHaveBeenCalled();
+  });
+  it('preserves V5 battery usage reported by a compatible reverse proxy without granting official subscription billing',async()=>{
+    vi.mocked(axios.get).mockImplementation(async url=>url==='https://relay.invalid/prefix/user/data'
+      ? {status:200,data:{subscription:{active:true,tier:3,trainingStepsLeft:250,usage:{percent:73.4,isNegative:false,timeUntilNextPercent:6042}}}}
+      : {status:404,data:''});
+    const result=await validateNaiAccountReadOnly({label:'SharedProxy',method:'relay',relayProtocol:'native',token:'fixture',apiBaseUrl:state.url,imageBaseUrl:state.url});
+    expect(result.ok).toBe(true);
+    expect(result.account).toMatchObject({
+      tierLevel:3,
+      tierName:'Opus',
+      anlasBalance:250,
+      hasActiveSubscription:false,
+      opusUsage:{percent:73.4,isNegative:false,timeUntilNextPercent:6042},
+    });
+    expect(result.account?.opusUsageUpdatedAt).toBeTypeOf('number');
+  });
+  it('accepts relay battery usage when timeUntilNextPercent is omitted',async()=>{
+    vi.mocked(axios.get).mockImplementation(async url=>url==='https://relay.invalid/prefix/user/data'
+      ? {status:200,data:{subscription:{active:false,tier:0,usage:{percent:52}}}}
+      : {status:404,data:''});
+    const result=await validateNaiAccountReadOnly({label:'DualPoolProxy',method:'relay',relayProtocol:'native',token:'fixture',apiBaseUrl:state.url,imageBaseUrl:state.url});
+    expect(result.ok).toBe(true);
+    expect(result.account?.hasActiveSubscription).toBe(false);
+    expect(result.account?.opusUsage).toEqual({percent:52,isNegative:false,timeUntilNextPercent:0});
   });
   it('decodes framed MessagePack even when a relay labels it SSE',async()=>{
     const bytes=await sharp({create:{width:8,height:8,channels:3,background:'#abc'}}).png().toBuffer();

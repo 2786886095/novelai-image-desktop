@@ -148,4 +148,50 @@ void main() {
   },
       variant:
           const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets('relay accounts reporting V5 battery display percentage and dialog',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(900, 700);
+    addTearDown(tester.view.reset);
+    final state = AppState()
+      ..params = GenerateParams(width: 1024, height: 1024, steps: 23)
+      ..account = const AccountSummary(
+        hasToken: true,
+        tierName: 'Paper',
+        tierLevel: 0,
+        hasActiveSubscription: false,
+        anlasBalance: 320,
+        opusUsageUpdatedAt: 1787356800000,
+        opusUsage: OpusGenerationUsage(
+          percent: 64.2,
+          isNegative: false,
+          timeUntilNextPercent: 0,
+        ),
+      );
+    addTearDown(state.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: MaterialApp(
+          theme: StudioTheme.light(),
+          home: const GenerateScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(accountControl('V5 64%', partial: true), findsOneWidget);
+
+    await tester.ensureVisible(accountControl('V5 64%', partial: true));
+    await tester.tap(accountControl('V5 64%', partial: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Opus 生成使用限制'), findsOneWidget);
+    final progress = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator).last,
+    );
+    expect(progress.value, closeTo(0.642, 0.0001));
+  },
+      variant:
+          const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
 }

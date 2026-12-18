@@ -77,7 +77,7 @@ export async function validateNaiAccountReadOnly(input:NaiAccountInput,preserveL
    }
    if(!compatibleSubscription(response.data,true))return {ok:false,code:'invalid-response',status,route};
    const summary=parseNaiAccountSummary(response.data);
-   return {ok:true,code:'passed',status,account:relay?{...summary,hasActiveSubscription:false,opusUsage:undefined,opusUsageUpdatedAt:undefined}:summary};
+   return {ok:true,code:'passed',status,account:relay?{...summary,hasActiveSubscription:false}:summary};
   }
   return {ok:false,code:'unsupported',status:0,route:lastRoute};
  }catch{return {ok:false,code:'network',status:0,route:lastRoute};}
