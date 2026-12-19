@@ -116,6 +116,82 @@ List<PromptCodexIntroduction> extractPromptCodexIntroduction(
       .toList(growable: false);
 }
 
+bool _isArtistTestIntroStub(PromptCodexIntroduction item) {
+  final title = item.title.trim();
+  final content = item.content.trim();
+  if (content.isNotEmpty && content != title) return false;
+  return RegExp(r'^ps[:：]', caseSensitive: false).hasMatch(title) ||
+      RegExp(r'^NAI(?:3|4(?:\.5)?)时期[:：]?$', caseSensitive: false)
+          .hasMatch(title);
+}
+
+List<PromptCodexIntroduction> formatPromptCodexIntroduction(
+    List<PromptCodexIntroduction> introduction,
+    List<PromptCodexEntry> entries) {
+  final result = <PromptCodexIntroduction>[];
+  final artistStubs = <PromptCodexIntroduction>[];
+  for (final raw in introduction) {
+    if (_isArtistTestIntroStub(raw)) {
+      artistStubs.add(raw);
+      continue;
+    }
+    final title = raw.title.trim();
+    final content = raw.content.trim();
+    if (title.isEmpty && content.isEmpty) continue;
+    final truncatedBracket = RegExp(r'[（(][^）)]*$').hasMatch(title) &&
+        content.startsWith(title) &&
+        content.length > title.length;
+    if (truncatedBracket || content == title) {
+      result.add(PromptCodexIntroduction(
+          title: content.isNotEmpty ? content : title, content: ''));
+    } else {
+      result.add(PromptCodexIntroduction(title: title, content: content));
+    }
+  }
+  if (artistStubs.isNotEmpty) {
+    final artistEntries = entries
+        .where((e) => e.bookId == 'regular' && e.section == '编纂者常用画师组')
+        .toList(growable: false);
+    if (artistEntries.isNotEmpty) {
+      var splitIndex = -1;
+      for (var i = 1; i < artistEntries.length; i++) {
+        if (artistEntries[i].title.trim() == '1') {
+          splitIndex = i;
+          break;
+        }
+      }
+      final nai45 =
+          splitIndex > 0 ? artistEntries.sublist(0, splitIndex) : artistEntries;
+      final nai3 = splitIndex > 0
+          ? artistEntries.sublist(splitIndex)
+          : const <PromptCodexEntry>[];
+      final lines = <String>[];
+      if (nai45.isNotEmpty) {
+        lines.add('NAI4.5时期：');
+        lines.addAll(nai45.map((e) => e.prompt.trim()));
+      }
+      if (nai3.isNotEmpty) {
+        if (lines.isNotEmpty) lines.add('');
+        lines.add('NAI3时期：');
+        lines.addAll(nai3.map((e) => e.prompt.trim()));
+      }
+      final heading = artistStubs
+          .firstWhere(
+              (item) =>
+                  RegExp(r'^ps[:：]', caseSensitive: false).hasMatch(item.title.trim()),
+              orElse: () => artistStubs.first)
+          .title
+          .trim();
+      result.add(PromptCodexIntroduction(title: heading, content: lines.join('\n')));
+    } else {
+      for (final stub in artistStubs) {
+        result.add(PromptCodexIntroduction(title: stub.title.trim(), content: ''));
+      }
+    }
+  }
+  return result;
+}
+
 List<PromptCodexEntry> dedupePromptCodexEntries(
     Iterable<PromptCodexEntry> entries) {
   final seen = <String>{};

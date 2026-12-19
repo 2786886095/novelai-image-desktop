@@ -55,9 +55,11 @@ html .tool-workspace-host .tool-metadata-report {max-block-size:30dvh;overflow:a
 html .tool-workspace-host .artist-lookup-result-stack {display:grid;gap:8px;min-inline-size:0;}
 html .tool-workspace-host .artist-lookup-result-stack > .tool-results-scroll {display:grid;gap:8px;}
 html .tool-workspace-host .comfy-works-search > input {min-inline-size:min(100%,230px);flex:1 1 260px;}
-/* Keep full prompt cards in each row; scroll the result list instead of shrinking its entries. */
+/* Keep full prompt cards in each row; let the Codex page itself scroll instead of trapping cards in a short inner box. */
 html .tool-workspace-host .prompt-codex-results.tool-results-scroll {
   grid-auto-rows: max-content;
+  max-block-size: none;
+  overflow: visible;
 }
 html .tool-workspace-host .prompt-codex-filter-row > output {white-space:nowrap;}
 html .tool-workspace-host .tool-comic-overview > span:last-child {overflow-wrap:anywhere;}

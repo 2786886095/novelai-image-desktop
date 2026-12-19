@@ -24,7 +24,7 @@ NovelAI 图像创作工作台，界面支持简体中文、繁体中文、英语
 
 ## 本次更新
 
-- **修复 NAI V5 免费生图额度条异常消失**：刷新失败时保留已缓存的 Opus 订阅状态与 V5 电量并支持自动恢复同步，桌面端折叠账户栏时仍展示剩余比例，双端统一兼容位于顶层或 `information`/`data` 包装层的 `usage` 电量字段。
+- **生图工作台左下角瘦身 + 所长个人法典修复**：费用预览移到左侧参数区最底部，左下角只留账号一行与「生成」按钮，标题栏右侧新增 Opus / V5 额度胶囊；修复「法典说明」展开不全，并去掉下方结果区的固定矮框，长下拉列表可显示更多选项。
 
 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

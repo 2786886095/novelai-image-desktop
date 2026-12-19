@@ -134,6 +134,71 @@ export function extractPromptCodexIntroduction(
     .map((entry) => ({ title: entry.title, content: entry.prompt }));
 }
 
+function isArtistTestIntroStub(item: PromptCodexIntroduction) {
+  const title = item.title.trim();
+  const content = item.content.trim();
+  if (content && content !== title) return false;
+  return /^ps[:：]/i.test(title) || /^NAI(?:3|4(?:\.5)?)时期[:：]?$/i.test(title);
+}
+
+/**
+ * Normalizes bundled/cached introduction cards so truncated headings are
+ * restored and the NAI4.5/NAI3 test artist-group headings are paired with
+ * their actual artist strings instead of rendering empty colon-only stubs.
+ */
+export function formatPromptCodexIntroduction(
+  introduction: PromptCodexIntroduction[],
+  entries: PromptCodexEntry[],
+): PromptCodexIntroduction[] {
+  const result: PromptCodexIntroduction[] = [];
+  const artistStubs: PromptCodexIntroduction[] = [];
+  for (const raw of introduction) {
+    if (isArtistTestIntroStub(raw)) {
+      artistStubs.push(raw);
+      continue;
+    }
+    const title = raw.title.trim();
+    const content = raw.content.trim();
+    if (!title && !content) continue;
+    const truncatedBracketTitle =
+      /[（(][^）)]*$/.test(title) && content.startsWith(title) && content.length > title.length;
+    if (truncatedBracketTitle || content === title) {
+      result.push({ title: content || title, content: "" });
+    } else {
+      result.push({ title, content });
+    }
+  }
+  if (artistStubs.length > 0) {
+    const artistEntries = entries.filter(
+      (entry) => entry.bookId === "regular" && entry.section === "编纂者常用画师组",
+    );
+    if (artistEntries.length > 0) {
+      const splitIndex = artistEntries.findIndex(
+        (entry, index) => index > 0 && entry.title.trim() === "1",
+      );
+      const nai45 = splitIndex > 0 ? artistEntries.slice(0, splitIndex) : artistEntries;
+      const nai3 = splitIndex > 0 ? artistEntries.slice(splitIndex) : [];
+      const lines: string[] = [];
+      if (nai45.length > 0) {
+        lines.push("NAI4.5时期：", ...nai45.map((entry) => entry.prompt.trim()));
+      }
+      if (nai3.length > 0) {
+        if (lines.length > 0) lines.push("");
+        lines.push("NAI3时期：", ...nai3.map((entry) => entry.prompt.trim()));
+      }
+      const heading =
+        artistStubs.find((item) => /^ps[:：]/i.test(item.title.trim()))?.title.trim() ??
+        artistStubs[0].title.trim();
+      result.push({ title: heading, content: lines.join("\n") });
+    } else {
+      for (const stub of artistStubs) {
+        result.push({ title: stub.title.trim(), content: "" });
+      }
+    }
+  }
+  return result;
+}
+
 export function dedupePromptCodexEntries(entries: PromptCodexEntry[]) {
   const seen = new Set<string>();
   return entries.filter((entry) => {

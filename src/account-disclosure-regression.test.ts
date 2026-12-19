@@ -40,6 +40,12 @@ describe('NovelAI allowance actual React render (controlled state, not native UI
   const html=render({hasToken:true,tierLevel:0,tierName:'Paper',anlasBalance:500},'nai-diffusion-5-full',{stationBilling:true});
   expect(html).not.toContain('account-opus-usage');
  });
+ it('keeps the fixed run footer free of the cost estimate card',()=>{
+  const html=render({hasToken:true,tierLevel:3,tierName:'Opus',anlasBalance:322},'nai-diffusion-5-full',{collapsed:true});
+  expect(html).not.toContain('cost-card');
+  expect(html).not.toContain('cost-preview-toggle');
+  expect(html).not.toContain('generation-run-quote');
+ });
  it('does not show unavailable hint for Opus on a non-V5 model',()=>{const html=render({hasToken:true,tierLevel:3},'nai-diffusion-4-5-full');expect(html).not.toContain('account-opus-usage');expect(html).not.toContain('account-allowance-empty');});
  for(const language of ['zh-CN','zh-TW','en-US','ja-JP','ko-KR'] as const)it(`retains sign-in localization and verification detail: ${language}`,()=>{expect(desktopUiText(language,'account.allowanceSignIn')).not.toContain('account.allowanceSignIn');const passed=naiAccountText(language,'validationPassed');expect(passed.length).toBeGreaterThan(0);expect(passed.length).toBeLessThan(25);});
 });

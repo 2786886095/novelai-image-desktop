@@ -10,6 +10,7 @@ import type {
 import {
   dedupePromptCodexEntries,
   extractPromptCodexIntroduction,
+  formatPromptCodexIntroduction,
   isPromptCodexIntroductionEntry,
   PROMPT_CODEX_BOOKS,
 } from "./prompt-codex";
@@ -237,13 +238,6 @@ export default function PromptCodex({ onBack }: { onBack: () => void }) {
     setSection("all");
     setLimit(PAGE_SIZE);
   };
-  const introduction = useMemo(
-    () =>
-      snapshot.introduction?.length
-        ? snapshot.introduction
-        : extractPromptCodexIntroduction(snapshot.entries),
-    [snapshot],
-  );
   const promptEntries = useMemo(
     () =>
       dedupePromptCodexEntries(
@@ -252,6 +246,16 @@ export default function PromptCodex({ onBack }: { onBack: () => void }) {
         ),
       ),
     [snapshot.entries],
+  );
+  const introduction = useMemo(
+    () =>
+      formatPromptCodexIntroduction(
+        snapshot.introduction?.length
+          ? snapshot.introduction
+          : extractPromptCodexIntroduction(snapshot.entries),
+        promptEntries,
+      ),
+    [snapshot, promptEntries],
   );
 
   useEffect(() => {
@@ -347,23 +351,35 @@ export default function PromptCodex({ onBack }: { onBack: () => void }) {
       </header>
 
       {introduction.length > 0 ? (
-        <details className="prompt-codex-introduction" open={introOpen} onToggle={event=>setIntroOpen(event.currentTarget.open)}>
-          <summary>
+        <section className={`prompt-codex-introduction${introOpen ? " is-open" : ""}`}>
+          <button
+            type="button"
+            className="prompt-codex-introduction-toggle"
+            aria-expanded={introOpen}
+            onClick={() => setIntroOpen((open) => !open)}
+          >
             <span>
               <b>{text.introduction}</b>
               <small>{text.introductionHint}</small>
             </span>
-            <Icon name="chevronDown" />
-          </summary>
-          <div>
-            {introduction.map((item, index) => (
-              <article key={`${item.title}-${index}`}>
-                <h3>{item.title}</h3>
-                <p>{item.content}</p>
-              </article>
-            ))}
-          </div>
-        </details>
+            <span className={`prompt-codex-introduction-chevron${introOpen ? " open" : ""}`} aria-hidden="true">
+              <Icon name="chevronDown" />
+            </span>
+          </button>
+          {introOpen ? (
+            <div className="prompt-codex-introduction-body">
+              {introduction.map((item, index) => (
+                <article
+                  key={`${item.title}-${index}`}
+                  className={item.content.length > 120 || item.content.includes("\n") ? "is-wide" : undefined}
+                >
+                  <h3>{item.title}</h3>
+                  {item.content ? <p>{item.content}</p> : null}
+                </article>
+              ))}
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       <section className="prompt-codex-filters">

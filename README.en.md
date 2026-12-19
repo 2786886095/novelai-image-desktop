@@ -18,7 +18,7 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Fix missing NAI V5 free-allowance bar and recovery sync**: transient account refresh failures no longer wipe cached Opus tier/allowance metadata, auto-refresh polling recovers stale or relay V5 telemetry on both desktop and mobile, collapsed desktop account headers retain the V5 percentage, and both clients parse sibling `usage` wrappers beside `subscription`.
+- **Slimmer generation footer + Personal Codex fixes**: the cost preview moves to the very bottom of the left parameter area, the footer keeps just one account row and the Generate button, and the panel header gets a compact Opus / V5 allowance pill; the Codex introduction now expands completely, the result list no longer sits in a short fixed-height box, and long dropdowns show more options.
 
 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

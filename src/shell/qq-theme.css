@@ -383,8 +383,15 @@ html.theme-dark .studio-shell .left-footer {
   background: var(--bg-panel) !important;
   border-top: 1px solid var(--border) !important;
   box-shadow: none !important;
-  padding: 8px 12px 10px;
-  gap: 8px;
+  padding: 6px 12px 8px;
+  gap: 6px;
+}
+html body .generation-run-quote .cost-row.cost-card {
+  margin-top: 0;
+  padding: 7px 10px 7px 12px;
+}
+html body .generation-run-quote .cost-row.cost-card small {
+  line-height: 1.38;
 }
 html body .account-details-shell > button.account-details-toggle,
 html body .account-details-shell.collapsed > button.account-details-toggle {

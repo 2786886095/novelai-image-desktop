@@ -3684,6 +3684,53 @@ function LogSettingsSection({
   );
 }
 
+function PanelHeadAccountPill() {
+  const account = useAppStore((state) => state.account);
+  const model = useAppStore((state) => state.params.model);
+  const language = useAppStore((state) => state.settings?.language);
+  const refreshAccount = useAppStore((state) => state.refreshAccount);
+  const [refreshing, setRefreshing] = useState(false);
+  const [showOpusUsage, setShowOpusUsage] = useState(false);
+  const t = useCallback((key: string) => desktopUiText(language, key), [language]);
+  const f = useCallback((key: string, values: Record<string, unknown>) => desktopUiFormat(language, key, values), [language]);
+  if (!account.hasToken) return null;
+  const showV5Allowance =
+    (account.tierLevel === 3 && Boolean(model && isNAIV5Model(model))) ||
+    Boolean(account.opusUsage && model && isNAIV5Model(model));
+  const usagePercent = account.opusUsage
+    ? Math.round(Math.min(100, Math.max(0, account.opusUsage.isNegative ? 0 : account.opusUsage.percent)) * 10) / 10
+    : null;
+  const balanceText = account.anlasBalance ?? t("common.unknown");
+  const title = showV5Allowance
+    ? `${account.tierName ?? t("account.configured")} · ${f("account.anlas", { balance: balanceText })} · V5 ${usagePercent === null ? "--" : `${usagePercent}%`}`
+    : `${account.tierName ?? t("account.configured")} · ${f("account.anlas", { balance: balanceText })}`;
+  const handleClick = () => {
+    if (showV5Allowance) {
+      setShowOpusUsage(true);
+      return;
+    }
+    if (refreshing) return;
+    setRefreshing(true);
+    void refreshAccount().finally(() => setRefreshing(false));
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className={clsx("panel-head-account-pill", account.stale && "stale")}
+        onClick={handleClick}
+        disabled={!showV5Allowance && refreshing}
+        title={showV5Allowance ? `${title} · ${t("opusUsage.open")}` : title}
+        aria-label={showV5Allowance ? t("opusUsage.open") : title}
+      >
+        <span>{account.tierName ?? t("account.configured")} · {balanceText}</span>
+        {showV5Allowance && <b>V5 {usagePercent === null ? "--" : `${usagePercent}%`}</b>}
+      </button>
+      {showV5Allowance && showOpusUsage && <OpusUsageDialog onClose={() => setShowOpusUsage(false)} />}
+    </>
+  );
+}
+
 function RedesignedGenerationProgress() {
   return useDesktopLayout() === "redesign" ? <GenerationProgressLine /> : null;
 }
@@ -3693,7 +3740,6 @@ function AccountAndRunButton({
   onRun,
   openSettings,
   model,
-  costPreview,
   allowQueue = false,
   usesPreciseReferences = false,
   disabled = false,
@@ -3703,7 +3749,6 @@ function AccountAndRunButton({
   onRun: () => void;
   openSettings: () => void;
   model?: string;
-  costPreview?: React.ReactNode;
   allowQueue?: boolean;
   usesPreciseReferences?: boolean;
   disabled?: boolean;
@@ -3825,7 +3870,6 @@ function AccountAndRunButton({
             )}
           </div>}</AnimatedCollapse>
       </div>
-      {costPreview && <div className="generation-run-quote">{account.hasToken ? costPreview : <details className="generation-quote-guest"><summary>{t("cost.beforeRun")}</summary>{costPreview}</details>}</div>}
       </div>
       {mediumBlocked && <div className="run-disabled-reason" role="status">{t("reference.preciseMedium")}</div>}
       {!account.hasToken ? (
@@ -4000,14 +4044,13 @@ function GeneratePanel({openSettings}:{openSettings:()=>void}) {
           </button>
         </div>
 
-        {!redesign && costPreview}
+        {costPreview}
       </div>
       <AccountAndRunButton
         label={batchCount > 1 ? f("generate.batchRun", { count: batchCount }) : t("generate.run")}
         usesPreciseReferences onRun={() => void generate()}
         openSettings={openSettings}
         model={model}
-        costPreview={redesign ? costPreview : undefined}
         allowQueue
       />
     </>
@@ -4064,14 +4107,13 @@ function I2IPanel({ openSettings }: { openSettings: () => void }) {
           <div className="batch-inline-grid">{batchFields}</div>
         </> : batchFields}
         
-        {!redesign && costPreview}
+        {costPreview}
       </div>
       <AccountAndRunButton
         label={batchCount > 1 ? f("generate.batchRun", { count: batchCount }) : t("i2i.run")}
         usesPreciseReferences onRun={() => void generateI2I()}
         openSettings={openSettings}
         model={model}
-        costPreview={redesign ? costPreview : undefined}
       />
     </>
   );
@@ -5057,6 +5099,9 @@ function LeftPanel({ openSettings }: { openSettings: () => void }) {
           <small>{meta.desc}</small>
         </div>
         <div className="panel-head-actions">
+          {(activeTab === "generate" || activeTab === "inpaint" || activeTab === "postprocess") && (
+            <PanelHeadAccountPill />
+          )}
           <button
             type="button"
             className="shell-icon-btn left-panel-collapse-btn"

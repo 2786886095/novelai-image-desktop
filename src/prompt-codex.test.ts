@@ -6,6 +6,7 @@ import {
   buildPromptCodexSnapshot,
   dedupePromptCodexEntries,
   extractPromptCodexIntroduction,
+  formatPromptCodexIntroduction,
   isPromptCodexIntroductionEntry,
   parsePromptCodexHtml,
   type PromptCodexBook,
@@ -106,5 +107,30 @@ describe("prompt codex parser", () => {
         { ...prompt, id: "adult-upper-2", bookId: "adult-upper" },
       ]),
     ).toEqual([prompt]);
+  });
+
+  it("restores truncated intro headings and merges test artist-group stubs with actual artist entries", () => {
+    const formatted = formatPromptCodexIntroduction(
+      [
+        {
+          title: "所长常规NovalAI个人法典（2026.5.1版",
+          content: "所长常规NovalAI个人法典（2026.5.1版，一般所长整理）",
+        },
+        { title: "ps：法典tag均使用以下画师进行出图测试", content: "ps：法典tag均使用以下画师进行出图测试" },
+        { title: "NAI4.5时期：", content: "NAI4.5时期：" },
+        { title: "NAI3时期：", content: "NAI3时期：" },
+      ],
+      [
+        { id: "r1", bookId: "regular", section: "编纂者常用画师组", category: "artist", title: "1", prompt: "1，0.6::mignon::", adult: false, sourceUrl: book.sourceUrl },
+        { id: "r2", bookId: "regular", section: "编纂者常用画师组", category: "artist", title: "1", prompt: "1，{{artist:pottsness}}", adult: false, sourceUrl: book.sourceUrl },
+      ],
+    );
+    expect(formatted).toEqual([
+      { title: "所长常规NovalAI个人法典（2026.5.1版，一般所长整理）", content: "" },
+      {
+        title: "ps：法典tag均使用以下画师进行出图测试",
+        content: "NAI4.5时期：\n1，0.6::mignon::\n\nNAI3时期：\n1，{{artist:pottsness}}",
+      },
+    ]);
   });
 });

@@ -333,9 +333,11 @@ class _PromptCodexScreenState extends State<PromptCodexScreen> {
     final categories = _categories();
     final promptEntries = dedupePromptCodexEntries(snapshot.entries
         .where((entry) => !isPromptCodexIntroductionEntry(entry)));
-    final introduction = snapshot.introduction.isNotEmpty
-        ? snapshot.introduction
-        : extractPromptCodexIntroduction(snapshot.entries);
+    final introduction = formatPromptCodexIntroduction(
+        snapshot.introduction.isNotEmpty
+            ? snapshot.introduction
+            : extractPromptCodexIntroduction(snapshot.entries),
+        promptEntries);
     final sections = promptEntries
         .where((entry) => _book == 'all' || entry.bookId == _book)
         .map((entry) => entry.section)
@@ -390,8 +392,10 @@ class _PromptCodexScreenState extends State<PromptCodexScreen> {
                         for (final item in introduction) ...[
                           Text(item.title,
                               style: Theme.of(context).textTheme.titleSmall),
-                          const SizedBox(height: 4),
-                          SelectableText(item.content),
+                          if (item.content.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            SelectableText(item.content),
+                          ],
                           const SizedBox(height: 12),
                         ],
                         Align(

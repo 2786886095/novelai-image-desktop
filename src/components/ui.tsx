@@ -169,11 +169,12 @@ export function SelectMenu({
     const viewportGap = 8;
     const gap = 6;
     const width = Math.min(Math.max(rect.width, minMenuWidth), window.innerWidth - viewportGap * 2);
-    const estimatedHeight = Math.min(320, options.length * 44 + 8);
+    const maxAllowed = Math.min(480, Math.max(320, Math.floor(window.innerHeight * 0.56)));
+    const estimatedHeight = Math.min(maxAllowed, options.length * 44 + 8);
     const below = window.innerHeight - rect.bottom - viewportGap;
     const above = rect.top - viewportGap;
-    const opensUp = below < Math.min(200, estimatedHeight) && above > below;
-    const maxHeight = Math.max(132, Math.min(320, opensUp ? above - gap : below - gap));
+    const opensUp = below < Math.min(280, estimatedHeight) && above > below;
+    const maxHeight = Math.max(132, Math.min(maxAllowed, opensUp ? above - gap : below - gap));
     const left = Math.min(Math.max(viewportGap, rect.left), window.innerWidth - width - viewportGap);
     const top = opensUp ? Math.max(viewportGap, rect.top - Math.min(estimatedHeight, maxHeight) - gap) : rect.bottom + gap;
     setPosition({ left, top, width, maxHeight, opensUp, bottom: window.innerHeight - rect.top + gap, zIndex: resolveSelectPortalLayer(trigger) });

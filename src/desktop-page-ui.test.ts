@@ -11,7 +11,7 @@ describe("desktop workbench page changes",()=>{
   }
   expect(pageUi("unknown").searchTools).toBeTruthy();
  });
- it("keeps one quote per panel: classic uses the scrolling parameters and redesign keeps the footer",()=>{
+ it("keeps one quote per panel at the very bottom of the scrolling parameters, never in the fixed run footer",()=>{
   const app=get("./App.tsx");
   for(const [panel,feature] of [["GeneratePanel","generate"],["I2IPanel","i2i"]]){
    const body=app.split(`function ${panel}(`)[1]?.split("// ──")[0]??"";
@@ -19,8 +19,8 @@ describe("desktop workbench page changes",()=>{
    const footerStart=body.indexOf("<AccountAndRunButton");
    expect(footerStart).toBeGreaterThan(scrollStart);
    const scroll=body.slice(scrollStart,footerStart);
-   expect(scroll).toMatch(/\{!redesign && costPreview\}\s*<\/div>\s*$/);
-   expect(body.slice(footerStart)).toContain('costPreview={redesign ? costPreview : undefined}');
+   expect(scroll).toMatch(/\{costPreview\}\s*<\/div>\s*$/);
+   expect(body.slice(footerStart)).not.toContain('costPreview');
    expect(body.match(/<FeatureCostCard/g)).toHaveLength(1);
    expect(body).toContain(`feature="${feature}"`);
   }
