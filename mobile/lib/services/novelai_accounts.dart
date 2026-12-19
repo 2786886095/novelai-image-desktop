@@ -499,16 +499,21 @@ class NovelAiAccounts {
 
   AccountSummary _mergeVerifiedSummary(String id, AccountSummary fresh) {
     final previous = _summaries[id];
+    final known = fresh.anlasBalance != null || fresh.opusUsage != null;
+    final hasTier = fresh.tierLevel != null;
     return AccountSummary(
         hasToken: true,
-        tierName: fresh.tierName ?? previous?.tierName,
-        tierLevel: fresh.tierLevel ?? previous?.tierLevel,
+        tierName: hasTier ? fresh.tierName : (fresh.tierName ?? previous?.tierName),
+        tierLevel: hasTier ? fresh.tierLevel : previous?.tierLevel,
         anlasBalance: fresh.anlasBalance ?? previous?.anlasBalance,
-        expiresAt: fresh.expiresAt ?? previous?.expiresAt,
-        hasActiveSubscription: fresh.hasActiveSubscription,
-        opusUsage: fresh.opusUsage,
-        opusUsageUpdatedAt: fresh.opusUsageUpdatedAt,
-        stale: fresh.anlasBalance == null && fresh.opusUsage == null);
+        expiresAt: hasTier ? fresh.expiresAt : (fresh.expiresAt ?? previous?.expiresAt),
+        hasActiveSubscription: hasTier
+            ? fresh.hasActiveSubscription
+            : (previous?.hasActiveSubscription ?? fresh.hasActiveSubscription),
+        opusUsage: fresh.opusUsage ?? (known ? null : previous?.opusUsage),
+        opusUsageUpdatedAt: fresh.opusUsageUpdatedAt ??
+            (known ? null : previous?.opusUsageUpdatedAt),
+        stale: !known);
   }
 
   /// All production save paths use this verify-then-single-vault-commit operation.

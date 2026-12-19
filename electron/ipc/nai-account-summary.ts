@@ -18,8 +18,13 @@ export function parseNaiAccountSummary(data: any): NaiAccountSummary {
   }else anlasBalance=credits(steps);
   const expiry=finite(sub.expiresAt);let expiresAt:string|undefined;
   if(expiry!==undefined&&expiry>0){const date=new Date(expiry>10_000_000_000?expiry:expiry*1000);if(Number.isFinite(date.getTime()))expiresAt=date.toISOString().slice(0,10);}
-  const percent=finite(sub.usage?.percent),seconds=finite(sub.usage?.timeUntilNextPercent);
-  const opusUsage=percent!==undefined?{percent,isNegative:sub.usage.isNegative===true,timeUntilNextPercent:Math.max(0,seconds??0)}:undefined;
+  // Compatible relays sometimes expose the V5 allowance beside (not inside) the
+  // subscription object. Accept every wrapper we already tolerate for the
+  // subscription itself; the subscription's own usage always wins.
+  const usage=[sub.usage,data?.usage,data?.information?.usage,data?.data?.usage,data?.data?.information?.usage]
+    .find(candidate=>candidate&&typeof candidate==='object'&&finite((candidate as any).percent)!==undefined) as any;
+  const percent=finite(usage?.percent),seconds=finite(usage?.timeUntilNextPercent);
+  const opusUsage=percent!==undefined?{percent,isNegative:usage.isNegative===true,timeUntilNextPercent:Math.max(0,seconds??0)}:undefined;
   return {tierName:tierLevel===3?'Opus':tierLevel===2?'Scroll':tierLevel===1?'Tablet':tierLevel===0?'Paper':'未知',tierLevel,anlasBalance,expiresAt,
     hasActiveSubscription:Boolean(sub.active!==false&&tierLevel&&tierLevel>0),opusUsage,opusUsageUpdatedAt:opusUsage?Date.now():undefined};
 }

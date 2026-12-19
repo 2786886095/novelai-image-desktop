@@ -598,16 +598,39 @@ class NaiApi {
     } else if (steps is num) {
       anlas = steps.toInt();
     }
-    final usage = sub['usage'];
+    num? finite(Object? value) {
+      final n = value is num
+          ? value
+          : value is String
+              ? num.tryParse(value.trim())
+              : null;
+      return n != null && n.isFinite ? n : null;
+    }
+
+    final usageCandidates = <Map<String, dynamic>?>[
+      mapValue(sub['usage']),
+      mapValue(data['usage']),
+      mapValue(information?['usage']),
+      mapValue(directData?['usage']),
+      mapValue(nestedInformation?['usage']),
+    ];
+    Map<String, dynamic>? usage;
+    for (final candidate in usageCandidates) {
+      if (candidate != null && finite(candidate['percent']) != null) {
+        usage = candidate;
+        break;
+      }
+    }
     OpusGenerationUsage? opusUsage;
-    if (usage is Map) {
-      final percent = usage['percent'];
-      final seconds = usage['timeUntilNextPercent'];
-      if (percent is num) {
+    if (usage != null) {
+      final percent = finite(usage['percent']);
+      final seconds = finite(usage['timeUntilNextPercent']);
+      if (percent != null) {
         opusUsage = OpusGenerationUsage(
           percent: percent.toDouble(),
           isNegative: usage['isNegative'] == true,
-          timeUntilNextPercent: seconds is num ? max(0, seconds.toDouble()) : 0.0,
+          timeUntilNextPercent:
+              seconds != null ? max(0, seconds.toDouble()) : 0.0,
         );
       }
     }

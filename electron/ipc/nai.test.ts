@@ -419,6 +419,15 @@ describe("NovelAI V5 Opus usage parsing", () => {
     expect(parseAccount({ information: { subscription: { tier: 3, usage } } }).opusUsage).toEqual(usage);
     expect(parseAccount({ data: { information: { subscription: { tier: 3, usage } } } }).opusUsage).toEqual(usage);
   });
+
+  it("finds V5 allowance reported beside the subscription object by compatible relays", () => {
+    const usage = { percent: 64.5, isNegative: false, timeUntilNextPercent: 3000 };
+    expect(parseAccount({ subscription: { tier: 3 }, usage }).opusUsage).toEqual(usage);
+    expect(parseAccount({ data: { subscription: { tier: 3 }, usage } }).opusUsage).toEqual(usage);
+    // Subscription-local usage keeps priority over a sibling object.
+    const own = { percent: 10, isNegative: false, timeUntilNextPercent: 1 };
+    expect(parseAccount({ subscription: { tier: 3, usage: own }, usage }).opusUsage).toEqual(own);
+  });
 });
 
 describe("paid request retry boundary", () => {

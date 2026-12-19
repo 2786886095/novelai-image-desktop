@@ -864,7 +864,20 @@ class NovelAiAccountApi extends NaiApi {
             ? credits((fixed ?? 0) + (purchased ?? 0))
             : null)
         : credits(steps);
-    final usage = map(sub['usage']);
+    final usageCandidates = <Map<String, dynamic>?>[
+      map(sub['usage']),
+      map(top['usage']),
+      map(info?['usage']),
+      map(direct?['usage']),
+      map(map(direct?['information'])?['usage']),
+    ];
+    Map<String, dynamic>? usage;
+    for (final candidate in usageCandidates) {
+      if (candidate != null && finite(candidate['percent']) != null) {
+        usage = candidate;
+        break;
+      }
+    }
     final percent = finite(usage?['percent']),
         seconds = finite(usage?['timeUntilNextPercent']);
     final opus = percent != null

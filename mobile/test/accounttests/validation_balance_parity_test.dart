@@ -197,4 +197,40 @@ void main() {
     expect(cached.opusUsage?.timeUntilNextPercent, closeTo(6042, 0.0001));
     expect(cached.opusUsageUpdatedAt, isNotNull);
   });
+  test('relay response with sibling usage beside subscription parses V5 battery and preserves prior summary on empty merge', () async {
+    final vault = await memoryVault();
+    final api = NovelAiAccountApi(
+      vault,
+      clientFactory: (_, __) => MockClient((r) async {
+        if (r.url.path.endsWith('/user/data')) {
+          return http.Response(
+            jsonEncode({
+              'subscription': {'tier': 3, 'active': true, 'trainingStepsLeft': 120},
+              'usage': {'percent': '64.5', 'isNegative': false, 'timeUntilNextPercent': 3000},
+            }),
+            200,
+          );
+        }
+        return http.Response('', 404);
+      }),
+    );
+    final saved = await vault.addVerified(
+      label: 'Sibling Usage Proxy',
+      method: 'relay',
+      token: 'FIXTURE-SIBLING-USAGE-KEY',
+      apiBaseUrl: 'https://sibling-relay.invalid',
+      imageBaseUrl: '',
+      verify: (snapshot) => api.verifyCandidate(snapshot, AppSettings()),
+    );
+    final cached = vault.cachedSummary(saved.id, stale: false);
+    expect(cached.opusUsage?.percent, closeTo(64.5, 0.0001));
+    expect(cached.opusUsage?.timeUntilNextPercent, closeTo(3000, 0.0001));
+    // Transient empty summary refresh must preserve tier and prior V5 usage.
+    await vault.rememberSummary(saved.id, const AccountSummary(hasToken: true));
+    final preserved = vault.cachedSummary(saved.id);
+    expect(preserved.tierLevel, 3);
+    expect(preserved.anlasBalance, 120);
+    expect(preserved.opusUsage?.percent, closeTo(64.5, 0.0001));
+    expect(preserved.stale, true);
+  });
 }

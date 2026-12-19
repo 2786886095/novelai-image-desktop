@@ -15,14 +15,15 @@ export function AppTitleBar() {
   const language = useAppStore((state) => state.settings?.language);
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
 
+  const hasOpusUsage = Boolean(account.opusUsage);
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("uiCapture") === "opusUsage") return;
-    if (!account.hasToken || account.tierLevel !== 3) return;
+    if (!account.hasToken || (account.tierLevel !== 3 && !hasOpusUsage && !account.stale)) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refreshAccount();
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [account.hasToken, account.tierLevel, refreshAccount]);
+  }, [account.hasToken, account.tierLevel, hasOpusUsage, account.stale, refreshAccount]);
 
   return (
     <header className="title-bar">

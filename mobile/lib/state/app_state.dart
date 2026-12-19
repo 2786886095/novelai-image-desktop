@@ -1036,11 +1036,10 @@ class AppState extends ChangeNotifier {
     if (token == null || token.isEmpty) return;
     try {
       account = await _fetchAccountPreservingLast(token);
-      if (!account.stale) {
-        _scheduleOpusUsageRefresh();
-      } else {
+      if (account.stale) {
         status = _rt('status.accountSyncStale');
       }
+      _scheduleOpusUsageRefresh();
     } catch (error) {
       account = account.hasToken ? account.copyWith(stale:true) : const AccountSummary(hasToken:true,stale:true);
       status = _rf('status.accountReadFailed', {'error': _cleanError(error)});
@@ -1250,9 +1249,9 @@ class AppState extends ChangeNotifier {
       if (account.stale) {
         status = _rt('status.accountSyncStale');
       } else {
-        _scheduleOpusUsageRefresh();
         status = _rt('status.anlasRefreshed');
       }
+      _scheduleOpusUsageRefresh();
     } catch (error) {
       status = _rf('status.anlasRefreshFailed', {'error': _cleanError(error)});
     }
@@ -1263,7 +1262,10 @@ class AppState extends ChangeNotifier {
 
   void _scheduleOpusUsageRefresh() {
     _opusUsageTimer?.cancel();
-    if (account.tierLevel != 3 && account.opusUsage == null) return;
+    if (!account.hasToken ||
+        (account.tierLevel != 3 && account.opusUsage == null && !account.stale)) {
+      return;
+    }
     _opusUsageTimer = Timer.periodic(
       const Duration(minutes: 1),
       (_) => unawaited(_refreshOpusUsageSilently()),

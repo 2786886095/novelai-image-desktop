@@ -3774,7 +3774,12 @@ function AccountAndRunButton({
         >
           <span className="account-details-toggle-copy">
             <strong>{account.hasToken ? account.tierName ?? t("account.configured") : t("account.notSet")}</strong>
-            {accountDetailsCollapsed && <small>{f("account.anlas", { balance: account.anlasBalance ?? t("common.unknown") })}</small>}
+            {accountDetailsCollapsed && (
+              <small>
+                {f("account.anlas", { balance: account.anlasBalance ?? t("common.unknown") })}
+                {showV5Allowance ? ` · V5 ${usagePercent === null ? "--" : `${usagePercent}%`}` : ""}
+              </small>
+            )}
           </span>
           <Icon name="chevronRight" className={clsx("disclosure-chevron", !accountDetailsCollapsed && "open")} />
         </button>

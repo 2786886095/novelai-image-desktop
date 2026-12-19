@@ -12,9 +12,9 @@ const parsed=ts.createSourceFile('App.tsx',app,ts.ScriptTarget.Latest,true,ts.Sc
 const component=parsed.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='AccountAndRunButton')!;
 const code=ts.transpileModule(component.getText(parsed),{compilerOptions:{jsx:ts.JsxEmit.React,target:ts.ScriptTarget.ES2022}}).outputText;
 afterEach(()=>vi.unstubAllGlobals());
-function render(account:Record<string,unknown>,model='nai-diffusion-5-full'){
- vi.stubGlobal('window',{location:{search:''}});vi.stubGlobal('localStorage',{getItem:()=>null,setItem:()=>{}});
- const state={account,params:{...DEFAULT_PARAMS,model},settings:{language:'zh-CN'},generationQueue:[],isGenerating:false};
+function render(account:Record<string,unknown>,model='nai-diffusion-5-full',options:{collapsed?:boolean;stationBilling?:boolean}={}){
+ vi.stubGlobal('window',{location:{search:''}});vi.stubGlobal('localStorage',{getItem:(k:string)=>k==='langbai.account-details-collapsed'&&options.collapsed?'1':null,setItem:()=>{}});
+ const state={account,params:{...DEFAULT_PARAMS,model},settings:{language:'zh-CN',naiPointsAccount:Boolean(options.stationBilling)},generationQueue:[],isGenerating:false};
  const plain=({children,...props}:any)=>React.createElement('span',props,children);
  const Component=new Function('React','useAppStore','useState','useCallback','AnimatedCollapse','clsx','desktopUiText','desktopUiFormat','isNAIV5Model','estimateOpusImages','Icon','Button','IconText','QueuePanel','OpusUsageDialog','RedesignedGenerationProgress',code+';return AccountAndRunButton;')(React,(select:any)=>select(state),React.useState,React.useCallback,({children}:any)=>React.createElement('div',null,children),(...values:any[])=>values.filter(Boolean).join(' '),desktopUiText,desktopUiFormat,(m:string)=>m.startsWith('nai-diffusion-5-'),estimateOpusImages,()=>null,plain,plain,()=>null,()=>null,()=>null);
  return renderToStaticMarkup(React.createElement(Component,{label:'TEST no generation',model,onRun:()=>{},openSettings:()=>{}}));
@@ -31,6 +31,14 @@ describe('NovelAI allowance actual React render (controlled state, not native UI
   expect(html).toContain('account-opus-usage');expect(html).toContain('aria-valuenow="64.5"');
   const legacyHtml=render({hasToken:true,tierLevel:0,hasActiveSubscription:false,anlasBalance:120,opusUsage:{percent:64.5,isNegative:false,timeUntilNextPercent:3600}},'nai-diffusion-4-5-full');
   expect(legacyHtml).not.toContain('account-opus-usage');
+ });
+ it('keeps V5 allowance percentage visible in collapsed account details header',()=>{
+  const html=render({hasToken:true,tierLevel:3,tierName:'Opus',anlasBalance:10000,opusUsage:{percent:64.5,isNegative:false,timeUntilNextPercent:3600}},'nai-diffusion-5-full',{collapsed:true});
+  expect(html).toContain('V5 64.5%');
+ });
+ it('does not fabricate an empty V5 allowance bar on a points station account without opusUsage',()=>{
+  const html=render({hasToken:true,tierLevel:0,tierName:'Paper',anlasBalance:500},'nai-diffusion-5-full',{stationBilling:true});
+  expect(html).not.toContain('account-opus-usage');
  });
  it('does not show unavailable hint for Opus on a non-V5 model',()=>{const html=render({hasToken:true,tierLevel:3},'nai-diffusion-4-5-full');expect(html).not.toContain('account-opus-usage');expect(html).not.toContain('account-allowance-empty');});
  for(const language of ['zh-CN','zh-TW','en-US','ja-JP','ko-KR'] as const)it(`retains sign-in localization and verification detail: ${language}`,()=>{expect(desktopUiText(language,'account.allowanceSignIn')).not.toContain('account.allowanceSignIn');const passed=naiAccountText(language,'validationPassed');expect(passed.length).toBeGreaterThan(0);expect(passed.length).toBeLessThan(25);});

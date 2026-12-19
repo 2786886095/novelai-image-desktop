@@ -49,9 +49,17 @@ export function getNaiAccountSummary(snapshot=currentNaiAccount()):AccountSummar
 export function rememberNaiAccountSummary(snapshot:NaiAccountSnapshot,summary:NaiAccountSummary){
   const previous=getNaiAccountSummary(snapshot),stable=stableNaiAccountSummary(summary);
   const known=stable.anlasBalance!==undefined||summary.opusUsage!==undefined;
-  const merged={...stable,anlasBalance:stable.anlasBalance!==undefined?stable.anlasBalance:previous.anlasBalance,stale:!known,
+  const hasTier=stable.tierLevel!==undefined;
+  const merged:NaiAccountSummary={
+    tierName:hasTier?stable.tierName:(stable.tierName??previous.tierName),
+    tierLevel:hasTier?stable.tierLevel:previous.tierLevel,
+    anlasBalance:stable.anlasBalance!==undefined?stable.anlasBalance:previous.anlasBalance,
+    expiresAt:hasTier?stable.expiresAt:(stable.expiresAt??previous.expiresAt),
+    hasActiveSubscription:hasTier?stable.hasActiveSubscription:previous.hasActiveSubscription,
+    stale:!known,
     opusUsage:summary.opusUsage??(known?undefined:previous.opusUsage),
-    opusUsageUpdatedAt:summary.opusUsageUpdatedAt??(known?undefined:previous.opusUsageUpdatedAt)};
+    opusUsageUpdatedAt:summary.opusUsageUpdatedAt??(known?undefined:previous.opusUsageUpdatedAt),
+  };
   summaryStorage?.write(snapshot.id,merged);summaries.set(summaryKey(snapshot),merged);
 }
 export function forgetNaiAccountSummary(id:string){

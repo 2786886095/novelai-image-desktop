@@ -139,13 +139,14 @@ export function StudioTopBar({ account }: { account: ReactNode }) {
   const [streamBusy, setStreamBusy] = useState(false);
   const dark = useActiveDarkTheme();
 
-  // Opus allowance refresh, unchanged from the previous title bar.
+  // Opus / V5 allowance refresh (including relays reporting usage and stale boot recovery).
+  const hasOpusUsage = Boolean(accountState.opusUsage);
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("uiCapture") === "opusUsage") return;
-    if (!accountState.hasToken || accountState.tierLevel !== 3) return;
+    if (!accountState.hasToken || (accountState.tierLevel !== 3 && !hasOpusUsage && !accountState.stale)) return;
     const timer = window.setInterval(() => { if (document.visibilityState === "visible") void refreshAccount(); }, 60_000);
     return () => window.clearInterval(timer);
-  }, [accountState.hasToken, accountState.tierLevel, refreshAccount]);
+  }, [accountState.hasToken, accountState.tierLevel, hasOpusUsage, accountState.stale, refreshAccount]);
 
   return (
     <header className="shell-topbar title-bar" role="banner">
