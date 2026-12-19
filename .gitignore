@@ -12,3 +12,4 @@ mobile/android/app/src/main/assets/agent/
 
 # Generated test and build evidence belongs outside committed application sources.
 /artifacts/
+docs/assets/i18n-audit/
