@@ -597,7 +597,7 @@ class _CapsuleLoaderState extends State<_CapsuleLoader> {
     });
 }
 
-class _AndroidGenerateLayout extends StatelessWidget {
+class _AndroidGenerateLayout extends StatefulWidget {
   final Widget preview;
   final VoidCallback onPick;
   final VoidCallback onAccount;
@@ -606,18 +606,96 @@ class _AndroidGenerateLayout extends StatelessWidget {
     required this.onAccount, required this.accountLabel});
 
   @override
+  State<_AndroidGenerateLayout> createState() => _AndroidGenerateLayoutState();
+}
+
+class _AndroidGenerateLayoutState extends State<_AndroidGenerateLayout> {
+  int _lastNoticeSequence = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastNoticeSequence = context.read<AppState>().generationNoticeSequence;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    final notice = state.generationNotice;
+    if (state.generationNoticeSequence != _lastNoticeSequence) {
+      _lastNoticeSequence = state.generationNoticeSequence;
+      if (notice != null && notice.isNotEmpty) {
+        final compact = CompactWorkbenchScope.maybeOf(context) != null ||
+            MediaQuery.sizeOf(context).height < 500;
+        if (compact) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            final messenger = ScaffoldMessenger.maybeOf(context);
+            if (messenger == null) return;
+            messenger
+              ..clearSnackBars()
+              ..showSnackBar(SnackBar(
+                content: Text(notice),
+                duration: const Duration(seconds: 6),
+              ));
+          });
+        }
+      }
+    }
     final p = state.params;
     final language = state.settings.language;
     String t(String key) => androidPromptText(language, key);
     final text = generateScreenTextFor(language);
     final colors = LangbaiAndroidTokens.of(context);
+    final scheme = Theme.of(context).colorScheme;
     final size = MediaQuery.sizeOf(context);
     final split = StudioBreakpoints.classify(size) != StudioWindowClass.phone ||
       (size.width >= 720 && size.width > size.height);
     final hasPreview = state.current != null || state.workbenchImage != null ||
       state.generationPreview != null || state.busy;
+    final errorBanner = notice == null || notice.isEmpty
+        ? null
+        : Material(
+            key: const ValueKey('android-generation-error-banner'),
+            color: scheme.errorContainer,
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Icon(
+                      Icons.error_outline,
+                      size: 18,
+                      color: scheme.onErrorContainer,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      notice,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: scheme.onErrorContainer,
+                          ),
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('android-generation-error-dismiss'),
+                    tooltip: t('close'),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: state.clearGenerationNotice,
+                    icon: Icon(
+                      Icons.close,
+                      size: 18,
+                      color: scheme.onErrorContainer,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
     void insertWorkbenchTag(String tag, bool negative) => state.setParam((params) {
       if (negative) {
         params.negativePrompt = GenerateScreen._appendTag(params.negativePrompt, tag);
@@ -668,12 +746,12 @@ class _AndroidGenerateLayout extends StatelessWidget {
           _AndroidCreateDisclosure(title: t('shortcuts'), child: _PromptShortcutBar()),
       ]),
     );
-    final result = hasPreview ? preview : GenerationImageTransfers(child: Card(
+    final result = hasPreview ? widget.preview : GenerationImageTransfers(child: Card(
       key: const ValueKey('android-create-empty-result'),
       child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 72),
         child: ListTile(leading: const Icon(Icons.image_outlined),
           title: Text(t('emptyResult')), trailing: IconButton(tooltip: t('import'),
-            onPressed: onPick, icon: Icon(Icons.add_photo_alternate_outlined, semanticLabel: t('import')))))));
+            onPressed: widget.onPick, icon: Icon(Icons.add_photo_alternate_outlined, semanticLabel: t('import')))))));
     final controls = <Widget>[
       promptCard,
       _AndroidCreateDisclosure(
@@ -693,10 +771,10 @@ class _AndroidGenerateLayout extends StatelessWidget {
         initiallyExpanded: state.workbenchImage != null,
         child: state.workbenchImage == null
             ? OutlinedButton.icon(
-                onPressed: onPick,
+                onPressed: widget.onPick,
                 icon: const Icon(Icons.add_photo_alternate_outlined),
                 label: Text(t('import')))
-            : _I2IControls(onReplaceImage: onPick),
+            : _I2IControls(onReplaceImage: widget.onPick),
       ),
       _AndroidCreateDisclosure(title: t('output'), icon: Icons.output_outlined,
         child: Column(children: [const AutomaticComparisonControl(surface: 'generate:t2i'), _OutputControls()])),
@@ -705,19 +783,21 @@ class _AndroidGenerateLayout extends StatelessWidget {
       key: ValueKey(includePreview ? 'android-create-single-layout' : 'android-create-control-list'),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: androidPagePadding(context, bottom: 20),
-      children: [if (includePreview) ...[result, const SizedBox(height: 12)],
+      children: [
+        if (errorBanner != null) ...[errorBanner, const SizedBox(height: 12)],
+        if (includePreview) ...[result, const SizedBox(height: 12)],
         for (var i = 0; i < controls.length; i++) ...[
           controls[i], if (i != controls.length - 1) const SizedBox(height: 12),
         ]],
     );
     final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
-    final dock = _AndroidCreateDock(onPick: onPick);
+    final dock = _AndroidCreateDock(onPick: widget.onPick);
     return Scaffold(
       key: const ValueKey('android-create-workspace'),
       backgroundColor: colors.canvas,
       appBar: workbenchAppBar(context, AppBar(title: studioAppBarTitle(context, Text(state.workbenchImage == null ? text.titleTextToImage : text.titleImageLoaded,
         maxLines: 1, overflow: TextOverflow.ellipsis)),
-        actions: [IconButton(tooltip: accountLabel, onPressed: onAccount,
+        actions: [IconButton(tooltip: widget.accountLabel, onPressed: widget.onAccount,
           icon: Icon(state.account.stale ? Icons.sync_problem_outlined : Icons.account_balance_wallet_outlined))])),
       body: split ? Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Expanded(flex: 5, child: SingleChildScrollView(padding: androidPagePadding(context), child: result)),
@@ -797,9 +877,24 @@ class _AndroidCreateDock extends StatelessWidget {
               icon: Icon(Icons.add_photo_alternate_outlined, semanticLabel: t('import'))),
             IconButton(tooltip: '${t('queue')} · $queueCount',
               onPressed: () => _androidCreateSheet(context, t('queue'),
-                Consumer<AppState>(builder: (_, live, __) =>
-                  live.generationQueueRunning || live.queueProgress != null || live.generationQueue.isNotEmpty
-                    ? _GenerationQueuePanel(state: live) : Text('${t('queue')} · 0'))),
+                Consumer<AppState>(builder: (_, live, __) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (live.generationQueueRunning || live.queueProgress != null || live.generationQueue.isNotEmpty)
+                      _GenerationQueuePanel(state: live)
+                    else
+                      Text('${t('queue')} · 0'),
+                    if (live.displayStatus.trim().isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        live.displayStatus,
+                        key: const ValueKey('android-queue-sheet-status'),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.textSecondary),
+                      ),
+                    ],
+                  ],
+                ))),
               icon: Badge(isLabelVisible: queueCount > 0, label: Text('$queueCount'),
                 child: Icon(Icons.playlist_play, semanticLabel: t('queue')))),
             if (compact) IconButton(tooltip: t('parameters'),

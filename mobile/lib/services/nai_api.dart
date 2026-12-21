@@ -240,6 +240,10 @@ class NaiApi {
   final _rng = Random.secure();
   static const int _maxVibeEncodeCache = 32;
   final Map<String, String> _vibeEncodeCache = {};
+  static const int _maxPreparedDirectorRefCache = 8;
+  static const int _maxPreparedDirectorRefChars = 24 * 1024 * 1024;
+  final Map<String, String> _preparedDirectorRefCache = {};
+  int _preparedDirectorRefChars = 0;
 
   void _cacheVibeEncoding(String key, String encoded) {
     _vibeEncodeCache.remove(key);
@@ -247,6 +251,30 @@ class NaiApi {
       _vibeEncodeCache.remove(_vibeEncodeCache.keys.first);
     }
     _vibeEncodeCache[key] = encoded;
+  }
+
+  void _cachePreparedDirectorRef(String key, String encodedPngBase64) {
+    final existing = _preparedDirectorRefCache.remove(key);
+    if (existing != null) _preparedDirectorRefChars -= existing.length;
+    if (encodedPngBase64.length > _maxPreparedDirectorRefChars) return;
+    while (_preparedDirectorRefCache.isNotEmpty &&
+        (_preparedDirectorRefCache.length >= _maxPreparedDirectorRefCache ||
+            _preparedDirectorRefChars + encodedPngBase64.length >
+                _maxPreparedDirectorRefChars)) {
+      final evicted =
+          _preparedDirectorRefCache.remove(_preparedDirectorRefCache.keys.first)!;
+      _preparedDirectorRefChars -= evicted.length;
+    }
+    _preparedDirectorRefCache[key] = encodedPngBase64;
+    _preparedDirectorRefChars += encodedPngBase64.length;
+  }
+
+  String _randomCacheSecretKey() {
+    final buf = StringBuffer();
+    for (var i = 0; i < 32; i++) {
+      buf.write(_rng.nextInt(256).toRadixString(16).padLeft(2, '0'));
+    }
+    return buf.toString();
   }
   final List<AiCallLogEntry> _aiCallLog = [];
   final Set<String> _aiCredentials={};
@@ -1085,18 +1113,31 @@ class NaiApi {
     final precise = extras.preciseReferences;
     if (params.supportsPreciseReference && precise.isNotEmpty) {
       // The multipart encoder needs both references to named parts and the image bytes.
+      // Cache prepared reference PNGs across consecutive runs to avoid repeating
+      // expensive cubic resize + PNG encoding and peak RAM spikes on mobile, and
+      // mint a fresh 32-byte cache_secret_key per upload so servers/relays never
+      // collide when re-uploading the same reference on subsequent generations.
       final processed = await Future.wait(precise.map((item) async {
-        final bytes = await processingImageBytes(base64Decode(_stripBase64(item.base64)));
-        return base64Encode(
+        final rawBase64 = _stripBase64(item.base64);
+        final cacheKey =
+            '${params.isV5 ? 'v5' : 'v45'}|${sha256.convert(utf8.encode(rawBase64))}';
+        final hit = _preparedDirectorRefCache.remove(cacheKey);
+        if (hit != null) {
+          _preparedDirectorRefCache[cacheKey] = hit;
+          return hit;
+        }
+        final bytes = await processingImageBytes(base64Decode(rawBase64));
+        final encoded = base64Encode(
           await prepareDirectorReferenceImageAsync(bytes, v5: params.isV5),
         );
+        _cachePreparedDirectorRef(cacheKey, encoded);
+        return encoded;
       }));
       parameters['director_reference_images'] = processed;
       parameters['director_reference_images_cached'] = [
         for (var i = 0; i < processed.length; i++)
           {
-            'cache_secret_key':
-                sha256.convert(base64Decode(processed[i])).toString(),
+            'cache_secret_key': _randomCacheSecretKey(),
             'data': 'director_ref_$i',
           }
       ];

@@ -68,7 +68,7 @@ it.each(['full','focused'] as const)('%s inpaint posts both character captions a
  expect(p.director_reference_images).toBeUndefined();expect(p.director_reference_images_cached).toHaveLength(1);expect(p.director_reference_images_cached[0].data).toBe('director_ref_0');
  const referenceBytes=parts.get('director_ref_0')!;expect(referenceBytes).toBeDefined();const reference=PNG.sync.read(referenceBytes);
  expect([reference.width,reference.height]).toEqual([1024,1536]);
- expect(p.director_reference_images_cached[0].cache_secret_key).toBe(crypto.createHash('sha256').update(referenceBytes).digest('hex'));
+ expect(p.director_reference_images_cached[0].cache_secret_key).toMatch(/^[a-f0-9]{64}$/);
  expect(p.director_reference_descriptions[0].caption.base_caption).toBe('character&style');expect(p.director_reference_strength_values).toEqual([0.8]);expect(p.director_reference_secondary_strength_values).toEqual([0.3]);
  expect(input).toEqual(pristine);expect(fixture.get).not.toHaveBeenCalled();
 });

@@ -793,11 +793,8 @@ export function buildPayload(
       stripBase64Prefix(r.base64),
     );
     parameters.director_reference_images_cached = preciseRefs.map(
-      (r, index) => ({
-        cache_secret_key: crypto
-          .createHash("sha256")
-          .update(Buffer.from(stripBase64Prefix(r.base64), "base64"))
-          .digest("hex"),
+      (_r, index) => ({
+        cache_secret_key: crypto.randomBytes(32).toString("hex"),
         data: `director_ref_${index}`,
       }),
     );

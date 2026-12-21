@@ -350,6 +350,7 @@ class AppState extends ChangeNotifier {
     final cancel = CompatibleImageCancellation();
     _compatibleCancellation = cancel;
     busy = true; generationQueueRunning = false; lastAnlasSpent = null;
+    generationNotice = null;
     _clearGenerationPreview(notify: false); status = text['requesting']!; notifyListeners();
     final items = <HistoryItem>[];
     var complete = false;
@@ -382,12 +383,15 @@ class AppState extends ChangeNotifier {
       if (!_compatibleDisposed && items.isNotEmpty) await _commitCompletedHistory(items);
       complete = batch.complete;
       status = batch.complete ? '${text['done']} ${items.length}' : '${batch.cancelled ? text['stopped'] : text['failed']}  ${batch.error?.phase == 'generate' ? 'POST ${compatibleImageEndpoint(config.baseUrl).path} ' : ''}${batch.error?.message ?? ''} · ${text['savedCount']} ${items.length}';
+      if (!batch.complete && !batch.cancelled) _reportGenerationNotice(status);
     } on SavedImageHistoryException {
       if (!_compatibleDisposed && items.isNotEmpty) await _commitCompletedHistory(items);
       status = '${text['historyFailed']} ${items.length}';
+      _reportGenerationNotice(status);
     } catch (_) {
       if (!_compatibleDisposed && items.isNotEmpty) await _commitCompletedHistory(items);
       status = '${text['failed']} · ${text['savedCount']} ${items.length}';
+      _reportGenerationNotice(status);
     } finally {
       try { await BackgroundQueueService.stop('compatible-generation'); } catch (_) { /* Notification cleanup is best effort. */ }
       if (_compatibleCancellation == cancel) { _compatibleCancellation = null; busy = false; }
@@ -613,6 +617,21 @@ class AppState extends ChangeNotifier {
   int generationPreviewStep = 0;
   int generationPreviewTotalSteps = 0;
   String status = runtimeTextFor('zh-CN', 'common.ready');
+  String? generationNotice;
+  int generationNoticeSequence = 0;
+
+  void _reportGenerationNotice(String message) {
+    final trimmed = message.trim();
+    if (trimmed.isEmpty) return;
+    generationNotice = trimmed;
+    generationNoticeSequence++;
+  }
+
+  void clearGenerationNotice() {
+    if (generationNotice == null) return;
+    generationNotice = null;
+    notifyListeners();
+  }
   int batchCount = 1;
   int batchIntervalSeconds = 0;
   String selectedGroupId = '';
@@ -2851,17 +2870,20 @@ class AppState extends ChangeNotifier {
     if(busy) return;
     if (token == null || token.isEmpty) {
       status = _rt('error.tokenRequired');
+      _reportGenerationNotice(status);
       notifyListeners();
       return;
     }
     if (params.positivePrompt.trim().isEmpty) {
       status = _rt('error.positiveRequired');
+      _reportGenerationNotice(status);
       notifyListeners();
       return;
     }
     final referenceError = _referenceValidationError();
     if (referenceError != null) {
       status = referenceError;
+      _reportGenerationNotice(status);
       notifyListeners();
       return;
     }
@@ -2873,6 +2895,7 @@ class AppState extends ChangeNotifier {
     final initialParams = params.copy();
     final initialExtras = extras.copy();
     final initialSeed = initialParams.seed;
+    generationNotice = null;
     _clearGenerationPreview(notify: false);
     busy = true;
     status = _rt('status.readingCharge');
@@ -2902,6 +2925,7 @@ class AppState extends ChangeNotifier {
           'amount': quote.amount,
           'balance': quote.balance ?? _unknown(),
         });
+        _reportGenerationNotice(status);
         notifyListeners();
       }
 
@@ -3105,6 +3129,7 @@ class AppState extends ChangeNotifier {
             lastError =
                 '${platformFeatureText(settings.language, 'historyFailed')} (${error.item.filePath})';
             status = lastError;
+            _reportGenerationNotice(lastError);
             // History persistence failed: stop submitting remaining paid jobs
             // immediately so no additional Anlas is spent while storage is broken.
             _cancelGenerationRequested = true;
@@ -3121,6 +3146,7 @@ class AppState extends ChangeNotifier {
               lastError.toLowerCase().contains('unauthorized');
           if ((error is NaiHttpException && error.routeReview || error is NaiStreamException && error.routeReview) && ((!skipInitial&&initialIndex<initialTotal)||generationQueue.isNotEmpty||queueAdding)) {
             routeHold=true; queuePaused=true;status=lastError;
+            _reportGenerationNotice(lastError);
           } else if (authFailure) {
             _cancelGenerationRequested = true;
             generationQueue.clear();
@@ -3164,7 +3190,9 @@ class AppState extends ChangeNotifier {
           'spent': spentText,
           'error': lastError,
         });
+        _reportGenerationNotice(status);
       } else {
+        generationNotice = null;
         status = _rf('status.generationDone', {
           'completed': completed,
           'spent': spentText,
@@ -3172,6 +3200,7 @@ class AppState extends ChangeNotifier {
       }
     } catch (error) {
       status = error.toString().replaceFirst('Exception: ', '');
+      _reportGenerationNotice(status);
     } finally {
       api.releasePinnedVibes();
       _clearGenerationPreview(notify: false);
@@ -3198,11 +3227,13 @@ class AppState extends ChangeNotifier {
     if (!generationQueueRunning || !busy || queueAdding || stationWait!=null) return;
     if (mediumPreciseWarning case final warning?) {
       status = warning;
+      _reportGenerationNotice(status);
       notifyListeners();
       return;
     }
     if (params.positivePrompt.trim().isEmpty) {
       status = _rt('status.enqueuePositiveRequired');
+      _reportGenerationNotice(status);
       notifyListeners();
       return;
     }
@@ -3283,6 +3314,7 @@ class AppState extends ChangeNotifier {
       }
       status = _rf('status.queueAddFailed',
           {'error': error.toString().replaceFirst('Exception: ', '')});
+      _reportGenerationNotice(status);
     } finally {
       queueAdding = false;
       notifyListeners();
@@ -3616,6 +3648,7 @@ class AppState extends ChangeNotifier {
             lastError =
                 '${platformFeatureText(settings.language, 'historyFailed')} (${error.item.filePath})';
             status = lastError;
+            _reportGenerationNotice(lastError);
             // History persistence failed: stop remaining paid i2i batch items.
             _cancelGenerationRequested = true;
           } catch (error) {
@@ -3625,6 +3658,7 @@ class AppState extends ChangeNotifier {
                 error is NaiHttpException ? error.statusCode : null;
             if ((error is NaiHttpException && error.routeReview || error is NaiStreamException && error.routeReview) && index+1<total) {
               routeHold=true;queuePaused=true;status=lastError;
+              _reportGenerationNotice(lastError);
             } else if (statusCode == 400 ||
                 statusCode == 401 ||
                 statusCode == 403 ||
@@ -3651,7 +3685,9 @@ class AppState extends ChangeNotifier {
             'spent': spent,
             'error': lastError,
           });
+          _reportGenerationNotice(status);
         } else {
+          generationNotice = null;
           status = _rf('status.generationDone', {
             'completed': completed,
             'spent': spent,
@@ -5210,9 +5246,11 @@ class AppState extends ChangeNotifier {
     if (busy && (requireIdle || stationBilling)) return;
     if (token == null || token.isEmpty) {
       status = _rt('error.tokenRequired');
+      _reportGenerationNotice(status);
       notifyListeners();
       return;
     }
+    generationNotice = null;
     busy = true;
     notifyListeners();
     try {
@@ -5233,6 +5271,7 @@ class AppState extends ChangeNotifier {
       } else {
         status = message;
       }
+      _reportGenerationNotice(status);
     } finally {
       _pendingAuthorizedBalance = null;
       busy = false;

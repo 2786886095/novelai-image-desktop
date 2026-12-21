@@ -256,9 +256,15 @@ class NovelAiAccountApi extends NaiApi {
           if(relayModelMissing(response.body))throw const NaiHttpException(404,'中转报告模型不可用，请核对模型权限。');
           throw const NaiHttpException(404,relayGenerationPathHint,routeReview:true);
         }
+        final hint = switch (response.statusCode) {
+          402 => '（余额不足；精准参考每张需额外消耗 5 Anlas）',
+          429 => '（请求过于频繁或并发受限，请稍后再试）',
+          401 || 403 => '（账号认证失败或无权限）',
+          _ => '',
+        };
         // Never disclose raw provider error bodies.
         throw NaiHttpException(response.statusCode,
-            '${request.method} ${request.url.path} · HTTP ${response.statusCode}；未自动重试或回退');
+            '${request.method} ${request.url.path} · HTTP ${response.statusCode}$hint；未自动重试或回退');
       }
       if (nativeEncode) {
         final mime=(response.headers['content-type']??'').split(';').first.trim().toLowerCase();
@@ -290,9 +296,11 @@ class NovelAiAccountApi extends NaiApi {
   }
 
   Future<http.Response> _post(NovelAiCredentialSnapshot snapshot,
-      AppSettings settings, String path, Map<String, dynamic> body) {
+      AppSettings settings, String path, Map<String, dynamic> body,
+      {Map<String, String>? headers}) {
     final request = http.Request('POST', snapshot.imageRoute(path))
       ..headers['Content-Type'] = 'application/json'
+      ..headers.addAll(headers ?? const {})
       ..body = jsonEncode(body);
     return _send(snapshot, settings, request);
   }
@@ -500,10 +508,12 @@ class NovelAiAccountApi extends NaiApi {
         (p['director_reference_images'] as List?)?.cast<String>() ?? [];
     http.Response response;
     if (refs.isEmpty) {
-      response = await _post(snapshot, frozen, '/ai/generate-image', payload);
+      response = await _post(snapshot, frozen, '/ai/generate-image', payload,
+          headers: const {'Accept': 'application/zip, application/octet-stream'});
     } else {
       final request = http.MultipartRequest(
-          'POST', snapshot.imageRoute('/ai/generate-image'));
+          'POST', snapshot.imageRoute('/ai/generate-image'))
+        ..headers['Accept'] = 'application/zip, application/octet-stream';
       p.remove('director_reference_images');
       for (final field in ['image', 'mask']) {
         final value = p[field];
