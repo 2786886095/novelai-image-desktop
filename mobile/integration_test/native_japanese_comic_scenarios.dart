@@ -59,6 +59,8 @@ Future<ComicPromptComposerController> _composer() async {
           as ComicPromptComposerView)
       .controller;
   await _wait(() => c.loaded, 'native draft loaded');
+  // Flush the post-load setState rebuild before callers inspect TextField.enabled.
+  await frame();
   return c;
 }
 
