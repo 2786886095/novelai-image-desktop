@@ -899,6 +899,9 @@ class ComicController extends ChangeNotifier {
       await flush();
       if (savedError != null) throw savedError;
     } catch (e) {
+      if (AppState.isInsufficientBalanceError(e)) {
+        unawaited(app.handleInsufficientBalanceError(e));
+      }
       panel
         ..status = queueCancelled
             ? (panel.candidates.isEmpty

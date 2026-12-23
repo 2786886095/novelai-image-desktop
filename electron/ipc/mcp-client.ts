@@ -19,7 +19,7 @@ import { acquireDesktopWorker } from "./desktop-worker-lifetime";
 import { EventEmitter } from "events";
 import { proxyConfig } from "./proxy";
 
-const CLIENT_INFO = { name: "langbai-novelai-studio", version: "3.4.4" };
+const CLIENT_INFO = { name: "langbai-novelai-studio", version: "3.4.5" };
 const PROTOCOL_VERSION = "2024-11-05";
 
 interface JsonRpcMessage {

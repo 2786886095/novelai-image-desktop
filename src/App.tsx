@@ -1,4 +1,5 @@
 import { naiEnhancePreset, NAI_ENHANCE_PRESETS } from "./nai-enhance";
+import { balanceUiText, safeRelayRechargeUrl } from "./balance-error";
 import {selectPromptSkillTemplate} from './prompt-skill';
 import type {ModePromptTemplates} from './types';
 import {CONVERT_SYSTEM_PROMPTS,SCOPED_REVERSE_SYSTEM_PROMPTS} from './data/prompt-templates';
@@ -3209,6 +3210,32 @@ function FeatureCostCard({
   });
 
   const quote = visibleAnlasQuote(quoteState, quoteKey, account.accountId);
+  const setLatestSingleQuote = useAppStore((s) => s.setLatestSingleQuote);
+
+  useEffect(() => {
+    if (typeof setLatestSingleQuote !== "function") return;
+    if (!quote || !quote.ok || quote.billingContext === "independent-relay") {
+      setLatestSingleQuote(null);
+      return;
+    }
+    if (quote.billingContext === "langbai-points" && typeof quote.perRequestPoints === "number") {
+      setLatestSingleQuote({ feature, amount: quote.perRequestPoints, isRelay: true });
+      return;
+    }
+    if (typeof quote.amount === "number") {
+      setLatestSingleQuote({
+        feature,
+        amount: Math.ceil(quote.amount / Math.max(1, quoteCount)),
+        isRelay: false,
+      });
+      return;
+    }
+    setLatestSingleQuote(null);
+  }, [quote, feature, quoteCount, setLatestSingleQuote]);
+
+  useEffect(() => () => {
+    if (typeof setLatestSingleQuote === "function") setLatestSingleQuote(null);
+  }, [setLatestSingleQuote]);
 
   useEffect(() => {
     let cancelled = false;
@@ -3304,7 +3331,7 @@ function FeatureCostCard({
   if (station) {
     const size = sizeOverride ?? (feature==="i2i" && i2iSizeMode==="adaptive" && workbenchImage ? adaptiveNAIImageSize(workbenchImage.width,workbenchImage.height,params) : params);
     const effective = effectiveNAIEffortParams(params);
-    return <StationPriceCard quote={quote} count={quoteCount} loading={loading} retry={()=>retryPrice(n=>n+1)} language={language}
+    return <StationPriceCard quote={quote} count={quoteCount} loading={loading} retry={()=>retryPrice(n=>n+1)} language={language} balance={balance}
       config={{action:feature==="i2i"?"i2i":"t2i",model:effective.model,width:size.width,height:size.height,steps:effective.steps,refs:preciseCount,vibes:vibeCount}} />;
   }
   const display = anlasBillingDisplay({ quote, language, loading });
@@ -3733,6 +3760,200 @@ function PanelHeadAccountPill() {
 
 function RedesignedGenerationProgress() {
   return useDesktopLayout() === "redesign" ? <GenerationProgressLine /> : null;
+}
+
+function CreateLowBalanceBanner({ openSettings }: { openSettings: () => void }) {
+  const account = useAppStore((state) => state.account);
+  const settings = useAppStore((state) => state.settings);
+  const params = useAppStore((state) => state.params);
+  const alert = useAppStore((state) => state.insufficientBalanceAlert);
+  const latestSingleQuote = useAppStore((state) => state.latestSingleQuote);
+  const refreshAccount = useAppStore((state) => state.refreshAccount);
+  const clearAlert = useAppStore((state) => state.clearInsufficientBalanceAlert);
+  const [refreshing, setRefreshing] = useState(false);
+
+  if (!account.hasToken || settings?.imageProvider === "openai-images") return null;
+
+  const copy = balanceUiText(settings?.language);
+  const relayUrl = alert?.relayRechargeUrl ?? safeRelayRechargeUrl(settings?.apiBaseUrl, settings?.imageBaseUrl);
+  const isRelay = alert ? alert.isRelay : Boolean(settings?.naiPointsAccount || relayUrl);
+  const balance = account.anlasBalance ?? alert?.remainingBalance;
+  const singleQuote =
+    latestSingleQuote && latestSingleQuote.isRelay === isRelay
+      ? latestSingleQuote.amount
+      : undefined;
+  const hasFreeOpus =
+    !isRelay &&
+    account.hasActiveSubscription === true &&
+    (account.tierLevel ?? 0) >= 3 &&
+    (!isNAIV5Model(params.model) ||
+      (account.opusUsage?.isNegative !== true && (account.opusUsage?.percent ?? 100) > 0));
+  const proactiveLow =
+    !alert &&
+    typeof balance === "number" &&
+    (singleQuote !== undefined
+      ? (singleQuote > 0 && balance < singleQuote) || (isRelay && balance <= 0 && singleQuote !== 0)
+      : balance <= 0 && (isRelay || !hasFreeOpus));
+
+  if (!alert && !proactiveLow) return null;
+
+  const required = alert?.requiredPoints ?? singleQuote;
+  const title = alert
+    ? (isRelay ? copy.relayExhaustedTitle : copy.officialExhaustedTitle)
+    : balance !== undefined && balance <= 0
+      ? (isRelay ? copy.relayZeroTitle : copy.officialZeroTitle)
+      : (isRelay ? copy.relayBelowQuoteTitle : copy.officialBelowQuoteTitle);
+  const body = alert
+    ? alert.message
+    : copy.proactiveBody(balance ?? 0, required, isRelay);
+
+  const doRefresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    void refreshAccount({ preserveStatus: Boolean(alert) }).finally(() => setRefreshing(false));
+  };
+
+  return (
+    <div className="low-balance-banner" role="alert" data-testid="create-low-balance-banner">
+      <div className="low-balance-banner-head">
+        <strong>{title}</strong>
+        {alert && (
+          <button
+            type="button"
+            className="low-balance-banner-close"
+            aria-label={copy.dismissLabel}
+            onClick={clearAlert}
+          >
+            <Icon name="close" />
+          </button>
+        )}
+      </div>
+      <p className="low-balance-banner-body">{body}</p>
+      <div className="low-balance-banner-actions">
+        {relayUrl && (
+          <Button
+            variant="primary"
+            className="btn-sm"
+            onClick={() => void window.naiDesktop.openExternal(relayUrl)}
+          >
+            {copy.rechargeShort}
+          </Button>
+        )}
+        <Button variant="secondary" className="btn-sm" onClick={openSettings}>
+          {copy.accountSettings}
+        </Button>
+        <Button variant="ghost" className="btn-sm" disabled={refreshing} onClick={doRefresh}>
+          {refreshing ? copy.refreshing : copy.refreshBalance}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function InsufficientBalanceModal({ openSettings }: { openSettings: () => void }) {
+  const open = useAppStore((state) => state.insufficientBalanceDialogOpen);
+  const alert = useAppStore((state) => state.insufficientBalanceAlert);
+  const account = useAppStore((state) => state.account);
+  const language = useAppStore((state) => state.settings?.language);
+  const dismiss = useAppStore((state) => state.dismissInsufficientBalanceDialog);
+  const refreshAccount = useAppStore((state) => state.refreshAccount);
+  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismiss();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, dismiss]);
+
+  if (!open || !alert) return null;
+  const copy = balanceUiText(language);
+  const unit = alert.isRelay ? copy.relayUnit : copy.officialUnit;
+  const currentBalance = account.anlasBalance ?? alert.remainingBalance;
+  const title = alert.isRelay ? copy.relayExhaustedTitle : copy.officialExhaustedTitle;
+
+  const doRefresh = () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    void refreshAccount({ preserveStatus: true }).finally(() => setRefreshing(false));
+  };
+
+  return (
+    <AppPortal>
+      <div
+        className="modal-backdrop insufficient-balance-backdrop"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) dismiss();
+        }}
+      >
+        <section
+          className="modal insufficient-balance-modal"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="insufficient-balance-title"
+          data-testid="insufficient-balance-modal"
+        >
+          <header>
+            <h2 id="insufficient-balance-title">{title}</h2>
+            <button type="button" aria-label={copy.closeLabel} onClick={dismiss}>
+              <Icon name="close" />
+            </button>
+          </header>
+          <div className="insufficient-balance-body">
+            <p className="insufficient-balance-message">{alert.message}</p>
+            <div className="insufficient-balance-stats">
+              <div>
+                <span>{copy.remainingLabel}</span>
+                <strong data-testid="insufficient-balance-remaining">
+                  {currentBalance !== undefined ? `${currentBalance} ${unit}` : copy.unknown}
+                </strong>
+              </div>
+              {alert.requiredPoints !== undefined && (
+                <div>
+                  <span>{copy.requiredLabel}</span>
+                  <strong>{alert.requiredPoints} {unit}</strong>
+                </div>
+              )}
+            </div>
+          </div>
+          <footer className="insufficient-balance-actions">
+            <Button variant="ghost" disabled={refreshing} onClick={doRefresh}>
+              {refreshing ? copy.refreshing : copy.refreshBalance}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                dismiss();
+                openSettings();
+              }}
+            >
+              {copy.accountSettings}
+            </Button>
+            {alert.relayRechargeUrl && (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  const url = alert.relayRechargeUrl!;
+                  dismiss();
+                  void window.naiDesktop.openExternal(url);
+                }}
+              >
+                {copy.rechargeRelay}
+              </Button>
+            )}
+            <Button variant={alert.relayRechargeUrl ? "secondary" : "primary"} onClick={dismiss}>
+              {copy.gotIt}
+            </Button>
+          </footer>
+        </section>
+      </div>
+    </AppPortal>
+  );
 }
 
 function AccountAndRunButton({
@@ -4972,6 +5193,11 @@ function ClassicLeftPanel({ openSettings }: { openSettings: () => void }) {
           <small>{meta.desc}</small>
         </div>
       </div>
+      {(activeTab === "generate" || activeTab === "inpaint" || activeTab === "postprocess") && (
+        <div className="left-panel-balance-slot">
+          <CreateLowBalanceBanner openSettings={openSettings} />
+        </div>
+      )}
       {activeTab === "generate" && (
         <>
           <div className="generate-mode-switcher">
@@ -5142,6 +5368,11 @@ function LeftPanel({ openSettings }: { openSettings: () => void }) {
         </div>
       )}
       <PanelSectionNav key={`nav:${activeTab}:${generateMode}`} />
+      {(activeTab === "generate" || activeTab === "inpaint" || activeTab === "postprocess") && (
+        <div className="left-panel-balance-slot">
+          <CreateLowBalanceBanner openSettings={openSettings} />
+        </div>
+      )}
       <div key={`stage:${activeTab}:${generateMode}`} className="left-panel-mode-stage">
         {activeTab === "generate" && (
           generateMode === "t2i"
@@ -8541,6 +8772,7 @@ function MainPage() {
         )}
       </footer>
       {showOnboarding && <OnboardingWizard />}
+      <InsufficientBalanceModal openSettings={() => setShowSettings(true)} />
       <DesktopLayoutUpdatePrompt enabled={existingLayoutUser && !showOnboarding && !uiCaptureParams.has("uiCapture")} language={language} />
       <ImageSaveFeedback language={language} />
       {isRedesign && <CommandPalette />}

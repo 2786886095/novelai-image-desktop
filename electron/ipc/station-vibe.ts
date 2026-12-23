@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import axios from 'axios';
+import {detectInsufficientBalance} from '../../src/balance-error';
 import {proxyConfig} from './proxy';
 
 const route='https://nai.langbai.cc/ai/encode-vibe';
@@ -43,6 +44,11 @@ export async function encodeStationVibe(body:Body,token:string,signal?:AbortSign
     if(r){
       const result=binary(r,false);
       if(result){unresolved.delete(id);return result;}
+      const balanceErr=detectInsufficientBalance(r.status,r.data,{isRelay:true});
+      if(balanceErr){
+        unresolved.delete(id);
+        throw Object.assign(new Error(balanceErr.message),{insufficientBalance:balanceErr,relayStatus:r.status,relayNoResend:true});
+      }
       if([400,401,403,413,422].includes(r.status)){unresolved.delete(id);throw failure('请求被拒绝（HTTP '+r.status+'）');}
     }
   }

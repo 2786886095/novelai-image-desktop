@@ -12,6 +12,7 @@ import '../prompts/negative_prompt_library.dart';
 import '../models/automatic_comparison.dart';
 import '../services/ui_fonts.dart';
 import '../services/novelai_image_envelope.dart';
+import '../services/balance_error.dart';
 import '../services/novelai_accounts.dart';
 import '../services/novelai_account_api.dart';
 import '../services/relay_account_import.dart';
@@ -230,6 +231,7 @@ class AppState extends ChangeNotifier {
       generationQuote = null;
       stationPerImage=null;_stationKey=null;
       lastAnlasSpent = null;
+      insufficientBalanceAlert = null;
     } finally { _naiChanging = false; notifyListeners(); }
   }
   Future<void> activateNaiAccount(String? id) async {
@@ -619,6 +621,9 @@ class AppState extends ChangeNotifier {
   String status = runtimeTextFor('zh-CN', 'common.ready');
   String? generationNotice;
   int generationNoticeSequence = 0;
+  InsufficientBalanceAlert? insufficientBalanceAlert;
+  int insufficientBalanceAlertSequence = 0;
+  int _claimedInsufficientBalanceSequence = 0;
 
   void _reportGenerationNotice(String message) {
     final trimmed = message.trim();
@@ -631,6 +636,122 @@ class AppState extends ChangeNotifier {
     if (generationNotice == null) return;
     generationNotice = null;
     notifyListeners();
+  }
+
+  bool claimInsufficientBalanceDialog(int sequence) {
+    if (sequence <= _claimedInsufficientBalanceSequence) return false;
+    _claimedInsufficientBalanceSequence = sequence;
+    return true;
+  }
+
+  void clearInsufficientBalanceAlert() {
+    if (insufficientBalanceAlert == null) return;
+    insufficientBalanceAlert = null;
+    notifyListeners();
+  }
+
+  static bool isInsufficientBalanceError(Object error) =>
+      error is NaiHttpException &&
+      (error.insufficientBalance || error.statusCode == 402);
+
+  int? get _currentSingleRequestQuote {
+    if (stationBilling) return stationPerImage;
+    final quote = generationQuote;
+    if (quote == null || !quote.ok || quote.referenceOnly || quote.amount == null) {
+      return null;
+    }
+    return (quote.amount! / max(1, batchCount)).ceil();
+  }
+
+  /// Known low/zero balance warning for the Create screen (shown prominently
+  /// before submission when balance is known to be 0 or below single quote).
+  ({
+    bool isRelay,
+    int balance,
+    int? required,
+    String? relayRechargeUrl,
+  })? get createPageLowBalanceWarning {
+    if (!account.hasToken || settings.imageProvider == 'openai-images') {
+      return null;
+    }
+    final bal = account.anlasBalance;
+    if (bal == null) return null;
+    final profile = naiAccounts.active?.profile;
+    final isRelay = profile?.relay == true;
+    final singleQuote = _currentSingleRequestQuote;
+    final hasFreeOpus = !isRelay &&
+        account.hasActiveSubscription == true &&
+        (account.tierLevel ?? 0) >= 3 &&
+        (!params.isV5 ||
+            (account.opusUsage?.isNegative != true &&
+                (account.opusUsage?.percent ?? 100) > 0));
+    final isLow = singleQuote != null
+        ? (singleQuote > 0 && bal < singleQuote) ||
+            (isRelay && bal <= 0 && singleQuote != 0)
+        : (bal <= 0 && (isRelay || !hasFreeOpus));
+    if (!isLow) return null;
+    return (
+      isRelay: isRelay,
+      balance: bal,
+      required: singleQuote,
+      relayRechargeUrl: safeRelayRechargeUrl(profile),
+    );
+  }
+
+  InsufficientBalanceAlert _buildInsufficientBalanceAlert(Object error) {
+    final profile = naiAccounts.active?.profile;
+    final detail =
+        error is NaiHttpException ? error.balanceDetail : null;
+    final isRelay = detail?.isRelay ?? (profile?.relay == true);
+    final statusCode = error is NaiHttpException
+        ? error.statusCode
+        : detail?.statusCode;
+    final remaining = account.anlasBalance ?? detail?.remaining;
+    final requiredPoints = detail?.required ?? _currentSingleRequestQuote;
+    final rawMessage = error.toString().replaceFirst('Exception: ', '').trim();
+    final message = detail?.message ??
+        (rawMessage.isNotEmpty
+            ? rawMessage
+            : formatInsufficientBalanceMessage(
+                isRelay: isRelay,
+                remaining: remaining,
+                required: requiredPoints,
+              ));
+    return InsufficientBalanceAlert(
+      isRelay: isRelay,
+      statusCode: statusCode,
+      message: message,
+      remainingBalance: remaining,
+      requiredPoints: requiredPoints,
+      relayRechargeUrl: safeRelayRechargeUrl(profile),
+      accountLabel: profile?.label,
+    );
+  }
+
+  void _emitInsufficientBalanceAlert(Object error) {
+    insufficientBalanceAlert = _buildInsufficientBalanceAlert(error);
+    insufficientBalanceAlertSequence++;
+    _reportGenerationNotice(insufficientBalanceAlert!.message);
+    notifyListeners();
+  }
+
+  Future<void> handleInsufficientBalanceError(
+    Object error, {
+    String? token,
+    bool refreshBalance = true,
+  }) async {
+    if (!isInsufficientBalanceError(error)) return;
+    if (refreshBalance) {
+      try {
+        final effectiveToken = token ?? await storage.getToken();
+        if (effectiveToken != null && effectiveToken.isNotEmpty) {
+          account = await _fetchAccountPreservingLast(effectiveToken);
+        }
+      } catch (_) {
+        // Keep the balance alert even if balance refresh fails.
+      }
+    }
+    _emitInsufficientBalanceAlert(error);
   }
   int batchCount = 1;
   int batchIntervalSeconds = 0;
@@ -1055,6 +1176,10 @@ class AppState extends ChangeNotifier {
     if (token == null || token.isEmpty) return;
     try {
       account = await _fetchAccountPreservingLast(token);
+      if (insufficientBalanceAlert != null && account.anlasBalance != null) {
+        insufficientBalanceAlert = insufficientBalanceAlert!
+            .copyWith(remainingBalance: account.anlasBalance);
+      }
       if (account.stale) {
         status = _rt('status.accountSyncStale');
       }
@@ -1265,6 +1390,10 @@ class AppState extends ChangeNotifier {
     if (token == null) return;
     try {
       account = await _fetchAccountPreservingLast(token);
+      if (insufficientBalanceAlert != null && account.anlasBalance != null) {
+        insufficientBalanceAlert = insufficientBalanceAlert!
+            .copyWith(remainingBalance: account.anlasBalance);
+      }
       if (account.stale) {
         status = _rt('status.accountSyncStale');
       } else {
@@ -2904,6 +3033,7 @@ class AppState extends ChangeNotifier {
     var completed = 0;
     var failed = 0;
     var lastError = '';
+    Object? balanceFailureError;
     int? anlasBefore;
     try {
       account = await _fetchAccountPreservingLast(token);
@@ -3140,6 +3270,7 @@ class AppState extends ChangeNotifier {
           lastError = error.toString().replaceFirst('Exception: ', '');
           final statusCode =
               error is NaiHttpException ? error.statusCode : null;
+          final balanceFailure = isInsufficientBalanceError(error);
           final authFailure = statusCode == 401 ||
               statusCode == 403 ||
               lastError.contains('401') ||
@@ -3147,6 +3278,11 @@ class AppState extends ChangeNotifier {
           if ((error is NaiHttpException && error.routeReview || error is NaiStreamException && error.routeReview) && ((!skipInitial&&initialIndex<initialTotal)||generationQueue.isNotEmpty||queueAdding)) {
             routeHold=true; queuePaused=true;status=lastError;
             _reportGenerationNotice(lastError);
+          } else if (balanceFailure) {
+            balanceFailureError = error;
+            _cancelGenerationRequested = true;
+            generationQueue.clear();
+            skipInitial = true;
           } else if (authFailure) {
             _cancelGenerationRequested = true;
             generationQueue.clear();
@@ -3181,7 +3317,15 @@ class AppState extends ChangeNotifier {
           : null;
       final spentText = _spentText(lastAnlasSpent);
       if (CompletionAudio.shouldPlay(cancelled:_cancelGenerationRequested,completed:completed)) unawaited(CompletionAudio.play(settings.completionSound));
-      if (_cancelGenerationRequested && failed == 0) {
+      if (balanceFailureError != null) {
+        status = completed == 0
+            ? lastError
+            : '已完成 $completed 张，因余额/积分不足已中止剩余任务：$lastError';
+        insufficientBalanceAlert =
+            _buildInsufficientBalanceAlert(balanceFailureError);
+        insufficientBalanceAlertSequence++;
+        _reportGenerationNotice(status);
+      } else if (_cancelGenerationRequested && failed == 0) {
         status = _rf('status.generationCancelled', {'spent': spentText});
       } else if (failed > 0) {
         status = _rf('status.generationFailedSome', {
@@ -3193,6 +3337,7 @@ class AppState extends ChangeNotifier {
         _reportGenerationNotice(status);
       } else {
         generationNotice = null;
+        insufficientBalanceAlert = null;
         status = _rf('status.generationDone', {
           'completed': completed,
           'spent': spentText,
@@ -3200,6 +3345,13 @@ class AppState extends ChangeNotifier {
       }
     } catch (error) {
       status = error.toString().replaceFirst('Exception: ', '');
+      if (isInsufficientBalanceError(error)) {
+        try {
+          account = await _fetchAccountPreservingLast(token);
+        } catch (_) {}
+        insufficientBalanceAlert = _buildInsufficientBalanceAlert(error);
+        insufficientBalanceAlertSequence++;
+      }
       _reportGenerationNotice(status);
     } finally {
       api.releasePinnedVibes();
@@ -3527,6 +3679,7 @@ class AppState extends ChangeNotifier {
       var completed = 0;
       var failed = 0;
       var lastError = '';
+      Object? balanceFailureError;
       var routeHold=false;
       try {
         for (var index = 0;
@@ -3656,9 +3809,13 @@ class AppState extends ChangeNotifier {
             lastError = error.toString().replaceFirst('Exception: ', '');
             final statusCode =
                 error is NaiHttpException ? error.statusCode : null;
+            final balanceFailure = isInsufficientBalanceError(error);
             if ((error is NaiHttpException && error.routeReview || error is NaiStreamException && error.routeReview) && index+1<total) {
               routeHold=true;queuePaused=true;status=lastError;
               _reportGenerationNotice(lastError);
+            } else if (balanceFailure) {
+              balanceFailureError = error;
+              _cancelGenerationRequested = true;
             } else if (statusCode == 400 ||
                 statusCode == 401 ||
                 statusCode == 403 ||
@@ -3676,7 +3833,15 @@ class AppState extends ChangeNotifier {
 
         final spent = await _finishQuotedRun(token, before);
         if (CompletionAudio.shouldPlay(cancelled:_cancelGenerationRequested,completed:completed)) unawaited(CompletionAudio.play(settings.completionSound));
-        if (_cancelGenerationRequested && failed == 0) {
+        if (balanceFailureError != null) {
+          status = completed == 0
+              ? lastError
+              : '已完成 $completed 张，因余额/积分不足已中止剩余任务：$lastError';
+          insufficientBalanceAlert =
+              _buildInsufficientBalanceAlert(balanceFailureError);
+          insufficientBalanceAlertSequence++;
+          _reportGenerationNotice(status);
+        } else if (_cancelGenerationRequested && failed == 0) {
           status = _rf('status.generationCancelled', {'spent': spent});
         } else if (failed > 0) {
           status = _rf('status.generationFailedSome', {
@@ -3688,6 +3853,7 @@ class AppState extends ChangeNotifier {
           _reportGenerationNotice(status);
         } else {
           generationNotice = null;
+          insufficientBalanceAlert = null;
           status = _rf('status.generationDone', {
             'completed': completed,
             'spent': spent,
@@ -5255,10 +5421,24 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       await fn(token);
+      if (insufficientBalanceAlert != null && generationNotice == null) {
+        insufficientBalanceAlert = null;
+      }
     } catch (e) {
       final message = e.toString().replaceFirst('Exception: ', '');
+      final balanceFailure = isInsufficientBalanceError(e);
       final before = _pendingAuthorizedBalance;
-      if (before != null) {
+      if (balanceFailure) {
+        try {
+          account = await _fetchAccountPreservingLast(token);
+        } catch (_) {}
+        final after = account.anlasBalance;
+        lastAnlasSpent =
+            before != null && after != null ? max(0, before - after) : null;
+        status = message;
+        insufficientBalanceAlert = _buildInsufficientBalanceAlert(e);
+        insufficientBalanceAlertSequence++;
+      } else if (before != null) {
         account = await _fetchAccountPreservingLast(token);
         final after = account.anlasBalance;
         lastAnlasSpent = after == null ? null : max(0, before - after);

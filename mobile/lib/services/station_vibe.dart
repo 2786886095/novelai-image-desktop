@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'balance_error.dart';
+import 'nai_api.dart';
 
 const stationEncodeRoute = 'https://nai.langbai.cc/ai/encode-vibe';
 const stationEncodingLimit = 16 * 1024 * 1024;
@@ -82,6 +84,17 @@ class StationVibeEncoder {
       if (r != null) {
         final b = _binary(r, false);
         if (b != null) return finish(b);
+        final balanceErr =
+            parseInsufficientBalance(r.statusCode, r.bodyBytes, isRelay: true);
+        if (balanceErr != null) {
+          _unresolved.remove(id);
+          throw NaiHttpException(
+            r.statusCode,
+            balanceErr.message,
+            insufficientBalance: true,
+            balanceDetail: balanceErr,
+          );
+        }
         if ([400, 401, 403, 413, 422].contains(r.statusCode)) {
           _unresolved.remove(id);
           throw failure('请求被拒绝（HTTP ${r.statusCode}）');

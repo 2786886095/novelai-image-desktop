@@ -85,11 +85,24 @@ Future<http.Response> novelAiBoundedRequest({
         }
         bytes.add(chunk);
       }, onError: (Object error, StackTrace trace) {
+        if (optionalDiagnosticBodies.contains(response.statusCode)) {
+          if (!done.isCompleted) {
+            done.complete(http.Response('', response.statusCode,
+                headers: response.headers));
+          }
+          cancelSubscription();
+          return;
+        }
         fail(StateError('NovelAI response stream failed'), trace);
       }, onDone: () {
         if (!done.isCompleted && !finished) {
           if (statusByteLimits.containsKey(response.statusCode) &&
               response.contentLength != null && response.contentLength != bytes.length) {
+            if (optionalDiagnosticBodies.contains(response.statusCode)) {
+              done.complete(http.Response('', response.statusCode,
+                  headers: response.headers));
+              return;
+            }
             fail(StateError('NovelAI response body incomplete'));
             return;
           }

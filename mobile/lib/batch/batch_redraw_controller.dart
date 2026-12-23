@@ -983,6 +983,9 @@ class BatchRedrawController extends ChangeNotifier implements BatchRestoreEditor
               results = error.items;
               savedError = error;
             } catch (error) {
+              if (AppState.isInsufficientBalanceError(error)) {
+                unawaited(app.handleInsufficientBalanceError(error));
+              }
               item
                 ..status = queueCancelled
                     ? BatchItemStatus.pending

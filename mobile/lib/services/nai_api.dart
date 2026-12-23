@@ -31,6 +31,7 @@ import '../prompts/dsh_image_ai.dart';
 import '../prompts/prompt_mode.dart';
 import '../tags/offline_tag_store.dart';
 import '../tags/multilingual_tag_packs.dart';
+import 'balance_error.dart';
 import 'mcp_tag_client.dart';
 import 'nai_stream.dart';
 import 'prompt_codex_retrieval.dart';
@@ -79,7 +80,15 @@ class NaiHttpException implements Exception {
   final String message;
 
   final bool routeReview;
-  const NaiHttpException(this.statusCode, this.message,{this.routeReview=false});
+  final bool insufficientBalance;
+  final InsufficientBalanceDetail? balanceDetail;
+  const NaiHttpException(
+    this.statusCode,
+    this.message, {
+    this.routeReview = false,
+    this.insufficientBalance = false,
+    this.balanceDetail,
+  });
 
   @override
   String toString() => message;

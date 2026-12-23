@@ -1,3 +1,4 @@
+import {isInsufficientBalanceResult} from '../balance-error';
 import type {ComicImageService,GenerateResult,TagComicGenerateRequest,TagComicProject} from '../types';
 import {MED_PRECISE_MESSAGE,isNAIMediumEffort,supportsNAIPreciseReference} from '../types';
 import type {ComicProjectStore} from './project-store';
@@ -38,6 +39,7 @@ export type ComicQueueDependencies={
  generate:(request:TagComicGenerateRequest)=>Promise<GenerateResult>;
  cancel:(runId:string)=>Promise<unknown>;
  afterSaved?:(request:TagComicGenerateRequest,result:GenerateResult)=>Promise<void>;
+ onInsufficientBalance?:(result:GenerateResult)=>void;
 };
 /** One application-owned queue; subscribing/unsubscribing a page never starts/stops work. */
 export function createComicGenerationQueue(deps:ComicQueueDependencies){
@@ -93,15 +95,21 @@ export function createComicGenerationQueue(deps:ComicQueueDependencies){
     catch(e){result={ok:false,items:[],message:e instanceof Error?e.message:String(e)};}
     finally{inFlight=false;}
     // Backend images are retained in native history even if project persistence fails.
-    const group=commitComicCandidateResult(deps.store,request.projectId,request.panelId,result,cancelled,current=>{
-     if(deps.store.editVersion===approvedVersion)return;
-     const panel=current.panels.find(p=>p.id===request.panelId);
-     // An unrelated waiting-panel edit must not discard an unchanged panel's
-     // result. Compare its effective inputs, not queue-owned routing metadata.
-     const live=panel&&buildTagComicGenerateRequest(current,panel);
-     if(!live||JSON.stringify({...live,historyGroupId:task.request.historyGroupId,imageServiceBinding:task.request.imageServiceBinding})!==JSON.stringify(task.request))
-      throw Error('在途分镜已变化；生成结果请在历史中查看，后续任务未提交');
-    });
+    let group:string|undefined;
+    try{
+     group=commitComicCandidateResult(deps.store,request.projectId,request.panelId,result,cancelled,current=>{
+      if(deps.store.editVersion===approvedVersion)return;
+      const panel=current.panels.find(p=>p.id===request.panelId);
+      // An unrelated waiting-panel edit must not discard an unchanged panel's
+      // result. Compare its effective inputs, not queue-owned routing metadata.
+      const live=panel&&buildTagComicGenerateRequest(current,panel);
+      if(!live||JSON.stringify({...live,historyGroupId:task.request.historyGroupId,imageServiceBinding:task.request.imageServiceBinding})!==JSON.stringify(task.request))
+       throw Error('在途分镜已变化；生成结果请在历史中查看，后续任务未提交');
+     });
+    }catch(err){
+     if(!cancelled&&!result.ok&&isInsufficientBalanceResult(result)){deps.onInsufficientBalance?.(result);}
+     throw err;
+    }
     historyGroupId=group??historyGroupId;
     publish({done:state.done+1,inFlightPanelId:null});
     if(deps.afterSaved&&result.items.length){await deps.afterSaved(request,result);}

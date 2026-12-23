@@ -258,7 +258,7 @@ html body button.shell-icon-btn:disabled { opacity: .45; cursor: default; }
   top: 12px;
   right: 0;
   bottom: 12px;
-  width: 5px;
+  width: 8px;
   border-radius: 999px;
   cursor: col-resize;
   z-index: 4;
@@ -275,6 +275,9 @@ html body button.shell-icon-btn:disabled { opacity: .45; cursor: default; }
   overflow-x: hidden;
   padding: 8px 8px 4px;
   scrollbar-width: thin;
+}
+.shell-rail.is-open > .shell-rail-scroll {
+  margin-right: 8px;
 }
 .shell-rail-group + .shell-rail-group { margin-top: 7px; }
 .shell-rail-group-title {
@@ -1122,24 +1125,41 @@ html body .studio-shell button.prompt-advanced-button {
   flex-direction: column;
   gap: 10px;
   flex: 1 1 auto;
-  min-width: 260px;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+}
+.workbench-dock-shell.is-floating > .workbench-dock {
+  /* Reserve dedicated right gutter for .workbench-dock-resizer so dragging
+     the sub-panel's right scrollbar (e.g. Character Prompts) never collides
+     with horizontal resize handles. */
+  margin-right: 12px;
+}
+.workbench-dock::-webkit-scrollbar { width: 8px; }
+.workbench-dock::-webkit-scrollbar-track { background: transparent; }
+.workbench-dock::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 42%, transparent);
+}
+.workbench-dock::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-muted) 68%, transparent);
 }
 .workbench-dock:empty { display: none; }
 .workbench-dock-slot { display: block; min-width: 0; }
 
 .workbench-dock-resizer {
   position: absolute;
-  top: 8px;
-  bottom: 8px;
+  top: 0;
+  bottom: 0;
   right: 0;
-  width: 10px;
+  width: 12px;
   cursor: col-resize;
   display: grid;
   place-items: center;
+  border-left: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
   z-index: 3;
 }
 .workbench-dock-resizer .ws-resizer-grip {

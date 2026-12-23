@@ -47,9 +47,9 @@ Map<String, dynamic> _parseMultipartRequest(http.Request request) {
 
 class _FakeFailingPreciseApi extends NaiApi {
   int generateCalls = 0;
-  int nextStatusCode = 402;
+  int nextStatusCode = 429;
   String nextErrorMessage =
-      'POST /ai/generate-image · HTTP 402（余额不足；精准参考每张需额外消耗 5 Anlas）；未自动重试或回退';
+      'POST /ai/generate-image · HTTP 429（请求过于频繁或并发受限，请稍后再试）；未自动重试或回退';
 
   @override
   Future<AccountSummary> fetchAccount(String token, AppSettings settings) async =>
@@ -275,7 +275,7 @@ void main() {
         findsNothing,
       );
 
-      // Trigger failing generation (e.g. HTTP 402 after Anlas depleted).
+      // Trigger failing generation (e.g. HTTP 429 rate-limit error).
       await tester.runAsync(() => state.generate());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -286,7 +286,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(SnackBar), findsOneWidget);
-      expect(find.textContaining('HTTP 402'), findsWidgets);
+      expect(find.textContaining('HTTP 429'), findsWidgets);
 
       // Opening the queue sheet in compact mode also exposes the latest status.
       await tester.tap(find.byTooltip('任务队列 · 0'));

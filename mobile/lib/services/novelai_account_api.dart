@@ -10,6 +10,7 @@ import '../images/image_processing.dart';
 import '../inpaint/focused_inpaint.dart';
 import '../images/upscale_plan.dart';
 import '../models/nai_models.dart';
+import 'balance_error.dart';
 import 'generation_scope.dart';
 import 'nai_api.dart';
 import 'nai_stream.dart';
@@ -155,8 +156,10 @@ class NovelAiAccountApi extends NaiApi {
     try {
       return await novelAiBoundedRequest(
         openClient:()=>clientFactory(frozen,req.url), request:req, timeout:timeout,
-        maxResponseBytes:stationEncodingLimit,bodyStatuses:const {200,202},
-        statusByteLimits:const {200:stationEncodingLimit,202:8192},
+        maxResponseBytes:stationEncodingLimit,
+        optionalDiagnosticBodies:const {400,402,403,409},
+        bodyStatuses:const {200,202,400,402,403,409},
+        statusByteLimits:const {200:stationEncodingLimit,202:8192,400:8192,402:8192,403:8192,409:8192},
         onOpened:(client){_checkCancelled();_clients.add(client);detach=GenerationScope.current?.attach(client.close);},
         onClosed:_clients.remove,
       );
@@ -230,12 +233,27 @@ class NovelAiAccountApi extends NaiApi {
         openClient: () => clientFactory(settings, request.url),
         request: request,
         timeout: Duration(seconds: sharedEncode ? 600 : price ? 5 : readOnly ? 8 : 180),
-        optionalDiagnosticBodies:relayGenerate ? const {404}:const {},
-        statusByteLimits:{if(nativeEncode)200:32*1024*1024,if(relayGenerate)404:8192,if(generation)...{429:8192,503:8192}},
+        optionalDiagnosticBodies: readOnly
+            ? const {}
+            : {400, 402, 403, 409, if (relayGenerate) 404},
+        statusByteLimits: {
+          if (nativeEncode) 200: 32 * 1024 * 1024,
+          if (!readOnly) ...{400: 8192, 402: 8192, 403: 8192, 409: 8192},
+          if (relayGenerate) 404: 8192,
+          if (generation) ...{429: 8192, 503: 8192},
+        },
         maxResponseBytes: nativeEncode ? 32 * 1024 * 1024 : price ? 16384 : readOnly ? 256 * 1024 : 128 * 1024 * 1024,
         bodyStatuses: readOnly
             ? const {200}
-            : {for (var status = 200; status < 300; status++) status, if(relayGenerate)404,if(generation)...[429,503]},
+            : {
+                for (var status = 200; status < 300; status++) status,
+                400,
+                402,
+                403,
+                409,
+                if (relayGenerate) 404,
+                if (generation) ...[429, 503],
+              },
         onOpened: (client) {
           _checkCancelled();
           _clients.add(client);
@@ -252,12 +270,26 @@ class NovelAiAccountApi extends NaiApi {
           final refused=StationRejection.parse(response);
           if(refused!=null) throw refused;
         }
+        if (!readOnly) {
+          final balanceError = parseInsufficientBalance(
+            response.statusCode,
+            response.bodyBytes,
+            isRelay: snapshot.profile.relay,
+          );
+          if (balanceError != null) {
+            throw NaiHttpException(
+              response.statusCode,
+              balanceError.message,
+              insufficientBalance: true,
+              balanceDetail: balanceError,
+            );
+          }
+        }
         if(snapshot.profile.relay && !readOnly && response.statusCode==404 && request.url==snapshot.imageRoute('/ai/generate-image')) {
           if(relayModelMissing(response.body))throw const NaiHttpException(404,'中转报告模型不可用，请核对模型权限。');
           throw const NaiHttpException(404,relayGenerationPathHint,routeReview:true);
         }
         final hint = switch (response.statusCode) {
-          402 => '（余额不足；精准参考每张需额外消耗 5 Anlas）',
           429 => '（请求过于频繁或并发受限，请稍后再试）',
           401 || 403 => '（账号认证失败或无权限）',
           _ => '',
@@ -641,6 +673,19 @@ class NovelAiAccountApi extends NaiApi {
         // Explicit pre-execution endpoint unavailability on official route:
         // allow caller to fall back once to /ai/generate-image.
         return null;
+      }
+      final balanceError = parseInsufficientBalance(
+        response.statusCode,
+        errBuf.toBytes(),
+        isRelay: snapshot.profile.relay,
+      );
+      if (balanceError != null) {
+        throw NaiHttpException(
+          response.statusCode,
+          balanceError.message,
+          insufficientBalance: true,
+          balanceDetail: balanceError,
+        );
       }
       throw NaiHttpException(
         response.statusCode,

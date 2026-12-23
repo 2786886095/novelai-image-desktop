@@ -23,6 +23,7 @@ export function getComicGenerationQueue(scope:ComicWorkspaceScope='tag-comic'){
    }return total;
   },
   generate:request=>{balanceBefore=useAppStore.getState().account.anlasBalance;return window.naiDesktop.tagComicGenerateCandidate(request);},cancel:runId=>window.naiDesktop.tagComicCancelGeneration(runId),
+  onInsufficientBalance:result=>useAppStore.getState().reportInsufficientBalance(result),
   async afterSaved(_request,result){
    // Generation output has already been persisted. Refresh failures must not replay a paid request.
    let after:number|undefined;if(result.items.every(item=>item.generationProvider!=='openai-images')){try{after=(await useAppStore.getState().refreshAccount()).anlasBalance;}catch{/* Ancillary account refresh. */}}

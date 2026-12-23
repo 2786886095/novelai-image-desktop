@@ -18,7 +18,7 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Precise reference consecutive-generation fix + visible Android errors**: both desktop and mobile now mint a fresh `cache_secret_key` per precise-reference upload to avoid cache-key collisions across consecutive runs; mobile caches preprocessed reference PNGs, aligns the `/ai/generate-image` `Accept` header, adds clear HTTP 402/429 hints, and surfaces generation failures in Android compact mode via a SnackBar and dismissible banner.
+- **Clear low-balance alerts & queue stop-loss + mobile V5 bar + desktop scrollbar fix**: both desktop and mobile now recognize relay `409 INSUFFICIENT_BALANCE` and official `402` exhaustion across generation/editing/Vibe routes, immediately refresh balance, show a prominent dialog with one-click relay top-up and a persistent low-balance banner, and abort remaining batch/queued jobs; mobile brings the compact V5 free-allowance progress bar back to the main Create screen; desktop separates floating sub-panel scrollbars (such as Character Prompts) from the panel width resizer.
 
 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

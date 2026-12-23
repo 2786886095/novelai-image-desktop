@@ -1,5 +1,6 @@
 import '../ui/tag_pack_selector.dart';
 import '../ui/compact_workbench.dart';
+import '../ui/insufficient_balance_ui.dart';
 import '../ui/managed_dialog.dart';
 import '../images/image_file_access.dart';
 import '../images/coordinated_file_image.dart';
@@ -340,8 +341,10 @@ class GenerateScreen extends StatelessWidget {
     final windowClass = StudioBreakpoints.classify(size);
     final landscapePhone = _isRoomyPhoneLandscape(context);
     final wide = windowClass != StudioWindowClass.phone || landscapePhone;
+    final isRelayAccount = state.naiAccounts.active?.profile.relay == true;
     final showV5Allowance =
-        (state.account.tierLevel == 3 || state.account.opusUsage != null) &&
+        ((!isRelayAccount && state.account.tierLevel == 3) ||
+                state.account.opusUsage != null) &&
             p.model.startsWith('nai-diffusion-5-');
     final title = state.workbenchImage == null
         ? text.titleTextToImage
@@ -362,7 +365,24 @@ class GenerateScreen extends StatelessWidget {
         onAccount: showV5Allowance ? () => _showOpusUsageDialog(context) : state.refreshAnlas,
         accountLabel: accountLabel);
     }
+    scheduleInsufficientBalanceDialogIfNeeded(context, state);
+    final hasBalanceBanner = state.insufficientBalanceAlert != null ||
+        state.createPageLowBalanceWarning != null;
+    final topNotices = <Widget>[
+      if (hasBalanceBanner) ...[
+        CreateInsufficientBalanceBanner(state: state),
+        const SizedBox(height: 12),
+      ],
+      if (showV5Allowance) ...[
+        MobileV5AllowanceBar(
+          state: state,
+          onTap: () => _showOpusUsageDialog(context),
+        ),
+        const SizedBox(height: 12),
+      ],
+    ];
     final controls = <Widget>[
+      if (wide) ...topNotices,
       _TagSearchBox(
         onInsert: (tag, negative) => state.setParam((params) {
           if (negative) {
@@ -553,7 +573,7 @@ class GenerateScreen extends StatelessWidget {
               // Keep the final controls clear of the persistent run bar even
               // when optional parameter cards make the page taller.
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 168),
-              children: [preview, const SizedBox(height: 12), ...controls],
+              children: [...topNotices, preview, const SizedBox(height: 12), ...controls],
             ),
       bottomNavigationBar: landscapePhone ? null : const _RunBar(),
     );
@@ -621,10 +641,13 @@ class _AndroidGenerateLayoutState extends State<_AndroidGenerateLayout> {
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
+    scheduleInsufficientBalanceDialogIfNeeded(context, state);
     final notice = state.generationNotice;
     if (state.generationNoticeSequence != _lastNoticeSequence) {
       _lastNoticeSequence = state.generationNoticeSequence;
-      if (notice != null && notice.isNotEmpty) {
+      final handledByBalanceDialog = state.insufficientBalanceAlert != null &&
+          notice == state.insufficientBalanceAlert!.message;
+      if (notice != null && notice.isNotEmpty && !handledByBalanceDialog) {
         final compact = CompactWorkbenchScope.maybeOf(context) != null ||
             MediaQuery.sizeOf(context).height < 500;
         if (compact) {
@@ -643,6 +666,13 @@ class _AndroidGenerateLayoutState extends State<_AndroidGenerateLayout> {
       }
     }
     final p = state.params;
+    final isRelayAccount = state.naiAccounts.active?.profile.relay == true;
+    final showV5Allowance =
+        ((!isRelayAccount && state.account.tierLevel == 3) ||
+                state.account.opusUsage != null) &&
+            p.model.startsWith('nai-diffusion-5-');
+    final hasBalanceBanner = state.insufficientBalanceAlert != null ||
+        state.createPageLowBalanceWarning != null;
     final language = state.settings.language;
     String t(String key) => androidPromptText(language, key);
     final text = generateScreenTextFor(language);
@@ -784,7 +814,23 @@ class _AndroidGenerateLayoutState extends State<_AndroidGenerateLayout> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: androidPagePadding(context, bottom: 20),
       children: [
-        if (errorBanner != null) ...[errorBanner, const SizedBox(height: 12)],
+        if (hasBalanceBanner) ...[
+          CreateInsufficientBalanceBanner(state: state),
+          const SizedBox(height: 12),
+        ],
+        if (errorBanner != null &&
+            (state.insufficientBalanceAlert == null ||
+                state.generationNotice != state.insufficientBalanceAlert!.message)) ...[
+          errorBanner,
+          const SizedBox(height: 12),
+        ],
+        if (showV5Allowance) ...[
+          MobileV5AllowanceBar(
+            state: state,
+            onTap: () => _showOpusUsageDialog(context),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (includePreview) ...[result, const SizedBox(height: 12)],
         for (var i = 0; i < controls.length; i++) ...[
           controls[i], if (i != controls.length - 1) const SizedBox(height: 12),

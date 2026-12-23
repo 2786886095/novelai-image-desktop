@@ -17,6 +17,7 @@ import {FOCUSED_INPAINT_WORK_MAX_PIXELS} from '../../src/focused-inpaint';
 import {parseNaiAccountSummary} from './nai-account-summary';
 import {validateNaiAccountReadOnly,requireNaiAccountValidation} from './nai-accounts-validation';
 import { isLangbaiRelay, preSubmissionDelay } from "./langbai-relay";
+import { detectInsufficientBalance } from "../../src/balance-error";
 import {encodeStationVibe,stationVibeScope} from './station-vibe';
 import { currentNaiAccount, getNaiAccountSummary } from './nai-accounts-runtime';
 import {preparePromptAssistance,isSparsePromptEditSource,type PromptEditRequest} from "../../src/prompt-assistant.js";
@@ -1277,6 +1278,19 @@ export async function prepareExtras(
           return encodedBase64;
         } catch (error: any) {
           if (signal?.aborted) throw error;
+          const balanceErr =
+            error?.insufficientBalance ??
+            detectInsufficientBalance(error?.response?.status, error?.response?.data, {
+              isRelay: currentNaiAccount()?.method === "relay",
+            });
+          if (balanceErr) {
+            logError("[vibe] encode-vibe insufficient balance", balanceErr.message);
+            throw Object.assign(new Error(balanceErr.message), {
+              insufficientBalance: balanceErr,
+              relayStatus: error?.response?.status ?? balanceErr.statusCode,
+              relayNoResend: true,
+            });
+          }
           const detail = responseErrorText(error) || "未知错误";
           if (sharedGateway && (error?.code === "ECONNABORTED" || error?.code === "ETIMEDOUT" || error?.code === "ECONNRESET" || Number(error?.response?.status) >= 500)) {
             logError("[vibe] encode-vibe failed", detail);
@@ -1861,7 +1875,16 @@ async function stationPrice(request: AnlasQuoteRequest, token: string, accountId
     const count = Math.max(1,Math.trunc(request.batchCount ?? 1));
     const amount = perRequestPoints * count;
     if (!Number.isSafeInteger(amount)) throw Error();
-    return {...context,ok:true,source:"relay-api",amount,perRequestPoints,message:`预计消耗 ${amount} 站内积分`};
+    const balance = request.account?.anlasBalance;
+    return {
+      ...context,
+      ok: true,
+      source: "relay-api",
+      amount,
+      perRequestPoints,
+      ...(typeof balance === "number" ? { balance, insufficient: amount > balance } : {}),
+      message: `预计消耗 ${amount} 站内积分`,
+    };
   } catch { return {...context, ok:false,source:"unavailable",message:"暂未取得报价"}; }
 }
 
@@ -3118,6 +3141,16 @@ async function postGenerateImageStream(
       const body = await readStreamErrorText(error);
       const relay=currentNaiAccount()?.method==='relay'||!isOfficialNaiHost(baseUrl);
       const route=new URL(baseUrl+'/ai/generate-image-stream').pathname;
+      const balanceErr = detectInsufficientBalance(status || undefined, body, { isRelay: relay });
+      if (balanceErr) {
+        throw Object.assign(new Error(balanceErr.message), {
+          insufficientBalance: balanceErr,
+          relayStatus: status || balanceErr.statusCode,
+          relayNoResend: true,
+          response: error?.response,
+          config: error?.config,
+        });
+      }
       if(relay && status===404 && modelMissing(body)){throw Object.assign(new Error('中转报告模型不可用，请核对模型权限。未自动重发。'),{relayNoResend:true,relayStatus:status});}
       const terminal=(hint:string)=>Object.assign(new Error('POST '+route+'：'+hint+'；未自动重发。'),{relayNoResend:true,relayStatus:status,routeReview:status!==404||!modelMissing(body)});
       if(relay && (/^text\/html\b/i.test(String(error?.response?.headers?.['content-type']??'')) ||
@@ -5731,8 +5764,25 @@ export async function upscaleImg(
     return { ok: true, message: `${sizeNote ? "超分结果已保存（未达到预计尺寸）。" : `超分 ${scale === "max" ? "MAX" : `${scale}x`} 完成。`}${resizeNote}${sizeNote}`, item };
   } catch (error: any) {
     if (axios.isCancel(error) || error?.code === "ERR_CANCELED")
-      return { ok: false, message: "超分已取消。" };
-    const status = error?.response?.status;
+      return { ok: false, message: "超分已取消。", failureKind: "cancelled" };
+    const status = error?.response?.status ?? error?.relayStatus;
+    const balanceErr =
+      error?.insufficientBalance ??
+      detectInsufficientBalance(status, error?.response?.data, {
+        isRelay: currentNaiAccount()?.method === "relay",
+      });
+    if (balanceErr) {
+      logError(`超分失败${status ? `（HTTP ${status}）` : ""}`, balanceErr.message);
+      return {
+        ok: false,
+        message: balanceErr.message,
+        failureKind: "balance",
+        statusCode: status ?? balanceErr.statusCode,
+        insufficientBalance: true,
+        ...(balanceErr.remaining !== undefined ? { remainingBalance: balanceErr.remaining } : {}),
+        ...(balanceErr.required !== undefined ? { requiredPoints: balanceErr.required } : {}),
+      };
+    }
     const detail = responseErrorText(error) || "未知错误";
     const hint = /resolution too high/i.test(detail)
       ? "接口拒绝了当前尺寸；请换用较小图片或核对接口尺寸限制。本次不会自动缩小并重发付费请求。"
@@ -5925,6 +5975,24 @@ function handleGenerateError(error: any, prefix: string): GenerateResult {
     const seconds = preSubmissionDelay(status, error.response?.headers?.['retry-after'], error.response?.data);
     if (seconds !== undefined) return {ok:false, items:[], failureKind:'api', statusCode:status,
       retryAfterSeconds:seconds, message:'尚未提交，未扣点。请稍后手动重试。'};
+  }
+  const balanceErr =
+    error?.insufficientBalance ??
+    detectInsufficientBalance(status, error?.response?.data ?? error?.langbaiMessage, {
+      isRelay: selectedRelay,
+    });
+  if (balanceErr) {
+    logError(`${prefix}${status ? `（HTTP ${status}）` : ""}`, balanceErr.message);
+    return {
+      ok: false,
+      message: balanceErr.message,
+      items: [],
+      failureKind: "balance",
+      insufficientBalance: true,
+      ...(balanceErr.remaining !== undefined ? { remainingBalance: balanceErr.remaining } : {}),
+      ...(balanceErr.required !== undefined ? { requiredPoints: balanceErr.required } : {}),
+      statusCode: status ?? balanceErr.statusCode,
+    };
   }
   const plain404=relayRoute==='/ai/generate-image'&&status===404;
   const review404=plain404&&!modelMissing(error?.response?.data);

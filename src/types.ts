@@ -635,7 +635,7 @@ export type ComicPanelStatus =
   "draft" | "converted" | "generating" | "done" | "failed";
 export type ComicDesiredPanelCount = "auto" | number;
 export type GenerateFailureKind =
-  "auth" | "reference" | "validation" | "api" | "cancelled" | "storage";
+  "auth" | "balance" | "reference" | "validation" | "api" | "cancelled" | "storage";
 
 export interface ComicReferenceAsset {
   id: string;
@@ -1087,6 +1087,9 @@ export interface GenerateResult {
   actualSeed?: number;
   failureKind?: GenerateFailureKind;
   statusCode?: number;
+  insufficientBalance?: boolean;
+  remainingBalance?: number;
+  requiredPoints?: number;
   /** Endpoint requires review before another independent queue item is sent. */
   routeReview?: boolean;
   /** Only for verified pre-submission rejections from the first-party relay. */
@@ -1106,6 +1109,11 @@ export interface SingleImageResult {
   ok: boolean;
   message: string;
   item?: HistoryItem;
+  failureKind?: GenerateFailureKind;
+  statusCode?: number;
+  insufficientBalance?: boolean;
+  remainingBalance?: number;
+  requiredPoints?: number;
 }
 
 export interface LoadImageResult {

@@ -1,3 +1,4 @@
+import {isInsufficientBalanceResult} from '../balance-error';
 import type {BatchRedrawProject,BatchRedrawRequest,GenerateResult,ComicImageService} from '../types';
 import {buildBatchRedrawRequest,normalizeBatchRedrawCandidateCount,appendBatchRedrawCandidates,batchRedrawCandidates} from '../batch-redraw-queue';
 import {parseBatchSizeImport} from './size-import';
@@ -20,7 +21,7 @@ export function prepareBatchTasks(input:BatchRedrawProject,tasks:BatchTask[]){
 }
 export type BatchRunState={id:string|null;phase:'idle'|'preparing'|'running'|'stopping'|'completed'|'cancelled'|'failed'|'interrupted';total:number;done:number;images:number;inFlightItemId:string|null;error:string|null};
 const active=(phase:BatchRunState['phase'])=>['preparing','running','stopping'].includes(phase);
-export function createBatchGenerationQueue(deps:{store:BatchProjectStore;storage:Pick<Storage,'getItem'|'setItem'>;prepare:(requests:BatchRedrawRequest[])=>Promise<ComicImageService>;generate:(r:BatchRedrawRequest)=>Promise<GenerateResult>;cancel:(runId:string)=>Promise<unknown>;changed?:(s:BatchRunState)=>void;afterSaved?:()=>Promise<void>}){
+export function createBatchGenerationQueue(deps:{store:BatchProjectStore;storage:Pick<Storage,'getItem'|'setItem'>;prepare:(requests:BatchRedrawRequest[])=>Promise<ComicImageService>;generate:(r:BatchRedrawRequest)=>Promise<GenerateResult>;cancel:(runId:string)=>Promise<unknown>;changed?:(s:BatchRunState)=>void;afterSaved?:()=>Promise<void>;onInsufficientBalance?:(result:GenerateResult)=>void}){
  let state:BatchRunState={id:null,phase:'idle',total:0,done:0,images:0,inFlightItemId:null,error:null},work=Promise.resolve(),cancelled=false,inFlight=false,readError:string|null=null;
  let stopSignal=new AbortController();
  function publish(patch:Partial<BatchRunState>){const next={...state,...patch};deps.storage.setItem(BATCH_RUN_KEY,JSON.stringify(next));state=next;deps.changed?.(state);}
@@ -48,6 +49,7 @@ export function createBatchGenerationQueue(deps:{store:BatchProjectStore;storage
     publish({done:state.done+1,images:state.images+result.items.length,inFlightItemId:null});
     if(result.items.length)await deps.afterSaved?.();
     if(cancelled)break;
+    if(!result.ok&&isInsufficientBalanceResult(result)){deps.onInsufficientBalance?.(result);}
     if(!result.ok||!result.items.length)throw Error(result.message||'没有返回图片');
    }
   }catch(e){if(!cancelled)failure(e);}

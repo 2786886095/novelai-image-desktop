@@ -20520,3 +20520,100 @@ html.motion-reduced .workspace { transition: none; }
 .effort-control { min-width:0; margin:10px 0; }
 .effort-control .quality-preset-segments { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .effort-control .quality-preset-segments button { min-width:0; white-space:nowrap; }
+
+/* Prominent balance / station points exhaustion notice & dialog */
+.left-panel-balance-slot {
+  flex: none;
+  padding: 8px 12px 0;
+}
+.left-panel-balance-slot:empty { display: none; }
+.low-balance-banner {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--danger, #dc2626) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger, #dc2626) 11%, var(--bg-panel));
+  color: var(--text-primary);
+}
+.low-balance-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.low-balance-banner-head strong {
+  color: var(--danger, #dc2626);
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+.low-balance-banner-close {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  display: inline-grid;
+  place-items: center;
+}
+.low-balance-banner-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+.low-balance-banner-body {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.low-balance-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cost-warn-text {
+  color: var(--danger, #dc2626);
+  font-weight: 600;
+}
+.insufficient-balance-modal {
+  width: min(460px, calc(100vw - 32px));
+}
+.insufficient-balance-body {
+  padding: 16px 20px;
+  display: grid;
+  gap: 14px;
+}
+.insufficient-balance-message {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+.insufficient-balance-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--danger, #dc2626) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger, #dc2626) 8%, var(--bg-canvas));
+}
+.insufficient-balance-stats > div {
+  display: grid;
+  gap: 2px;
+}
+.insufficient-balance-stats span {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.insufficient-balance-stats strong {
+  font-size: 15px;
+  color: var(--danger, #dc2626);
+}
+.insufficient-balance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--border);
+}

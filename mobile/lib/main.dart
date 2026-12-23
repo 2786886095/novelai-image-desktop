@@ -1,4 +1,5 @@
 import 'ui/compact_workbench.dart';
+import 'ui/insufficient_balance_ui.dart';
 import 'ui/startup_update_prompt.dart';
 import 'screens/novelai_accounts_screen.dart';
 import 'screens/style_library_screen.dart';
@@ -429,6 +430,14 @@ class _HomeShellState extends State<HomeShell> {
     }
     final currentModelIsV5 =
         context.select<AppState, bool>((s) => s.params.isV5);
+    final balanceAlertSeq =
+        context.select<AppState, int>((s) => s.insufficientBalanceAlertSequence);
+    if (balanceAlertSeq > 0) {
+      scheduleInsufficientBalanceDialogIfNeeded(
+        context,
+        context.read<AppState>(),
+      );
+    }
     if (!bootReadFailed &&
         !handlingIncomingBackup &&
         !needsOnboarding &&

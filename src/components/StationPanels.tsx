@@ -1,17 +1,24 @@
 import {useEffect, useState, type ReactNode} from "react";
 import {useAppStore} from "../store";
-import {desktopUiText, desktopUiFormat} from "../i18n";
+import { balanceUiText } from "../balance-error";
+import { desktopUiText, desktopUiFormat } from "../i18n";
 import type {AnlasQuoteResult} from "../types";
 
-export function StationPriceCard({quote,count,loading,retry,language,config}:{config?:{action:"t2i"|"i2i";model:string;width:number;height:number;steps:number;refs:number;vibes:number};quote:AnlasQuoteResult|null;count:number;loading:boolean;retry:()=>void;language?:string}) {
+export function StationPriceCard({quote,count,loading,retry,language,config,balance}:{config?:{action:"t2i"|"i2i";model:string;width:number;height:number;steps:number;refs:number;vibes:number};quote:AnlasQuoteResult|null;count:number;loading:boolean;retry:()=>void;language?:string;balance?:number}) {
   const priced = quote?.ok && quote.billingContext === "langbai-points" && quote.perRequestPoints !== undefined;
+  const effectiveBalance = typeof balance === "number" ? balance : quote?.balance;
+  const lowBalance = typeof effectiveBalance === "number" && (
+    (priced && quote.perRequestPoints! > 0 && effectiveBalance < quote.perRequestPoints!) ||
+    (effectiveBalance <= 0 && (!priced || quote.perRequestPoints! > 0))
+  );
   const t = (key:string) => desktopUiText(language,key);
   const model = config?.model.replace(/^nai-diffusion-(\d+)(?:-(\d+))?-(full|curated)(-medium)?$/, (_,major,minor,kind,medium) =>
     `V${major}${minor ? "."+minor : ""} ${kind==="full" ? "Full" : "Curated"}${medium ? " · Medium" : ""}`);
-  return <div className="cost-row cost-card station-cost">
+  return <div className={`cost-row cost-card station-cost${lowBalance ? " cost-warn" : ""}`}>
     <div><span>{t("cost.previewTitle")}</span></div>
     <strong className="cost-primary" role="status">{priced ? desktopUiFormat(language,"relay.points",{amount:quote.amount}) : t(loading?"cost.loading":"relay.noPrice")}</strong>
     {priced && count > 1 && <small className="cost-balance">{desktopUiFormat(language,"relay.perImage",{amount:quote.perRequestPoints,count})}</small>}
+    {lowBalance && <small className="cost-balance cost-warn-text" role="alert">{balanceUiText(language).stationLowBalanceHint(effectiveBalance)}</small>}
     {config && <details className="cost-balance station-cost-detail">
       <summary>{t("station.detail")}</summary>
       <dl>

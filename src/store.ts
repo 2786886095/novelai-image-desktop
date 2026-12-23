@@ -1,4 +1,9 @@
 import { naiEnhancePreset } from "./nai-enhance";
+import {
+  formatInsufficientBalanceMessage,
+  isInsufficientBalanceResult,
+  safeRelayRechargeUrl,
+} from "./balance-error";
 import {v5Input} from '../shared/v5-prompt-options';
 import {promptSkillRequestContext,promptSkillStaleText} from './prompt-skill-settings';
 import { normalizeHistoryWidth, readHistoryCollapsed, HISTORY_COLLAPSE_AT } from './workspace-history';
@@ -130,6 +135,22 @@ function compactStoreError(
     serviceLabel: "NovelAI API",
     maxLength: 360,
   });
+}
+
+export interface InsufficientBalanceAlert {
+  id: number;
+  isRelay: boolean;
+  statusCode?: number;
+  message: string;
+  remainingBalance?: number;
+  requiredPoints?: number;
+  relayRechargeUrl?: string;
+}
+
+export interface LatestSingleQuote {
+  feature: string;
+  amount: number;
+  isRelay: boolean;
 }
 
 export interface QueuedGenerationJob {
@@ -296,6 +317,9 @@ interface AppState {
   statusText: string;
   lastError: string;
   toast: string;
+  insufficientBalanceAlert: InsufficientBalanceAlert | null;
+  insufficientBalanceDialogOpen: boolean;
+  latestSingleQuote: LatestSingleQuote | null;
   updateInfo: UpdateInfo | null;
   isPortable: boolean;
   updateProgress: UpdateProgressEvent | null;
@@ -334,7 +358,14 @@ interface AppState {
   setHistoryItemGroup: (id: string, groupId?: string) => Promise<void>;
   refreshHistory: (date?: string, includeMoved?: boolean) => Promise<void>;
   refreshSettings: () => Promise<void>;
-  refreshAccount: () => Promise<AccountSummary>;
+  refreshAccount: (options?: { preserveStatus?: boolean }) => Promise<AccountSummary>;
+  setLatestSingleQuote: (quote: LatestSingleQuote | null) => void;
+  reportInsufficientBalance: (
+    result: Pick<GenerateResult, "message" | "statusCode" | "remainingBalance" | "requiredPoints">,
+    options?: { skipRefresh?: boolean },
+  ) => void;
+  dismissInsufficientBalanceDialog: () => void;
+  clearInsufficientBalanceAlert: () => void;
   loadWorkbenchImage: () => Promise<void>;
   loadWorkbenchFromPath: (
     filePath: string,
@@ -1058,6 +1089,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   statusText: storeText(null, "status.ready"),
   lastError: "",
   toast: "",
+  insufficientBalanceAlert: null,
+  insufficientBalanceDialogOpen: false,
+  latestSingleQuote: null,
   updateInfo: null,
   isPortable: false,
   updateProgress: null,
@@ -1532,14 +1566,93 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
-  async refreshAccount() {
+  async refreshAccount(options) {
     const revision=generationSettlementRevision;
     const account = await window.naiDesktop.hasToken();
     if(revision!==generationSettlementRevision && naiAccountSummaryMatches(account,get().settings?.naiAccountId))return account;
     const settings = get().settings;
     if(!naiAccountSummaryMatches(account,settings?.naiAccountId))return get().account;
-    set({ account, statusText: account.hasToken ? storeText(settings, "status.apiConfigured") : storeText(settings, "status.needApiToken") });
+    set((current) => ({
+      account,
+      ...(options?.preserveStatus
+        ? {}
+        : { statusText: account.hasToken ? storeText(settings, "status.apiConfigured") : storeText(settings, "status.needApiToken") }),
+      ...(current.insufficientBalanceAlert && typeof account.anlasBalance === "number"
+        ? {
+            insufficientBalanceAlert: {
+              ...current.insufficientBalanceAlert,
+              remainingBalance: account.anlasBalance,
+            },
+          }
+        : {}),
+    }));
     return account;
+  },
+
+  setLatestSingleQuote(quote) {
+    set((current) => {
+      const prev = current.latestSingleQuote;
+      if (
+        prev?.feature === quote?.feature &&
+        prev?.amount === quote?.amount &&
+        prev?.isRelay === quote?.isRelay
+      ) {
+        return current;
+      }
+      return { latestSingleQuote: quote };
+    });
+  },
+
+  reportInsufficientBalance(result, options) {
+    const state = get();
+    const settings = state.settings;
+    const relayRechargeUrl = safeRelayRechargeUrl(settings?.apiBaseUrl, settings?.imageBaseUrl);
+    const isRelay = Boolean(settings?.naiPointsAccount || relayRechargeUrl);
+    const remainingBalance =
+      typeof result.remainingBalance === "number"
+        ? result.remainingBalance
+        : state.account.anlasBalance;
+    const requiredPoints =
+      typeof result.requiredPoints === "number"
+        ? result.requiredPoints
+        : state.latestSingleQuote?.amount;
+    const message =
+      result.message?.trim() ||
+      formatInsufficientBalanceMessage({
+        isRelay,
+        remaining: remainingBalance,
+        required: requiredPoints,
+      });
+    const alertId = (state.insufficientBalanceAlert?.id ?? 0) + 1;
+    set({
+      insufficientBalanceAlert: {
+        id: alertId,
+        isRelay,
+        statusCode: result.statusCode,
+        message,
+        remainingBalance,
+        requiredPoints,
+        relayRechargeUrl,
+      },
+      insufficientBalanceDialogOpen: true,
+      lastError: message,
+    });
+    if (!options?.skipRefresh && typeof window !== "undefined" && typeof window.naiDesktop?.hasToken === "function") {
+      void get()
+        .refreshAccount({ preserveStatus: true })
+        .catch(() => undefined);
+    }
+  },
+
+  dismissInsufficientBalanceDialog() {
+    set({ insufficientBalanceDialogOpen: false });
+  },
+
+  clearInsufficientBalanceAlert() {
+    set({
+      insufficientBalanceAlert: null,
+      insufficientBalanceDialogOpen: false,
+    });
   },
 
   async loadWorkbenchImage() {
@@ -2671,6 +2784,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     let completed = 0;
     let failed = 0;
     let lastError = "";
+    let balanceFailureResult: GenerateResult | null = null;
     let initialIndex = 0;
     let routeHold="";
     let skipInitial = false;
@@ -2838,11 +2952,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         lastError = compactStoreError(get().settings, result.message);
         if (result.routeReview && ((!skipInitial && initialIndex<initialTotal)||get().generationQueue.length||get().queueAdding)) {
           routeHold=lastError;set({queuePaused:true,lastError,statusText:lastError});
+        } else if (isInsufficientBalanceResult(result)) {
+          balanceFailureResult = result;
+          skipInitial = true;
+          set((current) => ({
+            generationQueue: [],
+            queueAdding: false,
+            queueVersion: current.queueVersion + 1,
+          }));
         } else if (result.failureKind === "storage" || result.statusCode === 401 || result.statusCode === 403) {
           // The same credentials back every queued request; continuing would
           // only repeat a deterministic authentication failure.
           skipInitial = true;
-          set({ generationQueue: [], queueAdding: false });
+          set((current) => ({
+            generationQueue: [],
+            queueAdding: false,
+            queueVersion: current.queueVersion + 1,
+          }));
         } else if (result.statusCode === 400 || result.statusCode === 422) {
           // Initial batch items share one payload shape. Stop that identical
           // batch after the first validation failure, but leave explicitly
@@ -2868,13 +2994,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       ? storeFormat(settings, "generate.cancelled", { spent: spentText })
       : clearedEmpty
         ? storeText(settings, "toast.queueCleared")
-        : failed > 0 && completed === 0
-          ? imageGenerationFailureMessage(settings, lastError)
-          : failed > 0
-            ? storeFormat(settings, "generate.doneFailed", { done: completed, failed, spent: spentText, error: lastError || storeText(settings, "error.unknown") })
-            : completed > 1
-              ? storeFormat(settings, "generate.batchDone", { done: completed, spent: spentText })
-              : storeFormat(settings, "generate.singleDone", { spent: spentText });
+        : balanceFailureResult
+          ? (completed === 0
+              ? lastError
+              : `已完成 ${completed} 张，因余额/积分不足已中止剩余任务：${lastError}`)
+          : failed > 0 && completed === 0
+            ? imageGenerationFailureMessage(settings, lastError)
+            : failed > 0
+              ? storeFormat(settings, "generate.doneFailed", { done: completed, failed, spent: spentText, error: lastError || storeText(settings, "error.unknown") })
+              : completed > 1
+                ? storeFormat(settings, "generate.batchDone", { done: completed, spent: spentText })
+                : storeFormat(settings, "generate.singleDone", { spent: spentText });
     const finalMsg = finalMessage(storeText(settings, "generate.spentPending"));
     if (!cancelled && completed > 0) void playCompletionSound(settings?.completionSound);
     set({
@@ -2894,7 +3024,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       lastError: cancelled ? "" : failed > 0 ? lastError : "",
       statusText: finalMsg,
       toast: finalMsg,
+      ...(!cancelled && failed === 0 && completed > 0
+        ? { insufficientBalanceAlert: null, insufficientBalanceDialogOpen: false }
+        : {}),
     });
+    if (balanceFailureResult) {
+      get().reportInsufficientBalance(balanceFailureResult, { skipRefresh: true });
+    }
     if (clearedEmpty) return;
     // Do not hold the completed queue UI behind one final network round-trip.
     // The balance label and exact-spend text settle in the background, guarded
@@ -2906,12 +3042,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? storeFormat(get().settings, "generate.spent", { spent })
         : storeText(get().settings, "generate.spentFailed");
       const settledMessage = finalMessage(spentText);
-      set({
+      set((current) => ({
         account: finalAccount,
         lastAnlasSpent: spent,
         statusText: settledMessage,
-        toast: settledMessage,
-      });
+        ...(balanceFailureResult ? {} : { toast: settledMessage }),
+        ...(current.insufficientBalanceAlert && typeof finalAccount.anlasBalance === "number"
+          ? {
+              insufficientBalanceAlert: {
+                ...current.insufficientBalanceAlert,
+                remainingBalance: finalAccount.anlasBalance,
+              },
+            }
+          : {}),
+      }));
     }).catch(() => undefined);
     } finally {
       void window.naiDesktop.releaseVibePins?.({ runId });
@@ -3005,6 +3149,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     let completed = 0;
     let failed = 0;
     let lastError = "";
+    let balanceFailureResult: GenerateResult | null = null;
     let clearedEarly = false;
     for (let index = 0; index < initialTotal; index += 1) {
       if (get().clearQueueRequested) {
@@ -3108,6 +3253,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         lastError = compactStoreError(get().settings, result.message);
         if (result.routeReview && index+1<initialTotal) {
           set({queuePaused:true,lastError,statusText:lastError});
+        } else if (isInsufficientBalanceResult(result)) {
+          balanceFailureResult = result;
+          break;
         } else if (
           result.failureKind === "storage" ||
           result.statusCode === 400 ||
@@ -3135,16 +3283,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     const clearedEmpty = clearedEarly && completed === 0 && failed === 0;
     const finalMessage = (spentText: string) => clearedEmpty
       ? storeText(settings, "toast.queueCleared")
-      : failed > 0
-        ? storeFormat(settings, "i2i.doneFailed", {
-            done: completed,
-            failed,
-            spent: spentText,
-            error: lastError || storeText(settings, "error.unknown"),
-          })
-        : completed > 1
-          ? storeFormat(settings, "i2i.batchDone", { done: completed, spent: spentText })
-          : storeFormat(settings, "i2i.singleDone", { spent: spentText });
+      : balanceFailureResult
+        ? (completed === 0
+            ? lastError
+            : `已完成 ${completed} 张，因余额/积分不足已中止剩余任务：${lastError}`)
+        : failed > 0
+          ? storeFormat(settings, "i2i.doneFailed", {
+              done: completed,
+              failed,
+              spent: spentText,
+              error: lastError || storeText(settings, "error.unknown"),
+            })
+          : completed > 1
+            ? storeFormat(settings, "i2i.batchDone", { done: completed, spent: spentText })
+            : storeFormat(settings, "i2i.singleDone", { spent: spentText });
     const finalMsg = finalMessage(storeText(settings, "generate.spentPending"));
     set({
       isGenerating: false,
@@ -3161,7 +3313,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       lastError: failed > 0 ? lastError : "",
       statusText: finalMsg,
       toast: finalMsg,
+      ...(failed === 0 && completed > 0
+        ? { insufficientBalanceAlert: null, insufficientBalanceDialogOpen: false }
+        : {}),
     });
+    if (balanceFailureResult) {
+      get().reportInsufficientBalance(balanceFailureResult, { skipRefresh: true });
+    }
     if (clearedEmpty) return;
     void window.naiDesktop.hasToken().then((finalAccount) => {
       if (generationSettlementRevision !== settlementRevision || get().isGenerating || !naiAccountSummaryMatches(finalAccount,get().settings?.naiAccountId)) return;
@@ -3170,12 +3328,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? storeFormat(get().settings, "generate.spent", { spent })
         : storeText(get().settings, "generate.spentFailed");
       const settledMessage = finalMessage(spentText);
-      set({
+      set((current) => ({
         account: finalAccount,
         lastAnlasSpent: spent,
         statusText: settledMessage,
-        toast: settledMessage,
-      });
+        ...(balanceFailureResult ? {} : { toast: settledMessage }),
+        ...(current.insufficientBalanceAlert && typeof finalAccount.anlasBalance === "number"
+          ? {
+              insufficientBalanceAlert: {
+                ...current.insufficientBalanceAlert,
+                remainingBalance: finalAccount.anlasBalance,
+              },
+            }
+          : {}),
+      }));
     }).catch(() => undefined);
     } finally {
       void window.naiDesktop.releaseVibePins?.({ runId });
@@ -3307,8 +3473,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         loadWorkbench: state.inpaintSourceMode === "latest",
       });
       finishToolRun(set,get,revision,anlasBefore,result.message);
+      set({ insufficientBalanceAlert: null, insufficientBalanceDialogOpen: false });
     } else {
       finishToolRun(set,get,revision,anlasBefore,result.message,"status.inpaintFailed");
+      if (isInsufficientBalanceResult(result)) {
+        get().reportInsufficientBalance(result, { skipRefresh: true });
+      }
     }
   },
 
@@ -3459,8 +3629,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         comparisonSurface: "postprocess:upscale",
       });
       finishToolRun(set,get,revision,anlasBefore,result.message);
+      set({ insufficientBalanceAlert: null, insufficientBalanceDialogOpen: false });
     } else {
       finishToolRun(set,get,revision,anlasBefore,result.message,"status.upscaleFailed");
+      if (isInsufficientBalanceResult(result)) {
+        get().reportInsufficientBalance(result, { skipRefresh: true });
+      }
     }
   },
 
@@ -3530,8 +3704,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         comparisonSurface: "postprocess:director",
       });
       finishToolRun(set,get,revision,anlasBefore,result.message);
+      set({ insufficientBalanceAlert: null, insufficientBalanceDialogOpen: false });
     } else {
       finishToolRun(set,get,revision,anlasBefore,result.message,"status.postFailed");
+      if (isInsufficientBalanceResult(result)) {
+        get().reportInsufficientBalance(result, { skipRefresh: true });
+      }
     }
   },
 
