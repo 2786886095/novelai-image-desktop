@@ -1,4 +1,5 @@
 import '../images/coordinated_file_image.dart';
+import '../ui/studio_theme.dart';
 import '../ui/zoomable_image.dart';
 import 'dart:convert';
 import 'character_preset_bar.dart' show characterPresetLabels;
@@ -902,7 +903,7 @@ class _PositivePromptPresetSheetState
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     decoration: BoxDecoration(
                       color: colors.primaryContainer,
-                      borderRadius: BorderRadius.circular(999),
+                      borderRadius: BorderRadius.circular(StudioRadii.pill),
                     ),
                     child: Text(
                       '${section.presets.length}',
