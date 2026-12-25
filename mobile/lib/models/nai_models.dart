@@ -25,7 +25,7 @@ class NaiOption {
 }
 
 const appName = 'Langbai NovelAI Studio';
-const appVersion = '3.4.5';
+const appVersion = '3.4.6';
 
 const naiModels = <NaiOption>[
   NaiOption(
@@ -1078,6 +1078,7 @@ class AppSettings {
   List<String> stylePromptPresetGroups;
   List<Map<String,String>> negativePromptPresets;
   List<PositivePromptPreset> positivePromptPresets;
+  List<String> positivePromptPresetGroups;
   String reversePromptSkillVersion;
   String convertPromptSkillVersion;
   String promptAssistantSkillVersion;
@@ -1218,6 +1219,7 @@ class AppSettings {
     List<String>? stylePromptPresetGroups,
     List<Map<String,String>>? negativePromptPresets,
     List<PositivePromptPreset>? positivePromptPresets,
+    List<String>? positivePromptPresetGroups,
     String? reversePromptSkillVersion,
     String? convertPromptSkillVersion,
     String? promptAssistantSkillVersion,
@@ -1297,7 +1299,9 @@ class AppSettings {
         stylePromptPresetGroups = stylePromptPresetGroups ?? ['Default'],
         negativePromptPresets = normalizeNegativePromptPresets(negativePromptPresets),
         positivePromptPresets = mergeLegacyPositivePresets(
-            positivePromptPresets ?? [], characterPromptPresets ?? []) {
+            positivePromptPresets ?? [], characterPromptPresets ?? []),
+        positivePromptPresetGroups =
+            _normalizePositivePresetGroups(positivePromptPresetGroups, positivePromptPresets ?? const []) {
     this.convertSystemPromptPresetId = resolveImageSystemPresetId(this.reverseConvertPromptPresets, convertSystemPromptPresetId, reverseConvertPromptPresetId, 'convert');
     this.reverseSystemPromptPresetId = resolveImageSystemPresetId(this.reverseConvertPromptPresets, reverseSystemPromptPresetId, reverseConvertPromptPresetId, 'reverse');
   }
@@ -1381,6 +1385,7 @@ class AppSettings {
         'negativePromptPresets': negativePromptPresets,
         'positivePromptPresets':
             positivePromptPresets.map((item) => item.toJson()).toList(),
+        'positivePromptPresetGroups': positivePromptPresetGroups,
         'reversePromptSkillVersion': reversePromptSkillVersion,
         'convertPromptSkillVersion': convertPromptSkillVersion,
         'promptAssistantSkillVersion': promptAssistantSkillVersion,
@@ -1555,6 +1560,10 @@ class AppSettings {
                     (item.prompt.trim().isNotEmpty || item.captions.isNotEmpty))
                 .toList() ??
             [],
+        positivePromptPresetGroups: ((j['positivePromptPresetGroups'] as List?) ?? const [])
+            .map((item) => item.toString().replaceAll(RegExp(r'\s+'), ' ').trim())
+            .where((item) => item.isNotEmpty)
+            .toList(),
         reversePromptSkillVersion: _optionalPromptSkillVersion(j['reversePromptSkillVersion']),
         convertPromptSkillVersion: _optionalPromptSkillVersion(j['convertPromptSkillVersion']),
         promptAssistantSkillVersion: _optionalPromptSkillVersion(j['promptAssistantSkillVersion']),
@@ -1784,10 +1793,34 @@ class StylePromptPreset {
       );
 }
 
+List<String> _normalizePositivePresetGroups(
+  List<String>? savedGroups,
+  List<PositivePromptPreset> presets,
+) {
+  final result = <String>[];
+  final seen = <String>{};
+  void add(String raw) {
+    final clean = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (clean.isEmpty) return;
+    final bounded = clean.length > 60 ? clean.substring(0, 60) : clean;
+    final key = bounded.toLowerCase();
+    if (seen.add(key)) result.add(bounded);
+  }
+
+  for (final group in savedGroups ?? const <String>[]) {
+    add(group);
+  }
+  for (final preset in presets) {
+    add(preset.group);
+  }
+  return result;
+}
+
 class PositivePromptPreset {
   List<CharCaptionItem> captions;
   final String id;
   String name;
+  String group;
   String prompt;
   String createdAt;
   List<StylePromptPreviewImage> previewImages;
@@ -1795,6 +1828,7 @@ class PositivePromptPreset {
   PositivePromptPreset({
     required this.id,
     required this.name,
+    this.group = '',
     required this.prompt,
     required this.createdAt,
     List<CharCaptionItem>? captions,
@@ -1806,31 +1840,36 @@ class PositivePromptPreset {
         'captions': captions.map((c) => c.toJson()).toList(),
         'id': id,
         'name': name,
+        if (group.trim().isNotEmpty) 'group': group.trim(),
         'prompt': prompt,
         'createdAt': createdAt,
         'previewImages': previewImages.map((item) => item.toJson()).toList(),
       };
 
-  factory PositivePromptPreset.fromJson(Map<String, dynamic> json) =>
-      PositivePromptPreset(
-        captions: (json['captions'] as List?)
-                ?.whereType<Map>()
-                .map((c) =>
-                    CharCaptionItem.fromJson(Map<String, dynamic>.from(c)))
-                .toList() ??
-            [],
-        id: json['id']?.toString() ?? '',
-        name: json['name']?.toString() ?? '',
-        prompt: json['prompt']?.toString() ?? '',
-        createdAt: json['createdAt']?.toString() ?? '',
-        previewImages: (json['previewImages'] as List?)
-                ?.whereType<Map>()
-                .map((item) => StylePromptPreviewImage.fromJson(
-                    Map<String, dynamic>.from(item)))
-                .take(3)
-                .toList() ??
-            [],
-      );
+  factory PositivePromptPreset.fromJson(Map<String, dynamic> json) {
+    final rawGroup =
+        (json['group']?.toString() ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    return PositivePromptPreset(
+      captions: (json['captions'] as List?)
+              ?.whereType<Map>()
+              .map((c) =>
+                  CharCaptionItem.fromJson(Map<String, dynamic>.from(c)))
+              .toList() ??
+          [],
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      group: rawGroup.length > 60 ? rawGroup.substring(0, 60) : rawGroup,
+      prompt: json['prompt']?.toString() ?? '',
+      createdAt: json['createdAt']?.toString() ?? '',
+      previewImages: (json['previewImages'] as List?)
+              ?.whereType<Map>()
+              .map((item) => StylePromptPreviewImage.fromJson(
+                  Map<String, dynamic>.from(item)))
+              .take(3)
+              .toList() ??
+          [],
+    );
+  }
 }
 
 class StylePromptPreviewImage {

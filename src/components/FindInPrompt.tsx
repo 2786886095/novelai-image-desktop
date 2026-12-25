@@ -62,7 +62,27 @@ export function FindInPrompt({value,language,seed,onClose,editor}:FindProps){
  <button type="button" aria-label={t[3]} title={t[3]} onClick={()=>onClose()}><Icon name="close"/></button></div></div>
  <div ref={box} aria-hidden="true" className="prompt-find-preview">{range?<>{value.slice(0,range[0])}<mark ref={mark}>{value.slice(...range)}</mark>{value.slice(range[1])}</>:value}{'\u200b'}</div></div>;
 }
-export function PromptFindButton({language,onClick}:{language:string;onClick:()=>void}){
+export function PromptFindButton({
+ language,
+ onClick,
+ className,
+ active = false,
+ testId,
+}:{
+ language:string;
+ onClick:()=>void;
+ className?:string;
+ active?:boolean;
+ testId?:string;
+}){
  const label=(labels[language]??labels['en-US'])[0];
- return <button type="button" className="compact-icon-button prompt-find-toggle" title={label} aria-label={label} onClick={onClick}><Icon name="search"/>{shortFind[language]??shortFind["en-US"]}</button>;
+ return <button
+  type="button"
+  className={className??"compact-icon-button prompt-find-toggle"}
+  data-testid={testId}
+  aria-pressed={active||undefined}
+  title={label}
+  aria-label={label}
+  onClick={onClick}
+ ><Icon name="search"/><span>{shortFind[language]??shortFind["en-US"]}</span></button>;
 }

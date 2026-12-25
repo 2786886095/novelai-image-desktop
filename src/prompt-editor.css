@@ -155,11 +155,17 @@ html .prompt-editor .prompt-toolbar-dock[data-open=true] {
 @media(pointer:coarse){html .prompt-editor .prompt-toolbar-dock[data-open=true]{min-height:88px;}}
 .prompt-ac-wrap[data-finding=true] {display:flex;flex-direction:column;}
 .prompt-finder {order:1;min-width:0;}
+@keyframes prompt-find-bar-in {
+  from {opacity:0;transform:translateY(4px);}
+  to {opacity:1;transform:translateY(0);}
+}
 .prompt-find-bar {
   display:flex;align-items:center;gap:6px;flex:none;padding:4px 8px;
   border-top:1px solid var(--border);background:var(--bg-subtle);
   border-radius:var(--radius-md) var(--radius-md) 0 0;
+  animation:prompt-find-bar-in 180ms var(--ease-spring);
 }
+html.motion-reduced .prompt-find-bar {animation:none!important;}
 .prompt-find-field {
   flex:1;min-width:0;display:flex;align-items:center;gap:6px;
   border:1px solid var(--border);border-radius:var(--radius-sm);

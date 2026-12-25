@@ -53,3 +53,35 @@ it('real backup import keeps a paid image completed between snapshot and commit'
  try{await restore([preset()]);expect(fixture.store.history.map((v:any)=>v.id)).toContain('paid-during-restore');expect(fixture.store.settings.liveEdit).toBe('preserved');expect(fixture.store.settings.positivePromptPresets).toHaveLength(1);}
  finally{hook.mockRestore()}
 });
+
+it('exports and restores positivePromptPresetGroups and preset folder assignments idempotently',async()=>{
+ fixture.store.settings.positivePromptPresetGroups=['角色1','空分类'];
+ fixture.store.settings.positivePromptPresets=[
+  {id:'p1',name:'角色1-日常',group:'角色1',prompt:'1girl, casual',createdAt:'2026-12-25T00:00:00Z'},
+  {id:'p2',name:'未分类预设',prompt:'1girl, solo',createdAt:'2026-12-25T00:00:00Z'},
+ ];
+ const out=await exportDataBackup({categories:['promptPresets'],destination:'internal'});
+ expect(out.ok,out.message).toBe(true);
+ const zip=await JSZip.loadAsync(await fs.readFile(out.path!));
+ const payload=JSON.parse(await zip.file('data/prompt-presets.json')!.async('string'));
+ expect(payload.positivePromptPresetGroups).toEqual(['角色1','空分类']);
+ expect(payload.positivePromptPresets[0].group).toBe('角色1');
+ expect(payload.positivePromptPresets[1].group).toBeUndefined();
+
+ // Restore into clean store
+ fixture.store.settings.positivePromptPresetGroups=[];
+ fixture.store.settings.positivePromptPresets=[];
+ const r1=await importDataBackup({path:out.path!,categories:['promptPresets'],confirmConfigurationOverwrite:false});
+ expect(r1.ok,r1.message).toBe(true);
+ expect(fixture.store.settings.positivePromptPresetGroups).toEqual(['角色1','空分类']);
+ expect(fixture.store.settings.positivePromptPresets.map((p:any)=>[p.name,p.group??''])).toEqual([
+  ['角色1-日常','角色1'],
+  ['未分类预设',''],
+ ]);
+
+ // Re-import idempotently (no duplicates)
+ const r2=await importDataBackup({path:out.path!,categories:['promptPresets'],confirmConfigurationOverwrite:false});
+ expect(r2.ok,r2.message).toBe(true);
+ expect(fixture.store.settings.positivePromptPresets).toHaveLength(2);
+ expect(fixture.store.settings.positivePromptPresetGroups).toEqual(['角色1','空分类']);
+});

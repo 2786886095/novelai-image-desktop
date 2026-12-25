@@ -89,6 +89,7 @@ class UnifiedStorage {
     'stylePromptPresets',
     'stylePromptPresetGroups',
     'positivePromptPresets',
+    'positivePromptPresetGroups',
     'negativePromptPresets',
     'characterPromptPresets',
     'promptChunks',

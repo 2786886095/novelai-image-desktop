@@ -41,6 +41,19 @@ typedef _PresetText = ({
   String details,
   String backToPresets,
   String noMatches,
+  String folder,
+  String allFolders,
+  String ungrouped,
+  String newFolder,
+  String folderHint,
+  String renameFolder,
+  String deleteFolder,
+  String deleteFolderConfirm,
+  String folderExists,
+  String folderEmpty,
+  String newInFolder,
+  String expandAll,
+  String collapseAll,
 });
 
 _PresetText _textFor(String language) {
@@ -52,7 +65,7 @@ _PresetText _textFor(String language) {
         subtitle: '套用時直接取代目前正面提示詞；參考圖只供查看，不會參與生成。',
         saveCurrent: '儲存目前內容',
         create: '手動新增',
-        search: '搜尋名稱或提示詞',
+        search: '搜尋名稱、提示詞或分類',
         empty: '尚無正面提示詞預設',
         name: '預設名稱',
         nameHint: '留空時以提示詞開頭命名',
@@ -74,6 +87,19 @@ _PresetText _textFor(String language) {
         details: '詳細資料',
         backToPresets: '返回預設列表',
         noMatches: '沒有符合的預設',
+        folder: '所屬分類',
+        allFolders: '全部',
+        ungrouped: '未分類',
+        newFolder: '新增分類',
+        folderHint: '例如：角色1',
+        renameFolder: '重新命名分類',
+        deleteFolder: '刪除分類',
+        deleteFolderConfirm: '刪除這個分類嗎？分類內的預設不會被刪除，會移回「未分類」。',
+        folderExists: '同名分類已存在。',
+        folderEmpty: '此分類尚無預設',
+        newInFolder: '在此分類新增預設',
+        expandAll: '展開全部',
+        collapseAll: '摺疊全部',
       );
     case 'en-US':
       return (
@@ -106,6 +132,20 @@ _PresetText _textFor(String language) {
         details: 'Details',
         backToPresets: 'Back to presets',
         noMatches: 'No matching presets',
+        folder: 'Folder',
+        allFolders: 'All',
+        ungrouped: 'Ungrouped',
+        newFolder: 'New folder',
+        folderHint: 'e.g. Character 1',
+        renameFolder: 'Rename folder',
+        deleteFolder: 'Delete folder',
+        deleteFolderConfirm:
+            'Delete this folder? Presets inside will be kept under Ungrouped.',
+        folderExists: 'A folder with that name already exists.',
+        folderEmpty: 'No presets in this folder yet',
+        newInFolder: 'New preset in folder',
+        expandAll: 'Expand all',
+        collapseAll: 'Collapse all',
       );
     case 'ja-JP':
       return (
@@ -114,7 +154,7 @@ _PresetText _textFor(String language) {
         subtitle: '適用すると現在の内容を置換します。参照画像は閲覧専用で生成には使われません。',
         saveCurrent: '現在を保存',
         create: '手動で新規作成',
-        search: '名前またはプロンプトを検索',
+        search: '名前・プロンプト・フォルダを検索',
         empty: 'プリセットはまだありません',
         name: 'プリセット名',
         nameHint: '空欄ならプロンプト冒頭から命名',
@@ -136,6 +176,19 @@ _PresetText _textFor(String language) {
         details: '詳細',
         backToPresets: 'プリセット一覧に戻る',
         noMatches: '一致するプリセットがありません',
+        folder: 'フォルダ',
+        allFolders: 'すべて',
+        ungrouped: '未分類',
+        newFolder: 'フォルダ作成',
+        folderHint: '例：キャラ1',
+        renameFolder: 'フォルダ名を変更',
+        deleteFolder: 'フォルダを削除',
+        deleteFolderConfirm: 'このフォルダを削除しますか？中のプリセットは削除されず「未分類」へ移動します。',
+        folderExists: '同名のフォルダが既にあります。',
+        folderEmpty: 'このフォルダにはまだプリセットがありません',
+        newInFolder: 'このフォルダに新規作成',
+        expandAll: 'すべて展開',
+        collapseAll: 'すべて折りたたむ',
       );
     case 'ko-KR':
       return (
@@ -144,7 +197,7 @@ _PresetText _textFor(String language) {
         subtitle: '적용하면 현재 내용을 교체합니다. 참고 이미지는 보기 전용이며 생성에 사용되지 않습니다.',
         saveCurrent: '현재 내용 저장',
         create: '직접 만들기',
-        search: '이름 또는 프롬프트 검색',
+        search: '이름, 프롬프트 또는 폴더 검색',
         empty: '저장된 프리셋이 없습니다',
         name: '프리셋 이름',
         nameHint: '비워 두면 프롬프트 앞부분으로 이름 지정',
@@ -166,6 +219,19 @@ _PresetText _textFor(String language) {
         details: '상세 정보',
         backToPresets: '프리셋 목록으로',
         noMatches: '일치하는 프리셋이 없습니다',
+        folder: '폴더',
+        allFolders: '전체',
+        ungrouped: '미분류',
+        newFolder: '새 폴더',
+        folderHint: '예: 캐릭터 1',
+        renameFolder: '폴더 이름 변경',
+        deleteFolder: '폴더 삭제',
+        deleteFolderConfirm: '이 폴더를 삭제할까요? 안의 프리셋은 삭제되지 않고 ‘미분류’로 이동합니다.',
+        folderExists: '같은 이름의 폴더가 이미 있습니다.',
+        folderEmpty: '이 폴더에 프리셋이 없습니다',
+        newInFolder: '이 폴더에 새로 만들기',
+        expandAll: '모두 펼치기',
+        collapseAll: '모두 접기',
       );
     default:
       return (
@@ -174,7 +240,7 @@ _PresetText _textFor(String language) {
         subtitle: '应用后直接替换当前正面提示词；参考图只用于查看，不会参与生图。',
         saveCurrent: '保存当前',
         create: '手动新建',
-        search: '搜索名称或提示词',
+        search: '搜索名称、提示词或分类',
         empty: '还没有正面提示词预设',
         name: '预设名称',
         nameHint: '留空时以提示词开头命名',
@@ -196,6 +262,19 @@ _PresetText _textFor(String language) {
         details: '详情',
         backToPresets: '返回预设列表',
         noMatches: '没有匹配的预设',
+        folder: '所属分类',
+        allFolders: '全部',
+        ungrouped: '未分类',
+        newFolder: '新建分类',
+        folderHint: '例如：角色1',
+        renameFolder: '重命名分类',
+        deleteFolder: '删除分类',
+        deleteFolderConfirm: '确定删除这个分类吗？分类内的预设不会被删除，将移回「未分类」。',
+        folderExists: '同名分类已存在。',
+        folderEmpty: '此分类暂无预设',
+        newInFolder: '在此分类新建预设',
+        expandAll: '展开全部',
+        collapseAll: '折叠全部',
       );
   }
 }
@@ -306,6 +385,10 @@ class _PositivePromptPresetSheetState
   String? _editingId;
   String _selectedId = '';
   String _activeImageId = '';
+  String _activeGroup = positivePresetFilterAll;
+  String _draftGroup = '';
+  final Map<String, bool> _expandedFolders = {};
+  bool _ungroupedExpanded = true;
   String _message = '';
   bool _busy = false;
   List<CharCaptionItem> _draftCaptions = [];
@@ -322,9 +405,18 @@ class _PositivePromptPresetSheetState
     super.dispose();
   }
 
-  void _startCreate(List<PositivePromptPreset> presets, bool current) {
+  void _startCreate(
+    List<PositivePromptPreset> presets,
+    bool current, {
+    String? targetGroup,
+  }) {
     setState(() {
       _editingId = '';
+      _draftGroup = targetGroup ??
+          (_activeGroup != positivePresetFilterAll &&
+                  _activeGroup != positivePresetFilterUngrouped
+              ? _activeGroup
+              : '');
       _draftCaptions = current
           ? widget.currentCaptions
               .map((c) => CharCaptionItem.fromJson(c.toJson()))
@@ -342,6 +434,7 @@ class _PositivePromptPresetSheetState
   void _startEdit(PositivePromptPreset preset) {
     setState(() {
       _editingId = preset.id;
+      _draftGroup = normalizePositivePromptPresetGroup(preset.group);
       _draftCaptions = preset.captions
           .map((c) => CharCaptionItem.fromJson(c.toJson()))
           .toList();
@@ -350,6 +443,126 @@ class _PositivePromptPresetSheetState
       _prompt.text = preset.prompt;
       _message = '';
     });
+  }
+
+  Future<String?> _promptFolderNameDialog({
+    required _PresetText text,
+    required String title,
+    String initial = '',
+  }) {
+    return showDialog<String>(
+      context: context,
+      builder: (_) => _FolderNameDialog(
+        title: title,
+        hintText: text.folderHint,
+        cancelLabel: text.cancel,
+        saveLabel: text.save,
+        initial: initial,
+      ),
+    );
+  }
+
+  Future<void> _createFolder(AppState state, _PresetText text,
+      {bool assignToDraft = false}) async {
+    final raw = await _promptFolderNameDialog(
+      text: text,
+      title: text.newFolder,
+    );
+    if (raw == null || !mounted) return;
+    final clean = normalizePositivePromptPresetGroup(raw);
+    if (clean.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final created = await state.addPositivePromptPresetGroup(clean);
+      if (!mounted) return;
+      final groups = collectPositivePromptPresetGroups(
+        state.settings.positivePromptPresetGroups,
+        state.settings.positivePromptPresets,
+      );
+      final canonical = groups
+              .where((g) => g.toLowerCase() == clean.toLowerCase())
+              .firstOrNull ??
+          clean;
+      setState(() {
+        _expandedFolders[canonical] = true;
+        if (assignToDraft) _draftGroup = canonical;
+        _message = created ? '' : text.folderExists;
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _renameFolder(
+    AppState state,
+    String oldName,
+    _PresetText text,
+  ) async {
+    final raw = await _promptFolderNameDialog(
+      text: text,
+      title: text.renameFolder,
+      initial: oldName,
+    );
+    if (raw == null || !mounted) return;
+    final clean = normalizePositivePromptPresetGroup(raw);
+    if (clean.isEmpty || clean == oldName) return;
+    setState(() => _busy = true);
+    try {
+      final renamed =
+          await state.renamePositivePromptPresetGroup(oldName, clean);
+      if (!mounted) return;
+      setState(() {
+        if (renamed) {
+          final wasOpen = _expandedFolders.remove(oldName);
+          if (wasOpen != null) _expandedFolders[clean] = wasOpen;
+          if (_activeGroup == oldName) _activeGroup = clean;
+          if (_draftGroup == oldName) _draftGroup = clean;
+          _message = '';
+        } else {
+          _message = text.folderExists;
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteFolder(
+    AppState state,
+    String folderName,
+    _PresetText text,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(text.deleteFolder),
+        content: Text(text.deleteFolderConfirm),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(text.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(text.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await state.removePositivePromptPresetGroup(folderName);
+      if (!mounted) return;
+      setState(() {
+        _expandedFolders.remove(folderName);
+        if (_activeGroup == folderName) _activeGroup = positivePresetFilterAll;
+        if (_draftGroup == folderName) _draftGroup = '';
+        _message = '';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _save(AppState state, _PresetText text) async {
@@ -383,10 +596,12 @@ class _PositivePromptPresetSheetState
         id: (_editingId ?? '').isEmpty ? null : _editingId,
         name: requested,
         prompt: _draftText,
+        group: _draftGroup,
         captions: _draftCaptions,
       );
       if (!mounted) return;
       setState(() {
+        if (saved.group.isNotEmpty) _expandedFolders[saved.group] = true;
         _selectedId = saved.id;
         _editingId = null;
         _message = '';
@@ -547,52 +762,35 @@ class _PositivePromptPresetSheetState
     setState(() => _message = '');
   }
 
-  Widget _presetList(
-    List<PositivePromptPreset> presets,
+  Widget _presetTile(
+    PositivePromptPreset preset,
     PositivePromptPreset? selected,
-    _PresetText text,
-  ) {
-    if (presets.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child:
-              Text(_search.text.trim().isEmpty ? text.empty : text.noMatches),
-        ),
-      );
-    }
+    _PresetText text, {
+    bool nested = false,
+  }) {
     final colors = Theme.of(context).colorScheme;
-    return Scrollbar(
-      controller: _listScroll,
-      child: ListView.separated(
-        key: const ValueKey('positive-preset-list'),
-        controller: _listScroll,
-        primary: false,
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        itemCount: presets.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 4),
-        itemBuilder: (context, index) {
-          final preset = presets[index];
-          final active = preset.id == selected?.id;
-          return Material(
-            color: active ? colors.primaryContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-            clipBehavior: Clip.antiAlias,
-            child: ListTile(
-              key: ValueKey('positive-preset-row-${preset.id}'),
-              selected: active,
-              selectedColor: colors.onPrimaryContainer,
-              minVerticalPadding: 8,
-              leading: Icon(
-                  active ? Icons.check_circle : Icons.bookmark_outline,
-                  size: 21),
-              title: Text(
-                preset.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              trailing: widget.applySingleOnTap ? IconButton(
+    final active = preset.id == selected?.id;
+    return Material(
+      color: active ? colors.primaryContainer : Colors.transparent,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        key: ValueKey('positive-preset-row-${preset.id}'),
+        selected: active,
+        selectedColor: colors.onPrimaryContainer,
+        contentPadding: EdgeInsets.only(left: nested ? 24 : 16, right: 12),
+        minVerticalPadding: 8,
+        leading: Icon(
+            active ? Icons.check_circle : Icons.bookmark_outline,
+            size: 21),
+        title: Text(
+          preset.name,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        trailing: widget.applySingleOnTap
+            ? IconButton(
                 tooltip: text.details,
                 icon: const Icon(Icons.info_outline),
                 onPressed: () {
@@ -604,20 +802,320 @@ class _PositivePromptPresetSheetState
                   });
                   _openDetails();
                 },
-              ) : null,
-              onTap: () {
-                FocusScope.of(context).unfocus();
-                if (_applySinglePositive(preset)) return;
-                setState(() {
-                  _selectedId = preset.id;
-                  _activeImageId = preset.previewImages.firstOrNull?.id ?? '';
-                  _message = '';
-                });
-                if (widget.applySingleOnTap) _openDetails();
-              },
-            ),
-          );
+              )
+            : null,
+        onTap: () {
+          FocusScope.of(context).unfocus();
+          if (_applySinglePositive(preset)) return;
+          setState(() {
+            _selectedId = preset.id;
+            _activeImageId = preset.previewImages.firstOrNull?.id ?? '';
+            _message = '';
+          });
+          if (widget.applySingleOnTap) _openDetails();
         },
+      ),
+    );
+  }
+
+  Widget _folderCard(
+    AppState state,
+    PositivePromptPresetFolderSection section,
+    PositivePromptPreset? selected,
+    _PresetText text, {
+    required bool forceExpanded,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final expanded = forceExpanded || (_expandedFolders[section.name] ?? false);
+    final cover = section.previewImages.firstOrNull;
+    return Card.outlined(
+      key: ValueKey('positive-preset-folder-${section.name}'),
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: ValueKey('positive-preset-folder-toggle-${section.name}'),
+            onTap: () => setState(() {
+              _expandedFolders[section.name] = !expanded;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 4, 8),
+              child: Row(
+                children: [
+                  AnimatedRotation(
+                    turns: expanded ? 0.25 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      Icons.chevron_right,
+                      size: 20,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: colors.outlineVariant),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: cover != null
+                        ? imageFile(
+                            File(cover.filePath),
+                            fit: BoxFit.cover,
+                            cacheWidth: 96,
+                            filterQuality: FilterQuality.low,
+                            errorBuilder: (_, __, ___) => Icon(
+                              expanded
+                                  ? Icons.folder_open_outlined
+                                  : Icons.folder_outlined,
+                              size: 18,
+                            ),
+                          )
+                        : Icon(
+                            expanded
+                                ? Icons.folder_open_outlined
+                                : Icons.folder_outlined,
+                            size: 18,
+                            color: colors.primary,
+                          ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      section.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${section.presets.length}',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: colors.onPrimaryContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: text.folder,
+                    icon: const Icon(Icons.more_vert, size: 18),
+                    onSelected: (action) {
+                      if (action == 'add') {
+                        _startCreate(
+                          state.settings.positivePromptPresets,
+                          widget.currentPrompt.trim().isNotEmpty ||
+                              widget.currentCaptions.isNotEmpty,
+                          targetGroup: section.name,
+                        );
+                      } else if (action == 'rename') {
+                        _renameFolder(state, section.name, text);
+                      } else if (action == 'delete') {
+                        _deleteFolder(state, section.name, text);
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(value: 'add', child: Text(text.newInFolder)),
+                      PopupMenuItem(
+                          value: 'rename', child: Text(text.renameFolder)),
+                      PopupMenuItem(
+                          value: 'delete', child: Text(text.deleteFolder)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 210),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: expanded
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Divider(height: 1),
+                      if (section.presets.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  text.folderEmpty,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
+                              TextButton.icon(
+                                onPressed: () => _startCreate(
+                                  state.settings.positivePromptPresets,
+                                  widget.currentPrompt.trim().isNotEmpty ||
+                                      widget.currentCaptions.isNotEmpty,
+                                  targetGroup: section.name,
+                                ),
+                                icon: const Icon(Icons.add, size: 16),
+                                label: Text(text.newInFolder),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+                          child: Column(
+                            children: [
+                              for (final preset in section.presets)
+                                _presetTile(preset, selected, text,
+                                    nested: true),
+                            ],
+                          ),
+                        ),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _presetList(
+    AppState state,
+    GroupedPositivePromptPresets grouped,
+    PositivePromptPreset? selected,
+    _PresetText text,
+  ) {
+    final hasQuery = _search.text.trim().isNotEmpty;
+    if (grouped.sections.isEmpty && grouped.ungrouped.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Text(hasQuery ? text.noMatches : text.empty),
+        ),
+      );
+    }
+    if (grouped.sections.isEmpty) {
+      return Scrollbar(
+        controller: _listScroll,
+        child: ListView.separated(
+          key: const ValueKey('positive-preset-list'),
+          controller: _listScroll,
+          primary: false,
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          itemCount: grouped.ungrouped.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 4),
+          itemBuilder: (context, index) =>
+              _presetTile(grouped.ungrouped[index], selected, text),
+        ),
+      );
+    }
+    final colors = Theme.of(context).colorScheme;
+    final showUngroupedOpen = hasQuery || _ungroupedExpanded;
+    return Scrollbar(
+      controller: _listScroll,
+      child: ListView(
+        key: const ValueKey('positive-preset-list'),
+        controller: _listScroll,
+        primary: false,
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+        children: [
+          for (final section in grouped.sections)
+            _folderCard(
+              state,
+              section,
+              selected,
+              text,
+              forceExpanded: hasQuery || _activeGroup == section.name,
+            ),
+          if (grouped.ungrouped.isNotEmpty)
+            Card.outlined(
+              key: const ValueKey('positive-preset-folder-ungrouped'),
+              margin: const EdgeInsets.only(bottom: 8),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  InkWell(
+                    onTap: () => setState(
+                        () => _ungroupedExpanded = !_ungroupedExpanded),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
+                      child: Row(
+                        children: [
+                          AnimatedRotation(
+                            turns: showUngroupedOpen ? 0.25 : 0,
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOutCubic,
+                            child: Icon(
+                              Icons.chevron_right,
+                              size: 20,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Icon(Icons.bookmarks_outlined,
+                              size: 18, color: colors.onSurfaceVariant),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              text.ungrouped,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          Text(
+                            '${grouped.ungrouped.length}',
+                            style: Theme.of(context).textTheme.labelSmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 210),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: showUngroupedOpen
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Divider(height: 1),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+                                child: Column(
+                                  children: [
+                                    for (final preset in grouped.ungrouped)
+                                      _presetTile(preset, selected, text,
+                                          nested: true),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -783,6 +1281,17 @@ class _PositivePromptPresetSheetState
     if (selected == null) {
       return Center(child: Text(text.empty));
     }
+    final groups = collectPositivePromptPresetGroups(
+      state.settings.positivePromptPresetGroups,
+      state.settings.positivePromptPresets,
+    );
+    final currentGroup = normalizePositivePromptPresetGroup(selected.group);
+    final canonicalGroup = currentGroup.isEmpty
+        ? ''
+        : (groups
+                .where((g) => g.toLowerCase() == currentGroup.toLowerCase())
+                .firstOrNull ??
+            '');
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
       children: [
@@ -804,6 +1313,47 @@ class _PositivePromptPresetSheetState
             ),
           ],
         ),
+        if (groups.isNotEmpty || currentGroup.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              const Icon(Icons.folder_outlined, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  key: ValueKey('positive-preset-detail-folder-${selected.id}'),
+                  value: canonicalGroup,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: text.folder,
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 8),
+                  ),
+                  items: [
+                    DropdownMenuItem(value: '', child: Text(text.ungrouped)),
+                    for (final g in groups)
+                      DropdownMenuItem(
+                        value: g,
+                        child: Text(g, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (value) {
+                          if (value == null) return;
+                          state.movePositivePromptPreset(selected.id, value);
+                          if (value.isNotEmpty) {
+                            setState(() => _expandedFolders[value] = true);
+                          }
+                        },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+        ],
         Card.outlined(
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -897,7 +1447,7 @@ class _PositivePromptPresetSheetState
 
   Widget _phonePresets(
     AppState state,
-    List<PositivePromptPreset> presets,
+    GroupedPositivePromptPresets grouped,
     PositivePromptPreset? selected,
     _PresetText text,
     bool keyboardOpen,
@@ -911,7 +1461,7 @@ class _PositivePromptPresetSheetState
             index: details ? 1 : 0,
             sizing: StackFit.expand,
             children: [
-              _presetList(presets, selected, text),
+              _presetList(state, grouped, selected, text),
               if (details)
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -973,6 +1523,16 @@ class _PositivePromptPresetSheetState
     PositivePromptPreset? selected,
     _PresetText text,
   ) {
+    final groups = collectPositivePromptPresetGroups(
+      state.settings.positivePromptPresetGroups,
+      state.settings.positivePromptPresets,
+    );
+    final selectedGroup = _draftGroup.isEmpty
+        ? ''
+        : (groups
+                .where((g) => g.toLowerCase() == _draftGroup.toLowerCase())
+                .firstOrNull ??
+            '');
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
@@ -983,6 +1543,42 @@ class _PositivePromptPresetSheetState
             hintText: text.nameHint,
             border: const OutlineInputBorder(),
           ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                key: const ValueKey('positive-preset-editor-folder'),
+                value: selectedGroup,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: text.folder,
+                  prefixIcon: const Icon(Icons.folder_outlined),
+                  border: const OutlineInputBorder(),
+                ),
+                items: [
+                  DropdownMenuItem(value: '', child: Text(text.ungrouped)),
+                  for (final g in groups)
+                    DropdownMenuItem(
+                      value: g,
+                      child: Text(g, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() => _draftGroup = value ?? ''),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.outlined(
+              tooltip: text.newFolder,
+              onPressed: _busy
+                  ? null
+                  : () => _createFolder(state, text, assignToDraft: true),
+              icon: const Icon(Icons.create_new_folder_outlined),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         if (_draftCaptions.isNotEmpty)
@@ -1050,15 +1646,22 @@ class _PositivePromptPresetSheetState
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final text = _textFor(state.settings.language);
-    final query = _search.text.trim().toLowerCase();
-    final presets = state.settings.positivePromptPresets
-        .where((preset) =>
-            query.isEmpty ||
-            preset.name.toLowerCase().contains(query) ||
-            preset.prompt.toLowerCase().contains(query) ||
-            preset.captions.any((c) => [c.name, c.prompt, c.negativePrompt]
-                .any((value) => value.toLowerCase().contains(query))))
-        .toList();
+    final allGroups = collectPositivePromptPresetGroups(
+      state.settings.positivePromptPresetGroups,
+      state.settings.positivePromptPresets,
+    );
+    if (_activeGroup != positivePresetFilterAll &&
+        _activeGroup != positivePresetFilterUngrouped &&
+        !allGroups.contains(_activeGroup)) {
+      _activeGroup = positivePresetFilterAll;
+    }
+    final grouped = groupPositivePromptPresets(
+      state.settings.positivePromptPresets,
+      state.settings.positivePromptPresetGroups,
+      query: _search.text,
+      activeGroup: _activeGroup,
+    );
+    final presets = grouped.visiblePresets;
     if (_selectedId.isEmpty &&
         state.settings.positivePromptPresets.isNotEmpty) {
       _selectedId = state.settings.positivePromptPresets.first.id;
@@ -1071,6 +1674,9 @@ class _PositivePromptPresetSheetState
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final compactDetails =
         _showDetails && MediaQuery.sizeOf(context).width < 760;
+    final hasQuery = _search.text.trim().isNotEmpty;
+    final allExpanded = grouped.sections.isNotEmpty &&
+        grouped.sections.every((s) => _expandedFolders[s.name] ?? false);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1140,6 +1746,14 @@ class _PositivePromptPresetSheetState
                 if (!keyboardOpen)
                   Row(
                     children: [
+                      IconButton.outlined(
+                        key: const ValueKey('positive-preset-new-folder'),
+                        tooltip: text.newFolder,
+                        onPressed:
+                            _busy ? null : () => _createFolder(state, text),
+                        icon: const Icon(Icons.create_new_folder_outlined),
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: () => _startCreate(
@@ -1164,6 +1778,73 @@ class _PositivePromptPresetSheetState
                       ),
                     ],
                   ),
+                if (!keyboardOpen && grouped.groups.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 36,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(
+                                '${text.allFolders} (${state.settings.positivePromptPresets.length})'),
+                            selected: _activeGroup == positivePresetFilterAll,
+                            onSelected: (_) => setState(
+                                () => _activeGroup = positivePresetFilterAll),
+                          ),
+                        ),
+                        for (final g in grouped.groups)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              avatar: const Icon(Icons.folder_outlined,
+                                  size: 16),
+                              label: Text(g),
+                              selected: _activeGroup == g,
+                              onSelected: (_) => setState(() {
+                                if (_activeGroup == g) {
+                                  _activeGroup = positivePresetFilterAll;
+                                } else {
+                                  _activeGroup = g;
+                                  _expandedFolders[g] = true;
+                                }
+                              }),
+                            ),
+                          ),
+                        if (grouped.ungroupedTotal > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(
+                                  '${text.ungrouped} (${grouped.ungroupedTotal})'),
+                              selected:
+                                  _activeGroup == positivePresetFilterUngrouped,
+                              onSelected: (_) => setState(() => _activeGroup =
+                                  _activeGroup == positivePresetFilterUngrouped
+                                      ? positivePresetFilterAll
+                                      : positivePresetFilterUngrouped),
+                            ),
+                          ),
+                        if (_activeGroup == positivePresetFilterAll &&
+                            grouped.sections.isNotEmpty &&
+                            !hasQuery)
+                          ActionChip(
+                            label: Text(allExpanded
+                                ? text.collapseAll
+                                : text.expandAll),
+                            onPressed: () => setState(() {
+                              final next = !allExpanded;
+                              for (final s in grouped.sections) {
+                                _expandedFolders[s.name] = next;
+                              }
+                            }),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1178,7 +1859,8 @@ class _PositivePromptPresetSheetState
                         children: [
                           SizedBox(
                             width: 310,
-                            child: _presetList(presets, visibleSelection, text),
+                            child: _presetList(
+                                state, grouped, visibleSelection, text),
                           ),
                           const VerticalDivider(width: 1),
                           Expanded(
@@ -1188,13 +1870,76 @@ class _PositivePromptPresetSheetState
                     }
                     return _phonePresets(
                       state,
-                      presets,
+                      grouped,
                       visibleSelection,
                       text,
                       keyboardOpen,
                     );
                   },
                 ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FolderNameDialog extends StatefulWidget {
+  const _FolderNameDialog({
+    required this.title,
+    required this.hintText,
+    required this.cancelLabel,
+    required this.saveLabel,
+    this.initial = '',
+  });
+
+  final String title;
+  final String hintText;
+  final String cancelLabel;
+  final String saveLabel;
+  final String initial;
+
+  @override
+  State<_FolderNameDialog> createState() => _FolderNameDialogState();
+}
+
+class _FolderNameDialogState extends State<_FolderNameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initial);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        key: const ValueKey('positive-preset-folder-name-input'),
+        controller: _controller,
+        autofocus: true,
+        decoration: InputDecoration(
+          hintText: widget.hintText,
+          border: const OutlineInputBorder(),
+        ),
+        onSubmitted: (value) => Navigator.pop(context, value.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(widget.cancelLabel),
+        ),
+        FilledButton(
+          key: const ValueKey('positive-preset-folder-name-confirm'),
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: Text(widget.saveLabel),
         ),
       ],
     );

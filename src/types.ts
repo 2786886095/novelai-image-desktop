@@ -1339,6 +1339,8 @@ export interface PositivePromptPreset {
   captions?: CharCaptionItem[];
   id: string;
   name: string;
+  /** Optional folder/collection name (e.g. a character name) used to stack and group presets. */
+  group?: string;
   prompt: string;
   createdAt: string;
   previewImages?: StylePromptPreviewImage[];
@@ -1744,6 +1746,8 @@ export interface AppSettings {
   // artist-string tools. Optional images are view-only notes (maximum three).
   negativePromptPresets: import("./negative-prompt-library").NegativePromptPreset[];
   positivePromptPresets: PositivePromptPreset[];
+  // Stored separately so empty user-created positive-preset folders survive restarts.
+  positivePromptPresetGroups?: string[];
   // Small reusable phrases inserted into any positive/character prompt. These
   // are intentionally stored separately from whole-prompt presets.
   promptChunks: PromptChunk[];

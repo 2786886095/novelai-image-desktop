@@ -53,7 +53,7 @@ export function workbenchResourceTools(window:()=>BrowserWindow|null|undefined){
  const tool=(name:string,description:string,inputSchema:J,readOnlyHint:boolean,run:(a:J,signal?:AbortSignal)=>Promise<unknown>,destructiveHint=false)=>({name,title:name,description,inputSchema,annotations:{readOnlyHint,destructiveHint,openWorldHint:false},run});
  return [
   tool('browse_prompt_library','Page or search positive, negative, style or reusable snippet entries. No writes or image bytes.',shape({kind,query:str(160),...page},['kind']),true,async a=>{
-   const q=String(a.query??'').toLowerCase();return slice(library(a.kind).filter(r=>(r.name+'\n'+txt(r)).toLowerCase().includes(q)).map(r=>({id:r.id,name:r.name,text:txt(r),...('group' in r?{group:r.group,rating:r.rating??0}:{}),...('captions' in r?{characters:r.captions?.length??0}:{})})),a);
+   const q=String(a.query??'').toLowerCase();return slice(library(a.kind).filter(r=>(r.name+'\n'+txt(r)).toLowerCase().includes(q)).map(r=>({id:r.id,name:r.name,text:txt(r),...(a.kind==='style'&&'group' in r?{group:r.group,rating:'rating' in r?r.rating??0:0}:'group' in r&&r.group?{group:r.group}:{}),...('captions' in r?{characters:r.captions?.length??0}:{})})),a);
   }),
   tool('edit_prompt_library','Batch create (without id) or edit (by id). Preserve character settings and preview images. Preview first; commit with revision.',shape({kind,items:array(shape({id,name,text:body,rating:{type:'integer',minimum:0,maximum:5}},[])),revision},['kind','items']),false,async a=>{
    const rows=library(a.kind),edits=a.items as {id?:string;name?:string;text?:string;rating?:number}[],byId=new Map(rows.map(r=>[r.id,r]));unique(edits.flatMap(e=>e.id?[e.id]:[]));

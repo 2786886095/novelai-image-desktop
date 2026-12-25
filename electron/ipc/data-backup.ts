@@ -128,6 +128,7 @@ const PRESET_SETTING_KEYS: Array<keyof AppSettings> = [
   "stylePromptPresets",
   "stylePromptPresetGroups",
   "positivePromptPresets",
+  "positivePromptPresetGroups",
   "negativePromptPresets",
   "promptChunks",
 ];
@@ -710,6 +711,7 @@ async function buildArchive(
       promptTemplates: data.settings.promptTemplates ?? [],
       stylePromptPresetGroups: data.settings.stylePromptPresetGroups ?? [],
       stylePromptPresets: styles,
+      positivePromptPresetGroups: data.settings.positivePromptPresetGroups ?? [],
       positivePromptPresets: positivePrompts,
       negativePromptPresets: negativePrompts,
       promptChunks: data.settings.promptChunks ?? [],
@@ -1378,6 +1380,7 @@ async function restorePromptPresets(
     promptTemplates?: AppSettings["promptTemplates"];
     stylePromptPresetGroups?: string[];
     stylePromptPresets?: PortableStylePreset[];
+    positivePromptPresetGroups?: string[];
     positivePromptPresets?: PortablePositivePromptPreset[];
     negativePromptPresets?: NegativePromptPreset[];
     promptChunks?: PromptChunk[];
@@ -1472,6 +1475,10 @@ async function restorePromptPresets(
       && positiveCaptionIdentity(item.captions) === captionIdentity
       && (item.name === raw.name || (sourceId && item.id === sourceId)
         || item.id === collisionId || item.id.startsWith(collisionId + "-")));
+    const incomingGroup =
+      typeof raw.group === "string"
+        ? raw.group.replace(/\s+/g, " ").trim().slice(0, 60)
+        : "";
     if (!target) {
       const name = uniqueLabel(positiveNames, raw.name);
       if (name.renamed) counters.renamed += 1;
@@ -1481,6 +1488,7 @@ async function restorePromptPresets(
       target = {
         id,
         name: name.value,
+        ...(incomingGroup ? { group: incomingGroup } : {}),
         prompt: raw.prompt,
         captions,
         createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(),
@@ -1488,6 +1496,8 @@ async function restorePromptPresets(
       };
       positivePrompts.push(target);
       counters.count += 1;
+    } else if (!target.group && incomingGroup) {
+      target.group = incomingGroup;
     }
     target.previewImages = await restoreStylePreviews(
       zip,
@@ -1498,6 +1508,23 @@ async function restorePromptPresets(
     );
   }
   store.settings.positivePromptPresets = positivePrompts;
+  {
+    const mergedGroups: string[] = [];
+    const seenGroups = new Set<string>();
+    const addGroup = (raw: unknown) => {
+      if (typeof raw !== "string") return;
+      const clean = raw.replace(/\s+/g, " ").trim().slice(0, 60);
+      if (!clean) return;
+      const key = clean.toLocaleLowerCase();
+      if (seenGroups.has(key)) return;
+      seenGroups.add(key);
+      mergedGroups.push(clean);
+    };
+    for (const value of store.settings.positivePromptPresetGroups ?? []) addGroup(value);
+    for (const value of payload.positivePromptPresetGroups ?? []) addGroup(value);
+    for (const item of positivePrompts) addGroup(item.group);
+    store.settings.positivePromptPresetGroups = mergedGroups;
+  }
 
   const incomingNegatives = Array.isArray(payload.negativePromptPresets)
     ? payload.negativePromptPresets
@@ -1749,6 +1776,7 @@ async function restoreArchive(
         promptTemplates?: AppSettings["promptTemplates"];
         stylePromptPresetGroups?: string[];
         stylePromptPresets?: PortableStylePreset[];
+        positivePromptPresetGroups?: string[];
         positivePromptPresets?: PortablePositivePromptPreset[];
         negativePromptPresets?: NegativePromptPreset[];
         promptChunks?: PromptChunk[];

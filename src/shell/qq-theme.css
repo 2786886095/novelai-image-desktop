@@ -707,20 +707,20 @@ html body :is(
 /* ── 7. Form Inputs, Textareas & Select Triggers (Workspace + Portals) ─── */
 html body :is(
   .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.style-preset-search-input),
-  .field textarea,
-  .prompt-box,
+  .field textarea:not(.prompt-editor textarea),
+  .prompt-box:not(.prompt-editor .prompt-box),
   .prompt-chip-search,
   .history-group-create input,
-  .select-menu-trigger:not(.pi-chat-more):not(.pi-tools-trigger),
+  .select-menu-trigger:not(.pi-chat-more):not(.pi-tools-trigger):not(.positive-preset-group-move-select),
   .style-preset-trigger
 ),
 html.theme-dark body :is(
   .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.style-preset-search-input),
-  .field textarea,
-  .prompt-box,
+  .field textarea:not(.prompt-editor textarea),
+  .prompt-box:not(.prompt-editor .prompt-box),
   .prompt-chip-search,
   .history-group-create input,
-  .select-menu-trigger:not(.pi-chat-more):not(.pi-tools-trigger),
+  .select-menu-trigger:not(.pi-chat-more):not(.pi-tools-trigger):not(.positive-preset-group-move-select),
   .style-preset-trigger
 ) {
   background: var(--bg-input) !important;
@@ -737,11 +737,11 @@ html.theme-dark body :is(
 
 html body :is(
   .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.style-preset-search-input),
-  .field textarea,
-  .prompt-box,
+  .field textarea:not(.prompt-editor textarea),
+  .prompt-box:not(.prompt-editor .prompt-box),
   .prompt-chip-search,
   .history-group-create input,
-  .select-menu-trigger:not(.pi-chat-more):not(.pi-tools-trigger),
+  .select-menu-trigger:not(.pi-chat-more):not(.pi-tools-trigger):not(.positive-preset-group-move-select),
   .style-preset-trigger
 ):hover:not(:disabled) {
   border-color: var(--border-strong) !important;
@@ -756,15 +756,33 @@ html body :is(.nai-account-settings, .nai-account-panel) .nai-account-selector {
 
 html body :is(
   .field input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.style-preset-search-input),
-  .field textarea,
-  .prompt-box,
+  .field textarea:not(.prompt-editor textarea),
+  .prompt-box:not(.prompt-editor .prompt-box),
   .prompt-chip-search,
   .history-group-create input
 ):focus,
-html body :is(.select-menu-trigger, .style-preset-trigger)[aria-expanded="true"] {
+html body :is(.select-menu-trigger:not(.positive-preset-group-move-select), .style-preset-trigger)[aria-expanded="true"] {
   border-color: var(--detection) !important;
   box-shadow: var(--focus-ring) !important;
   outline: none !important;
+}
+
+/* Keep integrated prompt-editor textareas borderless inside their outer frame. */
+html body .prompt-editor textarea.prompt-box,
+html.theme-dark body .prompt-editor textarea.prompt-box {
+  border: 0 !important;
+  border-radius: var(--radius-md) var(--radius-md) 0 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  outline: none !important;
+}
+html body .prompt-editor:focus-within {
+  border-color: var(--detection);
+  box-shadow: var(--focus-ring);
+}
+html body .positive-preset-group-move:has(.select-menu-trigger[aria-expanded="true"]) {
+  border-color: var(--detection);
+  box-shadow: var(--focus-ring);
 }
 
 html body input::placeholder,

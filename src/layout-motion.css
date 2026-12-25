@@ -201,3 +201,225 @@ html .prompt-editor .prompt-toolbar-dock[data-open=true] .prompt-toolbar-toggle 
 /* Keep the main prompt proportions in the wider character cards without narrowing the text box. */
 html .prompt-editor.character-prompt-editor .prompt-toolbar-dock {left:auto;width:min(calc(100% - 16px),408px);}
 html .prompt-editor.character-prompt-editor .prompt-box {height:var(--prompt-editor-height,144px)!important;}
+
+/* Main prompt editor with external Find/Clear footer row:
+   Keep the toolbar dock and Find bar in-flow with identical 46px height so
+   toggling either one never shifts height, never leaves an empty gap, and
+   slides the full-width rounded pill bar smoothly from the right toggle. */
+html .prompt-editor[data-external-find=true] .prompt-ac-wrap[data-finding=false] {
+  padding-bottom: 0;
+  background: none;
+}
+html .prompt-editor[data-external-find=true] .prompt-ac-wrap > textarea.prompt-box,
+html .prompt-editor[data-external-find=true]:has(.prompt-toolbar-dock[data-open=true]) .prompt-ac-wrap > textarea.prompt-box {
+  height: var(--prompt-body-height) !important;
+  padding: 10px 12px !important;
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-dock,
+html .prompt-editor[data-external-find=true] .prompt-toolbar-dock[data-open=false],
+html .prompt-editor[data-external-find=true] .prompt-toolbar-dock[data-open=true] {
+  position: relative;
+  inset: auto;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  width: auto;
+  margin: 0;
+  padding: 4px 6px;
+  min-height: 46px;
+  height: 46px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0;
+  pointer-events: auto;
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-reveal {
+  position: absolute;
+  left: 6px;
+  right: 42px;
+  top: 5px;
+  bottom: 5px;
+  width: auto;
+  max-width: none;
+  display: block;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(10px);
+  clip-path: inset(-72px 0 -8px 100%);
+  transition:
+    clip-path 200ms cubic-bezier(.4, 0, 1, 1),
+    opacity 160ms ease,
+    transform 200ms cubic-bezier(.4, 0, 1, 1),
+    visibility 0s 200ms;
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-dock[data-open=true] .prompt-toolbar-reveal {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateX(0);
+  clip-path: inset(-72px 0 -8px 0);
+  transition:
+    clip-path 260ms cubic-bezier(.22, 1, .36, 1),
+    opacity 200ms ease,
+    transform 260ms cubic-bezier(.22, 1, .36, 1),
+    visibility 0s 0s;
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-content {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: visible;
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-row.compact-prompt-toolbar {
+  width: 100%;
+  height: 36px;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-evenly;
+  padding: 0 4px;
+  gap: 0;
+  border: 0;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  background: color-mix(in srgb, var(--bg-panel) 90%, var(--border));
+  backdrop-filter: none;
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-dock .compact-icon-button {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms var(--ease-spring);
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-dock .compact-icon-button:active:not(:disabled) {
+  transform: scale(0.92);
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-dock .prompt-toolbar-toggle {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  margin-left: auto;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  transition:
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    border-radius 200ms var(--ease-out),
+    transform 120ms var(--ease-spring);
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-dock .prompt-toolbar-toggle:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-dock .prompt-toolbar-toggle:active {
+  transform: scale(0.92);
+}
+html .prompt-editor[data-external-find=true] .prompt-toolbar-dock[data-open=true] .prompt-toolbar-toggle {
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: color-mix(in srgb, var(--bg-panel) 90%, var(--border));
+  color: var(--accent);
+}
+html .prompt-editor[data-external-find=true] .prompt-find-bar {
+  min-height: 46px;
+  height: 46px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-sizing: border-box;
+  animation: prompt-find-bar-in 200ms cubic-bezier(.22, 1, .36, 1);
+}
+html .prompt-editor[data-external-find=true] .prompt-find-field {
+  height: 34px;
+  background: var(--bg-input);
+}
+html .prompt-editor[data-external-find=true] .prompt-find-field input {
+  height: 32px;
+  background: transparent !important;
+}
+html .prompt-editor.character-prompt-editor[data-external-find=true] .prompt-toolbar-dock,
+html .prompt-editor.character-prompt-editor[data-external-find=true] .prompt-toolbar-dock[data-open=false],
+html .prompt-editor.character-prompt-editor[data-external-find=true] .prompt-toolbar-dock[data-open=true] {
+  width: auto;
+  left: auto;
+}
+html .prompt-editor.character-prompt-editor[data-external-find=true] .prompt-toolbar-reveal {
+  left: auto;
+  right: 42px;
+  width: min(calc(100% - 48px), 372px);
+}
+html .character-prompt-footer {
+  margin-top: -2px;
+  margin-bottom: 6px;
+}
+@container(max-width: 300px) {
+  html .prompt-editor[data-external-find=true] .prompt-toolbar-dock .prompt-toolbar-toggle {
+    flex: 0 0 32px;
+    width: 32px;
+  }
+  html .prompt-editor[data-external-find=true] .prompt-toolbar-reveal,
+  html .prompt-editor.character-prompt-editor[data-external-find=true] .prompt-toolbar-reveal {
+    left: 6px;
+    right: 38px;
+    width: auto;
+  }
+  html .prompt-editor[data-external-find=true] .prompt-toolbar-row.compact-prompt-toolbar {
+    padding: 0 2px;
+  }
+  html .prompt-editor[data-external-find=true] .prompt-toolbar-dock .compact-icon-button svg {
+    width: 15px;
+    height: 15px;
+  }
+  html .prompt-editor[data-external-find=true] .prompt-find-bar {
+    padding: 5px 6px;
+    gap: 4px;
+  }
+  html .prompt-editor[data-external-find=true] .prompt-find-field {
+    padding: 0 7px;
+    gap: 5px;
+  }
+  html .prompt-editor[data-external-find=true] .prompt-find-actions {
+    gap: 1px;
+  }
+  html .prompt-editor[data-external-find=true] .prompt-find-actions button {
+    width: 26px;
+    height: 26px;
+  }
+  html .prompt-editor[data-external-find=true] .prompt-find-actions button:last-child {
+    margin-inline-start: 2px;
+  }
+}
+@container(max-width: 210px) {
+  html .prompt-editor[data-external-find=true] .prompt-toolbar-dock[data-open=true] {
+    min-height: 82px;
+    height: auto;
+  }
+  html .prompt-editor[data-external-find=true] .prompt-toolbar-dock[data-open=true] .prompt-toolbar-row.compact-prompt-toolbar {
+    height: 72px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  html .prompt-editor[data-external-find=true] .prompt-find-bar {
+    height: auto;
+  }
+}
+html.motion-reduced .prompt-editor[data-external-find=true] .prompt-toolbar-reveal,
+html.motion-reduced .prompt-editor[data-external-find=true] .prompt-toolbar-toggle,
+html.motion-reduced .prompt-editor[data-external-find=true] .prompt-toolbar-dock .compact-icon-button {
+  transition: none !important;
+}

@@ -313,6 +313,12 @@ class _AndroidPromptEditorPageState extends State<AndroidPromptEditorPage> {
           icon: Icon(action.icon, size: 18),
           label: Text(action.label),
         ),
+      OutlinedButton.icon(
+        key: const ValueKey('android-editor-clear'),
+        onPressed: widget.controller.text.isEmpty ? null : () => _write(''),
+        icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+        label: Text(t('clear')),
+      ),
       if (keyboard)
         Padding(
           padding: const EdgeInsets.only(right: 6),

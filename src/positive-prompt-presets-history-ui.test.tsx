@@ -18,6 +18,7 @@ const harness = vi.hoisted(() => {
       settings: {
         language: "zh-CN" as const,
         positivePromptPresets: [] as PositivePromptPreset[],
+        positivePromptPresetGroups: [] as string[],
       },
       refreshSettings: vi.fn(async () => undefined),
       setToast: vi.fn(),
@@ -85,6 +86,7 @@ vi.mock("./store", () => ({
 vi.mock("./components/ui", () => ({
   AppPortal: () => null,
   Button: () => null,
+  SelectMenu: () => null,
 }));
 vi.mock("./components/icons", () => ({ Icon: () => null }));
 vi.mock("./components/PreviewImageViewer", () => ({ PreviewImageViewer: () => null }));
@@ -99,7 +101,7 @@ vi.mock("./components/HistoryImagePicker", async (importOriginal) => {
 
 import { PositivePromptPresetControl } from "./PositivePromptPresets";
 import { HistoryImagePicker } from "./components/HistoryImagePicker";
-import { Button } from "./components/ui";
+import { Button, SelectMenu } from "./components/ui";
 
 type Node = ReactElement<Record<string, any>>;
 function walk(value: unknown): Node[] {
@@ -142,9 +144,11 @@ describe("PositivePromptPresetControl history image picker", () => {
   beforeEach(() => {
     harness.reset();
     listeners.clear();
-    setSetting = vi.fn(async (key: string, next: PositivePromptPreset[]) => {
+    setSetting = vi.fn(async (key: string, next: any) => {
       if (key === "positivePromptPresets") {
         harness.store.settings = { ...harness.store.settings, positivePromptPresets: next };
+      } else if (key === "positivePromptPresetGroups") {
+        harness.store.settings = { ...harness.store.settings, positivePromptPresetGroups: next };
       }
       return next;
     });
@@ -168,6 +172,7 @@ describe("PositivePromptPresetControl history image picker", () => {
           previewImages: [],
         },
       ],
+      positivePromptPresetGroups: [],
     };
     vi.stubGlobal("window", {
       addEventListener: (type: string, fn: (event: any) => void) => {
@@ -265,5 +270,79 @@ describe("PositivePromptPresetControl history image picker", () => {
       (n) => n.type === Button && textOf(n).includes(historyLabel),
     )!;
     expect(historyBtn.props.disabled).toBe(true);
+  });
+
+  it("creates a folder, moves a preset into it, toggles collapse/expand, and deletes the folder without losing presets", async () => {
+    render();
+    nodes().find((n) => n.props["aria-haspopup"] === "dialog")!.props.onClick();
+    render();
+    render();
+
+    // Open inline new folder form
+    const newFolderBtn = nodes().find((n) => n.props["data-testid"] === "positive-preset-new-folder")!;
+    expect(newFolderBtn).toBeDefined();
+    newFolderBtn.props.onClick();
+    render();
+
+    const folderForm = nodes().find((n) => n.props["data-testid"] === "positive-preset-folder-form")!;
+    expect(folderForm).toBeDefined();
+    const folderInput = walk(folderForm).find((n) => n.type === "input")!;
+    folderInput.props.onChange({ target: { value: "角色1" } });
+    render();
+
+    const saveFolderBtn = walk(
+      nodes().find((n) => n.props["data-testid"] === "positive-preset-folder-form")!,
+    ).find((n) => n.type === Button && n.props.variant === "primary")!;
+    saveFolderBtn.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    render();
+
+    expect(harness.store.settings.positivePromptPresetGroups).toEqual(["角色1"]);
+    expect(nodes().find((n) => n.props["data-testid"] === "positive-preset-folder-角色1")).toBeDefined();
+
+    // Move preset-1 into folder "角色1" via detail SelectMenu
+    const detailSelect = nodes().find((n) => n.type === SelectMenu && n.props.id === "positive-preset-detail-folder")!;
+    expect(detailSelect).toBeDefined();
+    detailSelect.props.onChange("角色1");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    render();
+
+    expect(harness.store.settings.positivePromptPresets[0].group).toBe("角色1");
+    expect(nodes().find((n) => n.props["data-testid"] === "positive-preset-item-preset-1")).toBeDefined();
+
+    // Collapse folder -> collapse region marked hidden/inert; expand -> visible again
+    const folderSection = nodes().find((n) => n.props["data-testid"] === "positive-preset-folder-角色1")!;
+    const toggleBtn = walk(folderSection).find((n) => String(n.props.className ?? "").includes("positive-preset-folder-toggle"))!;
+    expect(toggleBtn.props["aria-expanded"]).toBe(true);
+    expect(nodes().find((n) => n.props["data-testid"] === "positive-preset-folder-body-角色1")!.props["aria-hidden"]).toBe(false);
+    toggleBtn.props.onClick();
+    render();
+    const collapsedBody = nodes().find((n) => n.props["data-testid"] === "positive-preset-folder-body-角色1")!;
+    expect(collapsedBody.props["aria-hidden"]).toBe(true);
+    expect(collapsedBody.props.inert).toBe(true);
+
+    const toggleBtnClosed = walk(
+      nodes().find((n) => n.props["data-testid"] === "positive-preset-folder-角色1")!,
+    ).find((n) => String(n.props.className ?? "").includes("positive-preset-folder-toggle"))!;
+    expect(toggleBtnClosed.props["aria-expanded"]).toBe(false);
+    toggleBtnClosed.props.onClick();
+    render();
+    const expandedBody = nodes().find((n) => n.props["data-testid"] === "positive-preset-folder-body-角色1")!;
+    expect(expandedBody.props["aria-hidden"]).toBe(false);
+    expect(expandedBody.props.inert).toBe(false);
+    expect(nodes().find((n) => n.props["data-testid"] === "positive-preset-item-preset-1")).toBeDefined();
+
+    // Delete folder -> presets remain safely ungrouped
+    const actionsDiv = walk(
+      nodes().find((n) => n.props["data-testid"] === "positive-preset-folder-角色1")!,
+    ).find((n) => String(n.props.className ?? "").includes("positive-preset-folder-actions"))!;
+    const deleteFolderBtn = walk(actionsDiv).filter((n) => n.type === "button")[2]!;
+    deleteFolderBtn.props.onClick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    render();
+
+    expect(harness.store.settings.positivePromptPresetGroups).toEqual([]);
+    expect(harness.store.settings.positivePromptPresets).toHaveLength(1);
+    expect(harness.store.settings.positivePromptPresets[0].group).toBeUndefined();
   });
 });

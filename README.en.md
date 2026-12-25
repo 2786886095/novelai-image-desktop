@@ -18,7 +18,7 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Clear low-balance alerts & queue stop-loss + mobile V5 bar + desktop scrollbar fix**: both desktop and mobile now recognize relay `409 INSUFFICIENT_BALANCE` and official `402` exhaustion across generation/editing/Vibe routes, immediately refresh balance, show a prominent dialog with one-click relay top-up and a persistent low-balance banner, and abort remaining batch/queued jobs; mobile brings the compact V5 free-allowance progress bar back to the main Create screen; desktop separates floating sub-panel scrollbars (such as Character Prompts) from the panel width resizer.
+- **Positive preset folders + one-click clear prompt + interaction polish**: both desktop and mobile now support creating, renaming, and deleting collapsible folders for positive prompt presets (grouping multiple outfits per character with filtering, one-click category switching, and cross-platform backup/restore); added one-click prompt clearing with undo across main and character prompt editors; desktop aligns Find and Clear on the same footer row with smooth zero-jump toolbar/find animations and tightened preset dialog and redesigned-UI layouts.
 
 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

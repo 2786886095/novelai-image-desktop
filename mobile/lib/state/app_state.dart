@@ -1807,10 +1807,101 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<bool> addPositivePromptPresetGroup(String rawName) async {
+    final name = normalizePositivePromptPresetGroup(rawName);
+    if (name.isEmpty) return false;
+    final groups = collectPositivePromptPresetGroups(
+      settings.positivePromptPresetGroups,
+      settings.positivePromptPresets,
+    );
+    if (groups.any((item) => item.toLowerCase() == name.toLowerCase())) {
+      return false;
+    }
+    settings.positivePromptPresetGroups = [...groups, name];
+    await storage.setSettings(settings);
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> renamePositivePromptPresetGroup(
+    String oldName,
+    String rawNewName,
+  ) async {
+    final from = normalizePositivePromptPresetGroup(oldName);
+    final to = normalizePositivePromptPresetGroup(rawNewName);
+    if (from.isEmpty || to.isEmpty || from == to) return false;
+    final groups = collectPositivePromptPresetGroups(
+      settings.positivePromptPresetGroups,
+      settings.positivePromptPresets,
+    );
+    final fromKey = from.toLowerCase();
+    final toKey = to.toLowerCase();
+    if (fromKey != toKey &&
+        groups.any((item) => item.toLowerCase() == toKey)) {
+      return false;
+    }
+    settings.positivePromptPresetGroups = groups
+        .map((item) => item.toLowerCase() == fromKey ? to : item)
+        .toList();
+    for (final preset in settings.positivePromptPresets) {
+      if (normalizePositivePromptPresetGroup(preset.group).toLowerCase() ==
+          fromKey) {
+        preset.group = to;
+      }
+    }
+    await storage.setSettings(settings);
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> removePositivePromptPresetGroup(String rawName) async {
+    final targetKey = normalizePositivePromptPresetGroup(rawName).toLowerCase();
+    if (targetKey.isEmpty) return false;
+    final groups = collectPositivePromptPresetGroups(
+      settings.positivePromptPresetGroups,
+      settings.positivePromptPresets,
+    );
+    final nextGroups = groups
+        .where((item) => item.toLowerCase() != targetKey)
+        .toList();
+    if (nextGroups.length == groups.length) return false;
+    settings.positivePromptPresetGroups = nextGroups;
+    for (final preset in settings.positivePromptPresets) {
+      if (normalizePositivePromptPresetGroup(preset.group).toLowerCase() ==
+          targetKey) {
+        preset.group = '';
+      }
+    }
+    await storage.setSettings(settings);
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> movePositivePromptPreset(String id, String rawGroup) async {
+    final group = normalizePositivePromptPresetGroup(rawGroup);
+    final preset = settings.positivePromptPresets
+        .where((item) => item.id == id)
+        .firstOrNull;
+    if (preset == null ||
+        normalizePositivePromptPresetGroup(preset.group) == group) {
+      return;
+    }
+    preset.group = group;
+    if (group.isNotEmpty) {
+      settings.positivePromptPresetGroups = collectPositivePromptPresetGroups(
+        [...settings.positivePromptPresetGroups, group],
+        settings.positivePromptPresets,
+      );
+    }
+    await storage.setSettings(settings);
+    notifyListeners();
+  }
+
   Future<PositivePromptPreset> savePositivePromptPreset({
     String? id,
     required String name,
     required String prompt,
+    String? group,
     List<CharCaptionItem>? captions,
   }) async {
     final cleanPrompt = prompt;
@@ -1818,6 +1909,8 @@ class AppState extends ChangeNotifier {
       throw ArgumentError('Positive prompt is required.');
     }
     final existingId = id ?? '';
+    final cleanGroup =
+        group == null ? null : normalizePositivePromptPresetGroup(group);
     final requestedName = name.trim().isEmpty
         ? defaultPositivePromptPresetName(
             cleanPrompt, settings.positivePromptPresets.length + 1)
@@ -1834,10 +1927,20 @@ class AppState extends ChangeNotifier {
         final preset = settings.positivePromptPresets[index]
           ..name = cleanName
           ..prompt = cleanPrompt;
+        if (cleanGroup != null) {
+          preset.group = cleanGroup;
+        }
         if (captions != null) {
           preset.captions = captions
               .map((c) => CharCaptionItem.fromJson(c.toJson()))
               .toList();
+        }
+        if (preset.group.isNotEmpty) {
+          settings.positivePromptPresetGroups =
+              collectPositivePromptPresetGroups(
+            [...settings.positivePromptPresetGroups, preset.group],
+            settings.positivePromptPresets,
+          );
         }
         await storage.setSettings(settings);
         notifyListeners();
@@ -1847,12 +1950,19 @@ class AppState extends ChangeNotifier {
     final preset = PositivePromptPreset(
       id: '${DateTime.now().microsecondsSinceEpoch}-${Random().nextInt(1 << 20)}',
       name: cleanName,
+      group: cleanGroup ?? '',
       prompt: cleanPrompt,
       captions:
           captions?.map((c) => CharCaptionItem.fromJson(c.toJson())).toList(),
       createdAt: DateTime.now().toIso8601String(),
     );
     settings.positivePromptPresets.insert(0, preset);
+    if (preset.group.isNotEmpty) {
+      settings.positivePromptPresetGroups = collectPositivePromptPresetGroups(
+        [...settings.positivePromptPresetGroups, preset.group],
+        settings.positivePromptPresets,
+      );
+    }
     await storage.setSettings(settings);
     notifyListeners();
     return preset;

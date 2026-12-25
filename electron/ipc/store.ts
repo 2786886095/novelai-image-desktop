@@ -528,6 +528,7 @@ export function defaultSettings(): AppSettings {
     stylePromptPresetGroups: ["Default"],
     negativePromptPresets: normalizeNegativePromptPresets(undefined),
     positivePromptPresets: [],
+    positivePromptPresetGroups: [],
     promptChunks: [],
     lastGenerationState: null,
     persistGenerateParams: true,
@@ -685,9 +686,14 @@ function normalize(raw: Partial<PersistedData> | null): PersistedData {
                       : new Date(0).toISOString(),
                 }))
             : [];
+          const cleanGroup =
+            typeof preset.group === "string"
+              ? preset.group.replace(/\s+/g, " ").trim().slice(0, 60)
+              : "";
           return {
             id: typeof preset.id === "string" ? preset.id : "",
             name: typeof preset.name === "string" ? preset.name.trim() : "",
+            ...(cleanGroup ? { group: cleanGroup } : {}),
             prompt: typeof preset.prompt === "string" ? preset.prompt : "",
             captions: normalizeCharacterCaptions(preset.captions).map(({id: _, ...c}) => c),
             createdAt:
@@ -717,6 +723,26 @@ function normalize(raw: Partial<PersistedData> | null): PersistedData {
     if (!settings.stylePromptPresetGroups.includes(preset.group)) {
       settings.stylePromptPresetGroups.push(preset.group);
     }
+  }
+  {
+    const groups: string[] = [];
+    const seen = new Set<string>();
+    const addGroup = (raw: unknown) => {
+      if (typeof raw !== "string") return;
+      const clean = raw.replace(/\s+/g, " ").trim().slice(0, 60);
+      if (!clean) return;
+      const key = clean.toLocaleLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      groups.push(clean);
+    };
+    for (const group of Array.isArray(settings.positivePromptPresetGroups) ? settings.positivePromptPresetGroups : []) {
+      addGroup(group);
+    }
+    for (const preset of settings.positivePromptPresets) {
+      addGroup(preset.group);
+    }
+    settings.positivePromptPresetGroups = groups;
   }
   // Keep the configured addresses even if authorization was revoked. Replacing
   // them with defaults here would rebind the saved key before request checks.

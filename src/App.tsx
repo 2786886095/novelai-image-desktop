@@ -360,6 +360,9 @@ function PromptTextarea({
   placeholder,
   className,
   readOnly = false,
+  hideFindButton = false,
+  findToggleRef,
+  onFindingChange,
 }: {
   value: string;
   readOnly?: boolean;
@@ -368,6 +371,9 @@ function PromptTextarea({
   enabled: boolean;
   placeholder?: string;
   className?: string;
+  hideFindButton?: boolean;
+  findToggleRef?: React.MutableRefObject<(() => void) | null>;
+  onFindingChange?: (finding: boolean) => void;
 }) {
   const language = useAppStore((state) => state.settings?.language);
   const activeTab = useAppStore((state) => state.activeTab);
@@ -558,6 +564,25 @@ function PromptTextarea({
     const ta=taRef.current;
     clearSuggestions();setFindSeed(ta?ta.value.slice(ta.selectionStart,ta.selectionEnd):'');
   }
+  const toggleFinderRef = useRef<() => void>(() => {});
+  toggleFinderRef.current = () => {
+    if (findSeed !== null) { closeFinder(); return; }
+    openFinder();
+  };
+  useEffect(() => {
+    if (!findToggleRef) return;
+    const handler = () => toggleFinderRef.current();
+    findToggleRef.current = handler;
+    return () => {
+      if (findToggleRef.current === handler) findToggleRef.current = null;
+    };
+  }, [findToggleRef]);
+  useEffect(() => {
+    onFindingChange?.(findSeed !== null);
+  }, [findSeed, onFindingChange]);
+  useEffect(() => () => {
+    onFindingChange?.(false);
+  }, [onFindingChange]);
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing || composingRef.current) return;
     if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==="f"){e.preventDefault();e.stopPropagation();openFinder();return;}
@@ -576,7 +601,7 @@ function PromptTextarea({
 
   return (
     <div className="prompt-ac-wrap" data-finding={findSeed!==null}>
-      {findSeed===null?<PromptFindButton language={normalizeAppLanguage(language)} onClick={openFinder}/>:<FindInPrompt value={value} seed={findSeed} language={normalizeAppLanguage(language)} editor={taRef} onClose={closeFinder}/>}
+      {findSeed===null?(!hideFindButton&&<PromptFindButton language={normalizeAppLanguage(language)} onClick={openFinder}/>):<FindInPrompt value={value} seed={findSeed} language={normalizeAppLanguage(language)} editor={taRef} onClose={closeFinder}/>}
       <textarea readOnly={readOnly}
         ref={taRef}
         className={clsx("prompt-box", className)}
@@ -1255,6 +1280,8 @@ function CharacterPromptEditor({id, field, model, placeholder, label, onAutoComp
   const editorText = promptEditorText(language);
   const t = (key: string) => desktopUiText(language, key);
   const [more, setMore] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const findToggleRef = useRef<(() => void) | null>(null);
   const [tool, setTool] = useState<"translation" | "optimize" | "custom" | "weights" | "capsule" | "normalize" | null>(null);
   const [backup, setBackup] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -1278,7 +1305,7 @@ function CharacterPromptEditor({id, field, model, placeholder, label, onAutoComp
     const prefix = value.trim().replace(/,\s*$/, "");
     history.commit(prefix ? prefix + ", " + tag + ", " : tag + ", ");
   }
-  return <div className="prompt-editor character-prompt-editor" data-character-field={field} role="group" aria-label={label}
+  return <><div className="prompt-editor character-prompt-editor" data-external-find="true" data-character-field={field} role="group" aria-label={label}
     onKeyDownCapture={event => {
       if (!event.currentTarget.contains(event.target as Node) || event.nativeEvent.isComposing ||
           !(event.target instanceof HTMLTextAreaElement) || !(event.ctrlKey || event.metaKey) || event.altKey) return;
@@ -1288,6 +1315,7 @@ function CharacterPromptEditor({id, field, model, placeholder, label, onAutoComp
       if (key === "y" || event.shiftKey) history.redo(); else history.undo();
     }}>
     <PromptTextarea value={value} model={model} enabled={settings?.autoComplete ?? true} placeholder={placeholder}
+      hideFindButton findToggleRef={findToggleRef} onFindingChange={setFinding}
       className="char-prompt" onChange={next => history.commit(next, true)} />
     <SlidingPromptToolbar language={language} onCollapse={() => setMore(false)}>
       <PromptToolbarArrangement scope={field==='prompt'?'character-positive':'character-negative'} language={language} label={editorText.more} toolbarLabel={label + " · " + editorText.more} open={more} onOpenChange={setMore} inDialog
@@ -1332,7 +1360,32 @@ function CharacterPromptEditor({id, field, model, placeholder, label, onAutoComp
     {tool === "normalize" && <PromptNormalizeModal value={value} onClose={close} onApply={next => {
       history.commit(next); close(); useAppStore.getState().setToast(t("prompt.normalizedToast"));
     }} />}
-  </div>;
+  </div>
+  <div className="token-counter character-prompt-footer">
+    <div className="token-counter-actions">
+      <PromptFindButton
+        language={normalizeAppLanguage(language)}
+        className={clsx("prompt-footer-btn", "prompt-find-footer-btn", finding && "active")}
+        active={finding}
+        onClick={() => findToggleRef.current?.()}
+      />
+      <button
+        type="button"
+        className="prompt-footer-btn prompt-clear-btn"
+        title={text.clearPromptTitle}
+        aria-label={text.clearPromptTitle}
+        disabled={!value}
+        onClick={() => {
+          if (!value) return;
+          history.commit("");
+          useAppStore.getState().setToast(text.clearPromptToast);
+        }}
+      >
+        <Icon name="eraser" />
+        <span>{text.clearPrompt}</span>
+      </button>
+    </div>
+  </div></>;
 }
 
 // ── Character Captions modal ──────────────────────────────────────────────────
@@ -2119,6 +2172,8 @@ export function PromptAndParams({
   const editorText=promptEditorText(settings?.language);
   const [assistantKind,setAssistantKind]=useState<PromptEditRequest['kind']|null>(null);
   const [showPromptMore,setShowPromptMore]=useState(false);
+  const [promptFinding,setPromptFinding]=useState(false);
+  const promptFindToggleRef=useRef<(() => void) | null>(null);
   const latestPromptValues=useRef({positivePrompt:effectivePositivePrompt,negativePrompt:params.negativePrompt});
   latestPromptValues.current={positivePrompt:effectivePositivePrompt,negativePrompt:params.negativePrompt};
   const assistantMode=resolvePromptAssistantMode(settings);
@@ -2818,7 +2873,7 @@ export function PromptAndParams({
         </button>}
 
       </div>
-      <div className="prompt-editor" onKeyDownCapture={e=>{
+      <div className="prompt-editor" data-external-find="true" onKeyDownCapture={e=>{
         if(!e.currentTarget.contains(e.target as Node)||e.nativeEvent.isComposing)return;
         if(e.key==='Escape'&&showPromptMore){setShowPromptMore(false);return;}
         if(!(e.target instanceof HTMLTextAreaElement)||!(e.ctrlKey||e.metaKey)||e.altKey)return;
@@ -2828,6 +2883,9 @@ export function PromptAndParams({
       <PromptTextarea key={promptTab}
         value={promptValue}
         readOnly={promptTab === "negative" && mediumEffort}
+        hideFindButton
+        findToggleRef={promptFindToggleRef}
+        onFindingChange={setPromptFinding}
         onChange={(v) => { if (promptTab !== "negative" || !mediumEffort) promptHistory.commit(v,true); }}
         model={params.model}
         enabled={settings?.autoComplete ?? true}
@@ -2872,13 +2930,38 @@ export function PromptAndParams({
         <PromptWeightControls value={promptValue} language={settings?.language} onChange={setPromptValue}/>
       </PromptWeightPanel>}
       <div className="token-counter">
+        <div className="token-counter-actions">
+          <PromptFindButton
+            language={normalizeAppLanguage(settings?.language)}
+            className={clsx("prompt-footer-btn", "prompt-find-footer-btn", promptFinding && "active")}
+            active={promptFinding}
+            testId="prompt-find-btn"
+            onClick={() => promptFindToggleRef.current?.()}
+          />
+          <button
+            type="button"
+            className="prompt-footer-btn prompt-clear-btn"
+            data-testid="prompt-clear-btn"
+            title={generateText.prompt.clearPromptTitle}
+            aria-label={generateText.prompt.clearPromptTitle}
+            disabled={!promptValue || (promptTab === "negative" && mediumEffort)}
+            onClick={() => {
+              if (!promptValue || (promptTab === "negative" && mediumEffort)) return;
+              promptHistory.commit("");
+              setToast(generateText.prompt.clearPromptToast);
+            }}
+          >
+            <Icon name="eraser" />
+            <span>{generateText.prompt.clearPrompt}</span>
+          </button>
+        </div>
         {tagCount > 0 && (
-          <>
+          <div className="token-counter-stats">
             <span>{tagCount} {generateText.prompt.tagUnit}</span>
             <span className={clsx(tokenWarn && "token-warn")}>
               ≈{tokenEst} tokens{tokenWarn ? <> <Icon name="warning" /> {generateText.prompt.tokenLimitExceeded}</> : ""}
             </span>
-          </>
+          </div>
         )}
       </div>
       {!redesign && quickActions}

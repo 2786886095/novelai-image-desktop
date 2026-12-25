@@ -782,6 +782,9 @@ type GeneratePanelText = {
     helperOff: string;
     tagUnit: string;
     tokenLimitExceeded: string;
+    clearPrompt: string;
+    clearPromptTitle: string;
+    clearPromptToast: string;
     characterPrompt: string;
     vibeTransfer: string;
     preciseReference: string;
@@ -855,6 +858,9 @@ const GENERATE_PANEL_TEXT = {
       helperOff: "Tag 自动补全已关闭，可在设置 › 提示词/补全 中开启。",
       tagUnit: "个标签",
       tokenLimitExceeded: "超出225限制",
+      clearPrompt: "清空",
+      clearPromptTitle: "一键清空当前提示词",
+      clearPromptToast: "已清空提示词，可按 Ctrl+Z 或点击撤销恢复",
       characterPrompt: "角色提示",
       vibeTransfer: "氛围迁移",
       preciseReference: "精准参考",
@@ -926,6 +932,9 @@ const GENERATE_PANEL_TEXT = {
       helperOff: "Tag 自動補全已關閉，可在設定 › 提示詞/補全 中開啟。",
       tagUnit: "個標籤",
       tokenLimitExceeded: "超出225限制",
+      clearPrompt: "清空",
+      clearPromptTitle: "一鍵清空目前提示詞",
+      clearPromptToast: "已清空提示詞，可按 Ctrl+Z 或點擊復原恢復",
       characterPrompt: "角色提示",
       vibeTransfer: "氛圍遷移",
       preciseReference: "精準參考",
@@ -1001,6 +1010,9 @@ const GENERATE_PANEL_TEXT = {
         "Tag autocomplete is off. Enable it in Settings › Prompt / Tags.",
       tagUnit: "tags",
       tokenLimitExceeded: "over 225 limit",
+      clearPrompt: "Clear",
+      clearPromptTitle: "Clear current prompt",
+      clearPromptToast: "Prompt cleared. Press Ctrl+Z or Undo to restore.",
       characterPrompt: "Character Prompt",
       vibeTransfer: "Vibe Transfer",
       preciseReference: "Precise Reference",
@@ -1074,6 +1086,9 @@ const GENERATE_PANEL_TEXT = {
         "Tag 自動補完はオフです。設定 › プロンプト/補完 でオンにできます。",
       tagUnit: "タグ",
       tokenLimitExceeded: "225制限超過",
+      clearPrompt: "クリア",
+      clearPromptTitle: "現在のプロンプトを一括クリア",
+      clearPromptToast: "プロンプトをクリアしました。Ctrl+Z または元に戻すで復元できます。",
       characterPrompt: "キャラプロンプト",
       vibeTransfer: "雰囲気転送",
       preciseReference: "精密参照",
@@ -1148,6 +1163,9 @@ const GENERATE_PANEL_TEXT = {
         "Tag 자동완성이 꺼져 있습니다. 설정 › 프롬프트/자동완성에서 켤 수 있습니다.",
       tagUnit: "개 태그",
       tokenLimitExceeded: "225 제한 초과",
+      clearPrompt: "지우기",
+      clearPromptTitle: "현재 프롬프트 한 번에 비우기",
+      clearPromptToast: "프롬프트를 비웠습니다. Ctrl+Z 또는 실행 취소로 복원할 수 있습니다.",
       characterPrompt: "캐릭터 프롬프트",
       vibeTransfer: "분위기 전송",
       preciseReference: "정밀 참조",

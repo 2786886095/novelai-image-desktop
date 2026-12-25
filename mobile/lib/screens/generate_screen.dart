@@ -1181,6 +1181,28 @@ class PromptEditorState extends State<PromptEditor> {
     _scheduleSuggestions(value);
   }
 
+  void _clearPromptWithUndo(BuildContext context, String language) {
+    final previous = controller.text;
+    if (previous.isEmpty) return;
+    _apply('');
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger != null) {
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(androidPromptText(language, 'clear')),
+          action: SnackBarAction(
+            label: androidPromptText(language, 'undo'),
+            onPressed: () {
+              if (!mounted) return;
+              _apply(previous);
+            },
+          ),
+        ),
+      );
+    }
+  }
+
     Future<void> _openAssistant(String kind) async {
       final source = controller.text;
       final result = await _waitPromptTool(showDialog<String>(context: context,
@@ -1680,6 +1702,14 @@ class PromptEditorState extends State<PromptEditor> {
                 icon: const Icon(Icons.hub_outlined, size: 18),
                 label: Text(text.relatedTag),
               ),
+            TextButton.icon(
+              key: const ValueKey('prompt-clear-button'),
+              onPressed: controller.text.isEmpty
+                  ? null
+                  : () => _clearPromptWithUndo(context, language),
+              icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+              label: Text(androidPromptText(language, 'clear')),
+            ),
 
           ],
         ),

@@ -284,6 +284,7 @@ class DataBackupService {
     'stylePromptPresets',
     'stylePromptPresetGroups',
     'positivePromptPresets',
+    'positivePromptPresetGroups',
     'negativePromptPresets',
   };
 
@@ -974,6 +975,7 @@ class DataBackupService {
             .toList(),
         'stylePromptPresetGroups': settings.stylePromptPresetGroups,
         'stylePromptPresets': styles,
+        'positivePromptPresetGroups': settings.positivePromptPresetGroups,
         'positivePromptPresets': positivePrompts,
         'negativePromptPresets': negativePrompts,
       };
@@ -1827,6 +1829,8 @@ class DataBackupService {
           jsonEncode(_positiveCaptionIdentity(item.captions)) == jsonEncode(captionIdentity) &&
           (item.name == name || (sourceId.isNotEmpty && item.id == sourceId) ||
               item.id == collisionId || item.id.startsWith('$collisionId-')));
+      final incomingGroup =
+          normalizePositivePromptPresetGroup(raw['group']?.toString());
       if (index < 0) {
         raw['name'] = _uniqueLabel(positiveNames, name, counters);
         if ((raw['id']?.toString() ?? '').isEmpty ||
@@ -1838,11 +1842,15 @@ class DataBackupService {
           raw['id'] = id;
         }
         positiveIds.add(raw['id'].toString());
+        raw['group'] = incomingGroup;
         raw['captions'] = captions.map((caption) => caption.toJson()).toList();
         raw['previewImages'] = const [];
         positivePrompts.add(PositivePromptPreset.fromJson(raw));
         index = positivePrompts.length - 1;
         counters.imported++;
+      } else if (positivePrompts[index].group.trim().isEmpty &&
+          incomingGroup.isNotEmpty) {
+        positivePrompts[index].group = incomingGroup;
       }
       positivePrompts[index].previewImages = await _restoreStylePreviews(
         bundle,
@@ -1853,6 +1861,14 @@ class DataBackupService {
       );
     }
     settings.positivePromptPresets = positivePrompts;
+    settings.positivePromptPresetGroups = collectPositivePromptPresetGroups(
+      [
+        ...settings.positivePromptPresetGroups,
+        ...(payload['positivePromptPresetGroups'] as List? ?? const [])
+            .map((value) => value.toString()),
+      ],
+      positivePrompts,
+    );
 
     final incomingNegatives = payload['negativePromptPresets'] is List
         ? payload['negativePromptPresets'] as List
