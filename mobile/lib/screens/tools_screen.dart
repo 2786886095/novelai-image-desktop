@@ -926,6 +926,7 @@ class _EnhancePanel extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const AutomaticComparisonControl(surface:'generate:enhance'),
           Text('增强是第二次扩散处理，会补充细节；幅度越高，越可能改变线条、质感和局部结构。',
               style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 12),
@@ -992,7 +993,6 @@ class _DirectorPanel extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: Column(children: [
           const AutomaticComparisonControl(surface:'postprocess:director'),
-          const AutomaticComparisonControl(surface:'generate:enhance'),
           StudioDropdownButtonFormField<String>(
             value: s.directorTool,
             decoration: InputDecoration(

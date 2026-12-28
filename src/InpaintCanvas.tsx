@@ -126,7 +126,16 @@ export function InpaintCanvas({ active = true }: { active?: boolean } = {}) {
   const [stagePan, setStagePan] = useState({ x: 0, y: 0 });
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
-  const [compareEnabled,setCompareEnabled]=useResultComparison("inpaint",currentImage?.id ?? "",comparisonBeforeImage?.filePath ?? "",Boolean(comparisonSurface === "inpaint" && comparisonBeforeImage?.fileUrl && currentImage?.fileUrl),automaticComparison);
+  const canCompare = Boolean(
+    comparisonSurface === "inpaint" &&
+    comparisonBeforeImage?.fileUrl &&
+    currentImage?.fileUrl &&
+    comparisonBeforeImage.fileUrl !== currentImage.fileUrl &&
+    (!comparisonBeforeImage.filePath ||
+      !currentImage.filePath ||
+      comparisonBeforeImage.filePath !== currentImage.filePath),
+  );
+  const [compareEnabled,setCompareEnabled]=useResultComparison("inpaint",currentImage?.id ?? "",comparisonBeforeImage?.filePath ?? "",canCompare,automaticComparison);
   const [dropOver, setDropOver] = useState(false);
   const [brushSizeDraft, setBrushSizeDraft] = useState(String(brushSize));
   const brushFootprintCells = brushShape === "round"
@@ -134,11 +143,6 @@ export function InpaintCanvas({ active = true }: { active?: boolean } = {}) {
     : brushSize;
   const brushPixelSize = brushFootprintCells * INPAINT_MASK_GRID_SIZE;
   const sliderBrushSize = inpaintBrushSliderValue(brushSize);
-  const canCompare = Boolean(
-    comparisonSurface === "inpaint" &&
-    comparisonBeforeImage?.fileUrl &&
-    currentImage?.fileUrl,
-  );
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
 
   useEffect(() => setBrushSizeDraft(String(brushSize)), [brushSize]);
@@ -592,7 +596,7 @@ export function InpaintCanvas({ active = true }: { active?: boolean } = {}) {
   }
 
   function updateComparePosition(clientX: number) {
-    const rect = compareRectRef.current ?? canvasRef.current?.getBoundingClientRect() ?? stageRef.current?.getBoundingClientRect();
+    const rect = compareRectRef.current ?? stageRef.current?.getBoundingClientRect() ?? canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const next = ((clientX - rect.left) / Math.max(1, rect.width)) * 100;
     pendingComparePositionRef.current = Math.min(100, Math.max(0, next));
@@ -613,7 +617,7 @@ export function InpaintCanvas({ active = true }: { active?: boolean } = {}) {
     event.preventDefault();
     event.stopPropagation();
     compareDraggingRef.current = true;
-    compareRectRef.current = canvasRef.current?.getBoundingClientRect() ?? stageRef.current?.getBoundingClientRect() ?? null;
+    compareRectRef.current = stageRef.current?.getBoundingClientRect() ?? canvasRef.current?.getBoundingClientRect() ?? null;
     event.currentTarget.setPointerCapture(event.pointerId);
     updateComparePosition(event.clientX);
   }

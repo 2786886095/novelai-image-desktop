@@ -3875,10 +3875,7 @@ class AppState extends ChangeNotifier {
                 rethrow;
               }
             }
-            comparisonAutoOpenPending=automaticComparisonAllowed(comparisonTool);
-            comparisonSurface = comparisonTool;
-            comparisonBefore = source;
-            comparisonAfter = WorkingImage(
+            final afterImage = WorkingImage(
               filePath: items.first.filePath,
               width: items.first.width,
               height: items.first.height,
@@ -3886,17 +3883,20 @@ class AppState extends ChangeNotifier {
             await _commitCompletedHistory(items,
                 useAsWorkbench: i2iSourceMode == 'latest',
                 sourceRevision: sourceRevision,
-                latestI2IResult: enhanceParams == null ? comparisonAfter : null);
+                latestI2IResult: enhanceParams == null ? afterImage : null,
+                beforeCommit: () {
+                  comparisonAutoOpenPending =
+                      automaticComparisonAllowed(comparisonTool);
+                  comparisonSurface = comparisonTool;
+                  comparisonBefore = source;
+                  comparisonAfter = afterImage;
+                });
             completed += items.length;
           } on GenerationCancelledException {
             _cancelGenerationRequested = true;
           } on SavedImageHistoryException catch (error) {
             if (items.isNotEmpty) {
-              comparisonAutoOpenPending =
-                  automaticComparisonAllowed(comparisonTool);
-              comparisonSurface = comparisonTool;
-              comparisonBefore = source;
-              comparisonAfter = WorkingImage(
+              final afterImage = WorkingImage(
                 filePath: items.first.filePath,
                 width: items.first.width,
                 height: items.first.height,
@@ -3905,7 +3905,14 @@ class AppState extends ChangeNotifier {
                   useAsWorkbench: i2iSourceMode == 'latest',
                   sourceRevision: sourceRevision,
                   latestI2IResult:
-                      enhanceParams == null ? comparisonAfter : null);
+                      enhanceParams == null ? afterImage : null,
+                  beforeCommit: () {
+                    comparisonAutoOpenPending =
+                        automaticComparisonAllowed(comparisonTool);
+                    comparisonSurface = comparisonTool;
+                    comparisonBefore = source;
+                    comparisonAfter = afterImage;
+                  });
             }
             failed++;
             lastError =
@@ -4082,9 +4089,14 @@ class AppState extends ChangeNotifier {
       }
       if(saved.isNotEmpty && !_compatibleDisposed) {
         _completeInpaintEdit(editSession);
-        comparisonAutoOpenPending=true;comparisonSurface='inpaint';comparisonBefore=source;
-        comparisonAfter=WorkingImage(filePath:saved.first.filePath,width:output.width,height:output.height);
-        await _commitCompletedHistory(saved,useAsWorkbench:sourceMode=='latest' && workbenchImage?.filePath==source.filePath);
+        await _commitCompletedHistory(
+          saved,
+          useAsWorkbench:sourceMode=='latest' && workbenchImage?.filePath==source.filePath,
+          beforeCommit: () {
+            comparisonAutoOpenPending=true;comparisonSurface='inpaint';comparisonBefore=source;
+            comparisonAfter=WorkingImage(filePath:saved.first.filePath,width:output.width,height:output.height);
+          },
+        );
       }
       status=output.batch.complete?text('editDone'):output.batch.cancelled?text('editStopped'):output.batch.error?.message??text('editFailed');
     } on SavedImageHistoryException {
@@ -4179,35 +4191,39 @@ class AppState extends ChangeNotifier {
       } on SavedImageHistoryException catch (error) {
         if (items.isNotEmpty) {
           _completeInpaintEdit(editSession);
-          comparisonAutoOpenPending = true;
-          comparisonSurface = 'inpaint';
-          comparisonBefore = source;
-          comparisonAfter = WorkingImage(
-            filePath: items.first.filePath,
-            width: targetWidth,
-            height: targetHeight,
-          );
           await _commitCompletedHistory(items,
               useAsWorkbench:
                   sourceMode == 'latest' && inpaintInputImage == source,
-              sourceRevision: sourceRevision);
+              sourceRevision: sourceRevision,
+              beforeCommit: () {
+                comparisonAutoOpenPending = true;
+                comparisonSurface = 'inpaint';
+                comparisonBefore = source;
+                comparisonAfter = WorkingImage(
+                  filePath: items.first.filePath,
+                  width: targetWidth,
+                  height: targetHeight,
+                );
+              });
         }
         status =
             '${platformFeatureText(settings.language, 'historyFailed')} (${error.item.filePath})';
         return;
       }
       _completeInpaintEdit(editSession);
-      comparisonAutoOpenPending=true;
-      comparisonSurface = 'inpaint';
-      comparisonBefore = source;
-      comparisonAfter = WorkingImage(
-        filePath: items.first.filePath,
-        width: targetWidth,
-        height: targetHeight,
-      );
       await _commitCompletedHistory(items,
           useAsWorkbench: sourceMode == 'latest' && inpaintInputImage == source,
-          sourceRevision: sourceRevision);
+          sourceRevision: sourceRevision,
+          beforeCommit: () {
+            comparisonAutoOpenPending = true;
+            comparisonSurface = 'inpaint';
+            comparisonBefore = source;
+            comparisonAfter = WorkingImage(
+              filePath: items.first.filePath,
+              width: targetWidth,
+              height: targetHeight,
+            );
+          });
       final fallbackNote = usedModel == inpaintModel
           ? ''
           : _rf('status.inpaintFallback', {'model': usedModel});
@@ -4250,8 +4266,9 @@ class AppState extends ChangeNotifier {
           width: plan.width,
           height: plan.height,
           groupId: targetGroupId.ifEmptyNull);
-      comparisonAutoOpenPending=true;comparisonSurface='postprocess:upscale';comparisonBefore=dims;comparisonAfter=WorkingImage(filePath:item.filePath,width:item.width,height:item.height);
-      await _commitCompletedHistory([item], useAsWorkbench: true);
+      await _commitCompletedHistory([item], useAsWorkbench: true, beforeCommit: () {
+        comparisonAutoOpenPending=true;comparisonSurface='postprocess:upscale';comparisonBefore=dims;comparisonAfter=WorkingImage(filePath:item.filePath,width:item.width,height:item.height);
+      });
       status = _rf('status.upscaleDone',
           {'spent': await _finishQuotedRun(token, before)});
     });
@@ -5607,9 +5624,11 @@ class AppState extends ChangeNotifier {
     bool useAsWorkbench = false,
     int? sourceRevision,
     WorkingImage? latestI2IResult,
+    VoidCallback? beforeCommit,
   }) async {
     await _preloadCompletedItems(items);
     if (_compatibleDisposed) return;
+    beforeCommit?.call();
     final sameInput = sourceRevision == null || sourceRevision == _workbenchLoadRevision;
     if (sameInput && latestI2IResult != null) _latestI2IResult = latestI2IResult;
     _prependHistory(items, useAsWorkbench: sameInput && useAsWorkbench);

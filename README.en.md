@@ -18,7 +18,7 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Positive preset folders + one-click clear prompt + interaction polish**: both desktop and mobile now support creating, renaming, and deleting collapsible folders for positive prompt presets (grouping multiple outfits per character with filtering, one-click category switching, and cross-platform backup/restore); added one-click prompt clearing with undo across main and character prompt editors; desktop aligns Find and Clear on the same footer row with smooth zero-jump toolbar/find animations and tightened preset dialog and redesigned-UI layouts.
+- **Fix mobile before/after comparison slider + Enhance comparison placement + desktop inpaint compare alignment**: fixed mobile `BeforeAfterCompare` clipping under `StackFit.expand` tight constraints so dragging across inpaint/i2i/enhance/upscale/director properly reveals before vs after instead of always showing the before image; moved the mobile Enhance comparison control back from Director to the Enhance panel; fixed desktop inpaint compare zoomed alignment and divider drag tracking; moved the desktop "Keep original data when copying images" toggle into Settings → Data & Storage right below saved-image metadata.
 
 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

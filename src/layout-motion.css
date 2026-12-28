@@ -134,7 +134,7 @@ html :is(.history-item,.aitag-card,.works-tile,.favorite-image) img {animation:n
 html :is(.progress-fill,.progress-bar-fill,.queue-progress-fill) {transition:width 200ms linear,transform 200ms linear;}
 /* 14/15. Themes, pointer drawing, zoom and resizing must respond immediately. */
 html[data-studio-theme-changing] *,html[data-studio-theme-changing] *::before,html[data-studio-theme-changing] *::after {transition:none!important;}
-html :is(canvas,.inpaint-base-img,.inpaint-cursor,.inpaint-region-overlay,.inpaint-mask-canvas,.ws-resizer) {transition:none!important;animation:none!important;}
+html :is(canvas,.inpaint-base-img,.inpaint-compare-img,.inpaint-cursor,.inpaint-region-overlay,.inpaint-mask-canvas,.ws-resizer) {transition:none!important;animation:none!important;}
 @keyframes studio-view-in {from{opacity:0}to{opacity:1}}
 @keyframes studio-view-out {from{opacity:1}to{opacity:0}}
 @keyframes studio-feedback {from{opacity:.65;scale:.8}to{opacity:0;scale:1.15}}

@@ -14,7 +14,7 @@ class _AutomaticComparisonControlState extends State<AutomaticComparisonControl>
  final s=context.watch<AppState>(),labels=comparisonLabels(s.settings.language);
  final automatic=normalizeAutomaticComparison(s.settings.automaticComparison)[widget.surface]!;
  final before=s.comparisonBefore,after=s.comparisonAfter;
- final canCompare=s.comparisonSurface==widget.surface && before!=null && after!=null;
+ final canCompare=s.comparisonSurface==widget.surface && before!=null && after!=null && before.filePath!=after.filePath;
  final next='${widget.surface}|${before?.filePath}|${after?.filePath}';
  if(identity!=next){identity=next;manual=false;}
  if(canCompare&&s.comparisonAutoOpenPending){manual=automatic;s.comparisonAutoOpenPending=false;}

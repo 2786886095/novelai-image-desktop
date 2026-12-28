@@ -5844,11 +5844,17 @@ function ZoomableImageStage({
   const [intrinsicSize, setIntrinsicSize] = useState({ width: 0, height: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const [isOverImage, setIsOverImage] = useState(false);
-  const [compareEnabled,setCompareEnabled]=useResultComparison(comparisonSurface,image.id ?? image.fileUrl,compareBeforeImage?.filePath ?? compareBeforeImage?.fileUrl ?? "",Boolean(compareBeforeImage?.fileUrl),automaticComparison);
+  const canCompare = Boolean(
+    compareBeforeImage?.fileUrl &&
+    compareBeforeImage.fileUrl !== image.fileUrl &&
+    (!compareBeforeImage.filePath ||
+      !image.filePath ||
+      compareBeforeImage.filePath !== image.filePath),
+  );
+  const [compareEnabled,setCompareEnabled]=useResultComparison(comparisonSurface,image.id ?? image.fileUrl,compareBeforeImage?.filePath ?? compareBeforeImage?.fileUrl ?? "",canCompare,automaticComparison);
   wheelTransformRef.current = { zoom, pan };
   const language = useAppStore((state) => state.settings?.language);
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
-  const canCompare = Boolean(compareBeforeImage?.fileUrl);
   const history = useAppStore((state) => state.history);
   const navigation = useMemo(() => imageStageNavigation(history, image), [history, image]);
   const navigationText = historyPickerText(language);
@@ -7342,6 +7348,12 @@ export function SettingsModal({ onClose, variant = "modal" }: { onClose: () => v
                   label={t("settings.keepMetadata")}
                   description={t("settings.keepMetadataDesc")}
                 />
+                <Toggle
+                  checked={settings.copyImageMetadata ?? false}
+                  onChange={(v) => void update("copyImageMetadata", v)}
+                  label={favoritesText(settings.language).copyMetadata}
+                  description={favoritesText(settings.language).copyMetadataHint}
+                />
                 <label className="field">
                   <span>{t("settings.imageOutputFormat")}</span>
                   <SelectMenuCompat
@@ -7413,12 +7425,6 @@ export function SettingsModal({ onClose, variant = "modal" }: { onClose: () => v
                   <span>{settingsSectionText.performance.strategyDesc}</span>
                 </div>
                 <div className="toggle-list">
-                  <Toggle
-                    checked={settings.copyImageMetadata ?? false}
-                    onChange={(v) => void update("copyImageMetadata", v)}
-                    label={favoritesText(settings.language).copyMetadata}
-                    description={favoritesText(settings.language).copyMetadataHint}
-                  />
                   <Toggle
                     checked={settings.superDrop}
                     onChange={(v) => void update("superDrop", v)}

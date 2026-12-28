@@ -1383,7 +1383,7 @@ body::after {
 }
 
 /* Never animate canvas / drawing / drag-resizer coordinates, and honor reduced motion */
-html body :is(canvas, .inpaint-base-img, .inpaint-cursor, .inpaint-region-overlay, .inpaint-mask-canvas, .ws-resizer, .workbench-dock-resizer, .shell-rail-resizer, .image-preview-stage > img, .image-preview-transform, .char-position-marker) {
+html body :is(canvas, .inpaint-base-img, .inpaint-compare-img, .inpaint-cursor, .inpaint-region-overlay, .inpaint-mask-canvas, .ws-resizer, .workbench-dock-resizer, .shell-rail-resizer, .image-preview-stage > img, .image-preview-transform, .char-position-marker) {
   transition: none !important;
 }
 html.motion-reduced,
