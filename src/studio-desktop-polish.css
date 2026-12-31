@@ -88,6 +88,26 @@ html body .select-menu-popover .disclosure-options > button.select-menu-option[r
   text-align: start;
 }
 .workbench-empty-action { margin-block-start: 10px; }
+/* Consistent tabular numerals across balances, quotas, counters, resolutions, and inputs. */
+.app-shell[data-studio-surface] :is(
+  .cost-primary,
+  .cost-balance,
+  .account-mini,
+  .account-opus-main,
+  .opus-usage-value,
+  .opus-usage-metric strong,
+  .opus-usage-refill,
+  .history-meta,
+  .resolution-actual,
+  .weight-preview-summary,
+  .status-bar,
+  .title-ver,
+  .queue-panel,
+  .effort-usage-estimate,
+  input[type="number"]
+) {
+  font-variant-numeric: tabular-nums;
+}
 @media (forced-colors: active) {
   .app-shell[data-studio-surface] :is(button,input,select,textarea):focus-visible { outline: 2px solid Highlight; }
 }

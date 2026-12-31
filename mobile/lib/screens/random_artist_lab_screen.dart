@@ -755,7 +755,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
           'variation': '權重浮動（±%）',
           'generate': '生成權重微調候選',
           'noArtists': '未識別到 artist: 畫師標籤。',
-          'copied': '已複製 ✓',
+          'copied': '已複製',
           'copiedArtists': '畫師串已複製到剪貼簿。',
           'copiedFull': '完整提示詞已複製到剪貼簿。',
         };
@@ -769,7 +769,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
           'variation': 'Weight variation (±%)',
           'generate': 'Generate weight-tuned candidates',
           'noArtists': 'No artist: tags were recognized.',
-          'copied': 'Copied ✓',
+          'copied': 'Copied',
           'copiedArtists': 'Artist string copied to the clipboard.',
           'copiedFull': 'Full prompt copied to the clipboard.',
         };
@@ -782,7 +782,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
           'variation': '重み変動（±%）',
           'generate': '重み候補を生成',
           'noArtists': 'artist: 画家タグを認識できませんでした。',
-          'copied': 'コピー済み ✓',
+          'copied': 'コピー済み',
           'copiedArtists': '画家列をクリップボードへコピーしました。',
           'copiedFull': '完全プロンプトをクリップボードへコピーしました。',
         };
@@ -795,7 +795,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
           'variation': '가중치 변동 (±%)',
           'generate': '가중치 후보 생성',
           'noArtists': 'artist: 작가 태그를 인식하지 못했습니다.',
-          'copied': '복사됨 ✓',
+          'copied': '복사됨',
           'copiedArtists': '작가 문자열을 클립보드에 복사했습니다.',
           'copiedFull': '전체 프롬프트를 클립보드에 복사했습니다.',
         };
@@ -808,7 +808,7 @@ class _RandomArtistLabScreenState extends State<RandomArtistLabScreen> {
           'variation': '权重浮动（±%）',
           'generate': '生成权重微调候选',
           'noArtists': '没有识别到 artist: 画师标签。',
-          'copied': '已复制 ✓',
+          'copied': '已复制',
           'copiedArtists': '画师串已复制到剪贴板。',
           'copiedFull': '完整提示词已复制到剪贴板。',
         };

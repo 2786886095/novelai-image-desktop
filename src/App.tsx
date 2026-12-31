@@ -790,11 +790,21 @@ function OpusUsageDialog({ onClose }: { onClose: () => void }) {
         </header>
         <p>{t("opusUsage.explanation")}</p>
         {usage ? <>
-          <div className="opus-usage-value">
-            <strong>{f("opusUsage.remaining", { percent: Math.round(remainingPercent * 10) / 10, images: remainingImages })}</strong>
+          <div className="opus-usage-metrics" aria-label={f("opusUsage.remaining", { percent: Math.round(remainingPercent * 10) / 10, images: remainingImages })}>
+            <div className="opus-usage-metric">
+              <span>{t("opusUsage.remainingLabel")}</span>
+              <strong>{Math.round(remainingPercent * 10) / 10}%</strong>
+            </div>
+            <div className="opus-usage-metric">
+              <span>{t("opusUsage.estimatedLabel")}</span>
+              <strong>{f("opusUsage.compactImages", { images: remainingImages })}</strong>
+            </div>
           </div>
           <div className="opus-usage-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={remainingPercent}>
-            <div style={{ width: `${remainingPercent}%` }} />
+            <div className="opus-usage-fill" style={{ width: `${remainingPercent}%` }} />
+            <span className="opus-usage-tick" style={{ left: "25%" }} aria-hidden="true" />
+            <span className="opus-usage-tick" style={{ left: "50%" }} aria-hidden="true" />
+            <span className="opus-usage-tick" style={{ left: "75%" }} aria-hidden="true" />
           </div>
           {refillPercent > 0 && <p className="opus-usage-refill">{f("opusUsage.refill", { percent: refillPercent, images: refillImages })}</p>}
           {usage.isNegative && <p className="opus-usage-warning">{t("opusUsage.empty")}</p>}
@@ -4205,17 +4215,25 @@ function AccountAndRunButton({
                   onClick={() => void enqueueGeneration()}
                   disabled={Boolean(waitingRelay) || queueAdding || mediumBlocked}
                 >
-                  {queueAdding
-                    ? t("account.addingQueueCost")
-                    : generationQueueLength > 0
-                      ? f("account.addQueueWaiting", { count: generationQueueLength })
-                      : t("account.addQueue")}
+                  {queueAdding ? (
+                    t("account.addingQueueCost")
+                  ) : (
+                    <>
+                      <Icon name="plus" />
+                      <span>
+                        {generationQueueLength > 0
+                          ? f("account.addQueueWaiting", { count: generationQueueLength })
+                          : t("account.addQueue")}
+                      </span>
+                    </>
+                  )}
                 </Button>
               ) : null}
               {waitingRelay ? (
                 <div className="relay-wait-tools">
                   {allowQueue && <button className="relay-tool-btn" type="button" onClick={togglePause}>
-                    {t(queuePaused ? "account.resume" : "account.pause")}
+                    <Icon name={queuePaused ? "play" : "pause"} />
+                    <span>{t(queuePaused ? "account.resume" : "account.pause")}</span>
                   </button>}
                   <span className="relay-wait-exit">
                     <button className="relay-tool-btn" type="button" onClick={() => void cancel()} aria-label={t("relay.cancel")}>
@@ -4227,11 +4245,13 @@ function AccountAndRunButton({
               ) : <div className={clsx("run-button-row", !allowQueue && !queuePaused && "single-action")}>
                 {allowQueue || queuePaused ? (
                   <Button variant="secondary" className="run-row-btn" onClick={togglePause}>
-                    {queuePaused ? t("account.resume") : t("account.pause")}
+                    <Icon name={queuePaused ? "play" : "pause"} />
+                    <span>{queuePaused ? t("account.resume") : t("account.pause")}</span>
                   </Button>
                 ) : null}
                 <Button variant="danger" className="run-row-btn" onClick={() => void cancel()}>
-                  {t("account.stop")}
+                  <Icon name="close" />
+                  <span>{t("account.stop")}</span>
                 </Button>
               </div>}
             </div>

@@ -26,6 +26,7 @@ html:not(.theme-dark) {
   --rail-active: #ffffff;
 
   --border: #ddd9e8;
+  --border-subtle: color-mix(in srgb, var(--border) 62%, transparent);
   --border-strong: #c0b8d6;
   --qf-plate: rgba(34, 28, 56, 0.09);
 
@@ -61,11 +62,18 @@ html:not(.theme-dark) {
 
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
 
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
   --radius-sm: 6px;
   --radius-md: 8px;
-  --radius-lg: 13px;
+  --radius-lg: 12px;
   --radius-xl: 16px;
-  --radius-2xl: 17px;
+  --radius-2xl: 16px;
 
   --shadow-sm: 0 1px 0 rgba(32, 34, 32, 0.06);
   --shadow-md: 0 6px 18px rgba(32, 34, 32, 0.08);
@@ -90,6 +98,7 @@ html.theme-dark {
   --rail-active: #27223a;
 
   --border: #302b44;
+  --border-subtle: color-mix(in srgb, var(--border) 68%, transparent);
   --border-strong: #474063;
   --qf-plate: rgba(0, 0, 0, 0.45);
 
@@ -268,7 +277,7 @@ html.theme-dark .studio-shell .history-panel,
 html.theme-dark .studio-shell .canvas-area {
   background: var(--bg-panel) !important;
   background-image: none !important;
-  border: 1px solid var(--border) !important;
+  border: 1px solid var(--border-subtle) !important;
   border-radius: var(--radius-lg);
   box-shadow: none;
   backdrop-filter: none !important;
@@ -279,7 +288,7 @@ html.theme-dark .studio-shell .canvas-area {
 }
 .studio-shell .left-panel .panel-head,
 html.theme-dark .studio-shell .left-panel .panel-head {
-  border-bottom: 1px solid var(--border) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
   background: var(--bg-panel) !important;
 }
 .studio-shell .left-panel .panel-head > span,
@@ -324,8 +333,9 @@ html.theme-dark .studio-shell .empty-canvas {
 .studio-shell .empty-canvas strong { font-size: 18px; color: var(--text-primary); }
 .studio-shell .empty-canvas > span:not(.empty-illustration):not(.empty-shortcuts) { color: var(--text-secondary); }
 .studio-shell .empty-shortcuts > span {
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  border: 0;
+  padding: 4px 10px;
   color: var(--text-secondary);
   border-radius: 999px;
 }
@@ -333,21 +343,22 @@ html.theme-dark .studio-shell .empty-canvas {
 /* ── 4. Cost Preview Card & Left Footer (Clean in Both Light & Dark) ───── */
 html body .cost-row.cost-card {
   position: relative;
-  margin-top: 10px;
-  padding: 10px 12px 10px 14px;
-  border: 1px solid var(--border) !important;
-  border-left: 3px solid var(--accent) !important;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle) !important;
   border-radius: var(--radius-md);
   background: var(--bg-canvas) !important;
   color: var(--text-primary);
   box-shadow: none !important;
+  font-variant-numeric: tabular-nums;
 }
 html body .cost-row.cost-card.cost-free {
-  border-left-color: var(--success) !important;
+  background: color-mix(in srgb, var(--success-soft) 42%, var(--bg-canvas)) !important;
+  border-color: color-mix(in srgb, var(--success) 24%, var(--border-subtle)) !important;
 }
 html body .cost-row.cost-card.cost-warn {
-  border-left-color: var(--danger) !important;
-  background: color-mix(in srgb, var(--danger-soft) 40%, var(--bg-canvas)) !important;
+  border-color: color-mix(in srgb, var(--danger) 32%, var(--border-subtle)) !important;
+  background: color-mix(in srgb, var(--danger-soft) 44%, var(--bg-canvas)) !important;
 }
 html body .cost-row.cost-card > div:first-child > span {
   font-size: 12.5px;

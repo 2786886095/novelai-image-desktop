@@ -119,6 +119,8 @@ Map<String, String> _opusUsageText(String language) {
         'body':
             'Opus 包含一般解析度、最多 28 步的免費 NovelAI Diffusion V5 生成。額度會自動補充；用完後仍可消耗 Anlas。',
         'remaining': '剩餘',
+        'remainingLabel': '剩餘免費額度',
+        'estimatedLabel': '預計可生成',
         'images': '張圖片',
         'refill': '目前每天恢復',
         'unavailable': '官網暫未返回 V5 Opus 額度資料。',
@@ -134,6 +136,8 @@ Map<String, String> _opusUsageText(String language) {
         'body':
             'Opus includes free NovelAI Diffusion V5 generations at normal resolutions and up to 28 steps. The allowance refills automatically; after it is depleted, V5 can still spend Anlas.',
         'remaining': 'remaining',
+        'remainingLabel': 'Remaining allowance',
+        'estimatedLabel': 'Estimated images',
         'images': 'images',
         'refill': 'Currently refills per day',
         'unavailable': 'NovelAI did not return V5 Opus allowance data yet.',
@@ -149,6 +153,8 @@ Map<String, String> _opusUsageText(String language) {
         'body':
             'Opus では通常解像度・最大 28 ステップの NovelAI Diffusion V5 生成を無料枠で利用できます。枠は自動回復し、使い切った後も Anlas を消費できます。',
         'remaining': '残り',
+        'remainingLabel': '残り無料枠',
+        'estimatedLabel': '生成可能目安',
         'images': '枚',
         'refill': '1 日の回復',
         'unavailable': 'NovelAI から V5 Opus 枠の情報が返されていません。',
@@ -164,6 +170,8 @@ Map<String, String> _opusUsageText(String language) {
         'body':
             'Opus에는 일반 해상도와 최대 28스텝의 무료 NovelAI Diffusion V5 생성이 포함됩니다. 한도는 자동 회복되며, 소진 후에도 Anlas를 사용할 수 있습니다.',
         'remaining': '남음',
+        'remainingLabel': '남은 무료 한도',
+        'estimatedLabel': '예상 생성량',
         'images': '장',
         'refill': '하루 회복',
         'unavailable': 'NovelAI에서 V5 Opus 한도 데이터를 반환하지 않았습니다.',
@@ -179,6 +187,8 @@ Map<String, String> _opusUsageText(String language) {
         'body':
             'Opus 包含普通分辨率、最多 28 步的免费 NovelAI Diffusion V5 生成。额度会自动补充；用完后仍可消耗 Anlas。',
         'remaining': '剩余',
+        'remainingLabel': '剩余免费额度',
+        'estimatedLabel': '预计可生成',
         'images': '张图片',
         'refill': '目前每天恢复',
         'unavailable': '官网暂未返回 V5 Opus 额度数据。',
@@ -208,6 +218,38 @@ Future<void> _showOpusUsageDialog(BuildContext context) async {
         final refillImages = estimateOpusImages(state.params, refill);
         final officialSyncOk =
             !state.account.stale && state.account.opusUsageUpdatedAt != null;
+        final scheme = Theme.of(context).colorScheme;
+        final textTheme = Theme.of(context).textTheme;
+        Widget metricBox(String label, String value) => Expanded(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: StudioSpacing.md,
+                  vertical: StudioSpacing.md,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(StudioRadii.control),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: textTheme.labelSmall
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: StudioSpacing.xs),
+                    Text(
+                      value,
+                      style: textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: StudioTheme.tabularFigures,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
         return AlertDialog(
           title: Text(text['title']!),
           content: ConstrainedBox(
@@ -217,31 +259,42 @@ Future<void> _showOpusUsageDialog(BuildContext context) async {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(text['body']!),
-                const SizedBox(height: 18),
+                const SizedBox(height: StudioSpacing.lg),
                 if (usage != null) ...[
-                  Text(
-                    '${text['remaining']} ${percent.toStringAsFixed(percent % 1 == 0 ? 0 : 1)}% (~$images ${text['images']})',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
+                  Row(
+                    children: [
+                      metricBox(
+                        text['remainingLabel']!,
+                        '${percent.toStringAsFixed(percent % 1 == 0 ? 0 : 1)}%',
+                      ),
+                      const SizedBox(width: StudioSpacing.md),
+                      metricBox(
+                        text['estimatedLabel']!,
+                        '~$images ${text['images']}',
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: StudioSpacing.md),
                   Semantics(
                     label: '${text['remaining']} $percent%',
                     value: '$percent%',
                     child: LinearProgressIndicator(
                       value: percent / 100,
-                      minHeight: 12,
+                      minHeight: 8,
                       borderRadius: BorderRadius.circular(StudioRadii.pill),
                     ),
                   ),
                   if (refill > 0) ...[
-                    const SizedBox(height: 14),
+                    const SizedBox(height: StudioSpacing.md),
                     Text(
-                        '${text['refill']} ${refill.toStringAsFixed(refill % 1 == 0 ? 0 : 1)}% (~$refillImages ${text['images']})'),
+                      '${text['refill']} ${refill.toStringAsFixed(refill % 1 == 0 ? 0 : 1)}% (~$refillImages ${text['images']})',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontFeatures: StudioTheme.tabularFigures,
+                      ),
+                    ),
                   ],
-                  const SizedBox(height: 10),
+                  const SizedBox(height: StudioSpacing.sm),
                   Row(
                     children: [
                       Icon(
@@ -250,23 +303,22 @@ Future<void> _showOpusUsageDialog(BuildContext context) async {
                             : Icons.cloud_done_outlined,
                         size: 16,
                         color: !officialSyncOk
-                            ? Theme.of(context).colorScheme.error
-                            : Theme.of(context).colorScheme.primary,
+                            ? scheme.error
+                            : scheme.primary,
                       ),
-                      const SizedBox(width: 7),
+                      const SizedBox(width: StudioSpacing.sm),
                       Expanded(
                         child: Text(
                           !officialSyncOk ? text['stale']! : text['synced']!,
-                          style: Theme.of(context).textTheme.bodySmall,
+                          style: textTheme.bodySmall,
                         ),
                       ),
                     ],
                   ),
                   if (usage.isNegative) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: StudioSpacing.sm),
                     Text(text['empty']!,
-                        style: TextStyle(
-                            color: Theme.of(context).colorScheme.error)),
+                        style: TextStyle(color: scheme.error)),
                   ],
                 ] else
                   Text(text['unavailable']!),
@@ -6529,16 +6581,22 @@ class _GenerationQueuePanel extends StatelessWidget {
     final pending = (progress.total - finished - 1).clamp(0, progress.total);
     final manuallyQueued = state.generationQueue.length;
     final batchPending = (pending - manuallyQueued).clamp(0, pending);
+    final scheme = Theme.of(context).colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(8),
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(StudioRadii.control),
         border: Border.all(
-          color: Theme.of(context).colorScheme.outlineVariant,
+          color: scheme.outlineVariant.withOpacity(0.55),
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+        padding: const EdgeInsets.fromLTRB(
+          StudioSpacing.md,
+          StudioSpacing.sm,
+          StudioSpacing.sm,
+          StudioSpacing.sm,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -6547,7 +6605,10 @@ class _GenerationQueuePanel extends StatelessWidget {
                 Expanded(
                   child: Text(
                     '${text.queue} · ${text.running}${pending > 0 ? ' / $pending ${text.queued}' : ''}',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: StudioTheme.tabularFigures,
+                    ),
                   ),
                 ),
                 if (pending > 0)
@@ -6573,11 +6634,14 @@ class _GenerationQueuePanel extends StatelessWidget {
               ],
             ),
             if(state.stationWait!=null) _StationWaitNotice(state:state),
+            const SizedBox(height: StudioSpacing.xs),
             LinearProgressIndicator(
               value: progress.total <= 0 ? null : finished / progress.total,
+              minHeight: 6,
+              borderRadius: BorderRadius.circular(StudioRadii.pill),
             ),
             if (!state.queueCollapsed) ...[
-              const SizedBox(height: 5),
+              const SizedBox(height: StudioSpacing.sm),
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(

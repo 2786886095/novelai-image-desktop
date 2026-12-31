@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../artist/weight_distribution.dart';
+import 'studio_theme.dart';
 
 class _DeferredNumberField extends StatefulWidget {
   final double value;
@@ -64,6 +65,7 @@ class _DeferredNumberFieldState extends State<_DeferredNumberField> {
   Widget build(BuildContext context) => TextFormField(
         controller: _controller,
         focusNode: _focusNode,
+        style: const TextStyle(fontFeatures: StudioTheme.tabularFigures),
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
         decoration: const InputDecoration(
           isDense: true,
@@ -149,22 +151,60 @@ class WeightDistributionControls extends StatelessWidget {
 
   Widget _preview(BuildContext context, WeightDistributionConfig normalized) {
     final bins = buildWeightDistributionPreview(lower, upper, normalized);
+    final scheme = Theme.of(context).colorScheme;
+    final chipStyle = Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: scheme.onSurfaceVariant,
+          fontFeatures: StudioTheme.tabularFigures,
+        );
+    Widget summaryChip(String label, String value) => Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: StudioSpacing.sm,
+            vertical: StudioSpacing.xs,
+          ),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainer,
+            borderRadius: BorderRadius.circular(StudioRadii.pill),
+          ),
+          child: Text('$label $value', style: chipStyle),
+        );
     return Semantics(
       label: '权重概率预览，柱越高表示附近权重越容易出现',
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+        padding: const EdgeInsets.fromLTRB(
+          StudioSpacing.lg,
+          StudioSpacing.md,
+          StudioSpacing.lg,
+          StudioSpacing.sm,
+        ),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerLowest,
-          border:
-              Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-          borderRadius: BorderRadius.circular(12),
+          color: scheme.surfaceContainerLowest,
+          border: Border.all(color: scheme.outlineVariant.withOpacity(0.55)),
+          borderRadius: BorderRadius.circular(StudioRadii.panel),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _label(context, '权重概率预览', '按当前参数精确计算，不使用随机模拟。柱越高，附近权重越容易出现。'),
-            const SizedBox(height: 8),
+            Wrap(
+              spacing: StudioSpacing.sm,
+              runSpacing: StudioSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                _label(context, '权重概率预览', '按当前参数精确计算，不使用随机模拟。柱越高，附近权重越容易出现。'),
+                Wrap(
+                  spacing: StudioSpacing.xs,
+                  children: [
+                    summaryChip('峰值', normalized.mode.toStringAsFixed(1)),
+                    summaryChip(
+                      '平衡',
+                      '${(normalized.softBalance * 100).round()}%',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: StudioSpacing.sm),
             SizedBox(
               height: 152,
               child: CustomPaint(
@@ -173,9 +213,10 @@ class WeightDistributionControls extends StatelessWidget {
                   lower: lower,
                   upper: upper,
                   mode: normalized.mode,
-                  color: Theme.of(context).colorScheme.primary,
-                  axisColor: Theme.of(context).colorScheme.outlineVariant,
-                  labelColor: Theme.of(context).colorScheme.onSurfaceVariant,
+                  color: scheme.primary,
+                  surfaceColor: scheme.surfaceContainerLowest,
+                  axisColor: scheme.outlineVariant,
+                  labelColor: scheme.onSurfaceVariant,
                 ),
                 size: Size.infinite,
               ),
@@ -285,6 +326,7 @@ class _WeightDistributionPreviewPainter extends CustomPainter {
   final double upper;
   final double mode;
   final Color color;
+  final Color surfaceColor;
   final Color axisColor;
   final Color labelColor;
 
@@ -294,6 +336,7 @@ class _WeightDistributionPreviewPainter extends CustomPainter {
     required this.upper,
     required this.mode,
     required this.color,
+    required this.surfaceColor,
     required this.axisColor,
     required this.labelColor,
   });
@@ -311,7 +354,7 @@ class _WeightDistributionPreviewPainter extends CustomPainter {
     final highest =
         bins.fold<double>(0, (value, item) => item > value ? item : value);
     final barWidth = chartWidth / bins.length;
-    final barPaint = Paint()..color = color.withOpacity(.52);
+    final barPaint = Paint()..color = color.withOpacity(0.20);
     _drawAxes(canvas, chartLeft, chartRight, chartTop, chartBottom);
     final curvePoints = <Offset>[];
     for (var index = 0; index < bins.length; index++) {
@@ -320,8 +363,8 @@ class _WeightDistributionPreviewPainter extends CustomPainter {
           : (bins[index] / highest * chartHeight).clamp(1.0, chartHeight);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTWH(chartLeft + index * barWidth + 1, chartBottom - height,
-              (barWidth - 2).clamp(1, barWidth), height),
+          Rect.fromLTWH(chartLeft + index * barWidth + 1.5,
+              chartBottom - height, (barWidth - 3).clamp(1, barWidth), height),
           const Radius.circular(2),
         ),
         barPaint,
@@ -331,22 +374,48 @@ class _WeightDistributionPreviewPainter extends CustomPainter {
         chartBottom - (highest <= 0 ? 0 : bins[index] / highest * chartHeight),
       ));
     }
-    _drawCurve(canvas, curvePoints);
+    _drawCurve(canvas, curvePoints, chartTop, chartBottom);
     final span = upper - lower;
-    final modeX = span <= 0
-        ? chartLeft + chartWidth / 2
-        : chartLeft + ((mode - lower) / span).clamp(0, 1) * chartWidth;
+    final modeRatio = span <= 0 ? 0.5 : ((mode - lower) / span).clamp(0.0, 1.0);
+    final modeX = chartLeft + modeRatio * chartWidth;
     final modePaint = Paint()
-      ..color = color
-      ..strokeWidth = 2;
-    canvas.drawLine(
-        Offset(modeX, chartTop - 1), Offset(modeX, chartBottom + 3), modePaint);
+      ..color = color.withOpacity(0.85)
+      ..strokeWidth = 1.5;
+    for (var y = chartTop; y < chartBottom + 2; y += 6) {
+      canvas.drawLine(
+        Offset(modeX, y),
+        Offset(modeX, (y + 3).clamp(chartTop, chartBottom + 2)),
+        modePaint,
+      );
+    }
+    if (curvePoints.isNotEmpty) {
+      final peakIndex =
+          (modeRatio * (curvePoints.length - 1)).round().clamp(0, curvePoints.length - 1);
+      final peakCenter = Offset(modeX, curvePoints[peakIndex].dy);
+      canvas.drawCircle(peakCenter, 3.5, Paint()..color = surfaceColor);
+      canvas.drawCircle(
+        peakCenter,
+        3.5,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2,
+      );
+    }
 
-    final style =
-        TextStyle(color: labelColor, fontSize: 10, fontWeight: FontWeight.w600);
-    void label(String text, double x, TextAlign align) {
+    final style = TextStyle(
+      color: labelColor,
+      fontSize: 10,
+      fontWeight: FontWeight.w500,
+      fontFeatures: StudioTheme.tabularFigures,
+    );
+    final modeLabelStyle = style.copyWith(
+      color: color,
+      fontWeight: FontWeight.w700,
+    );
+    void label(String text, double x, TextAlign align, {bool highlight = false}) {
       final painter = TextPainter(
-          text: TextSpan(text: text, style: style),
+          text: TextSpan(text: text, style: highlight ? modeLabelStyle : style),
           textDirection: TextDirection.ltr,
           textAlign: align)
         ..layout();
@@ -360,11 +429,18 @@ class _WeightDistributionPreviewPainter extends CustomPainter {
     }
 
     label(lower.toStringAsFixed(1), chartLeft, TextAlign.left);
-    label(mode.toStringAsFixed(1), modeX, TextAlign.center);
+    label(mode.toStringAsFixed(1), modeX, TextAlign.center, highlight: true);
     label(upper.toStringAsFixed(1), chartRight, TextAlign.right);
 
     final axisTitle = TextPainter(
-      text: TextSpan(text: '权重', style: style),
+      text: TextSpan(
+        text: '权重',
+        style: TextStyle(
+          color: labelColor,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
       textDirection: TextDirection.ltr,
     )..layout();
     axisTitle.paint(
@@ -376,12 +452,16 @@ class _WeightDistributionPreviewPainter extends CustomPainter {
   void _drawAxes(
       Canvas canvas, double left, double right, double top, double bottom) {
     final gridPaint = Paint()
-      ..color = axisColor.withOpacity(.7)
+      ..color = axisColor.withOpacity(0.45)
       ..strokeWidth = 1;
     final axisPaint = Paint()
-      ..color = labelColor.withOpacity(.7)
-      ..strokeWidth = 1.2;
-    final style = TextStyle(color: labelColor, fontSize: 9);
+      ..color = labelColor.withOpacity(0.55)
+      ..strokeWidth = 1;
+    final style = TextStyle(
+      color: labelColor,
+      fontSize: 9,
+      fontFeatures: StudioTheme.tabularFigures,
+    );
     for (final ratio in const [0.0, .25, .5, .75, 1.0]) {
       final y = bottom - ratio * (bottom - top);
       canvas.drawLine(Offset(left, y), Offset(right, y), gridPaint);
@@ -391,11 +471,11 @@ class _WeightDistributionPreviewPainter extends CustomPainter {
       )..layout();
       label.paint(canvas, Offset(left - label.width - 6, y - label.height / 2));
     }
-    canvas.drawLine(Offset(left, top), Offset(left, bottom), axisPaint);
     canvas.drawLine(Offset(left, bottom), Offset(right, bottom), axisPaint);
   }
 
-  void _drawCurve(Canvas canvas, List<Offset> points) {
+  void _drawCurve(
+      Canvas canvas, List<Offset> points, double top, double bottom) {
     if (points.isEmpty) return;
     final path = Path()..moveTo(points.first.dx, points.first.dy);
     for (var index = 1; index < points.length; index++) {
@@ -405,11 +485,26 @@ class _WeightDistributionPreviewPainter extends CustomPainter {
       path.cubicTo(
           middleX, previous.dy, middleX, current.dy, current.dx, current.dy);
     }
+    if (points.length > 1) {
+      final areaPath = Path.from(path)
+        ..lineTo(points.last.dx, bottom)
+        ..lineTo(points.first.dx, bottom)
+        ..close();
+      final areaPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [color.withOpacity(0.22), color.withOpacity(0.02)],
+        ).createShader(
+          Rect.fromLTRB(points.first.dx, top, points.last.dx, bottom),
+        );
+      canvas.drawPath(areaPath, areaPaint);
+    }
     canvas.drawPath(
       path,
       Paint()
         ..color = color
-        ..strokeWidth = 2.2
+        ..strokeWidth = 2.0
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke,
@@ -423,5 +518,6 @@ class _WeightDistributionPreviewPainter extends CustomPainter {
       oldDelegate.upper != upper ||
       oldDelegate.mode != mode ||
       oldDelegate.color != color ||
+      oldDelegate.surfaceColor != surfaceColor ||
       oldDelegate.axisColor != axisColor;
 }

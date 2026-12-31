@@ -158,12 +158,20 @@ function smoothCurvePath(points: Array<{ x: number; y: number }>) {
   return path;
 }
 
+function smoothAreaPath(points: Array<{ x: number; y: number }>, baselineY: number) {
+  if (points.length < 2) return "";
+  const first = points[0];
+  const last = points[points.length - 1];
+  return `${smoothCurvePath(points)} L ${last.x} ${baselineY} L ${first.x} ${baselineY} Z`;
+}
+
 function WeightDistributionPreview({
   label, help, xAxis, yAxis, likely, peak, balanceState, min, max, mode, leftDispersion, rightDispersion, softBalance,
 }: {
   label: string; help: string; xAxis: string; yAxis: string; likely: string; peak: string; balanceState: string; min: number; max: number; mode: number;
   leftDispersion: number; rightDispersion: number; softBalance: number;
 }) {
+  const areaGradientId = useId();
   const bins = useMemo(() => buildWeightDistributionPreview({
     min, max, mode, leftDispersion, rightDispersion, softBalance,
   }, 32), [min, max, mode, leftDispersion, rightDispersion, softBalance]);
@@ -203,6 +211,10 @@ function WeightDistributionPreview({
   });
   const leftCurve = curveSamples.filter((value) => value <= mode).map((value) => toPoint(value, controlledWeightPdf(config, value, "left")));
   const rightCurve = curveSamples.filter((value) => value >= mode).map((value) => toPoint(value, controlledWeightPdf(config, value, "right")));
+  const modePeakY = chartBottom - Math.max(
+    controlledWeightPdf(config, mode, "left"),
+    controlledWeightPdf(config, mode, "right"),
+  ) / peakDensity * chartHeight;
   const highestBin = Math.max(...bins.map((bin) => bin.probability), Number.EPSILON);
   const xTicks = Array.from(new Set([min, min + (max - min) * 0.25, mode, min + (max - min) * 0.75, max].map((value) => Number(value.toFixed(2))))).sort((a, b) => a - b);
   const likelyLeftX = chartLeft + (cumulativeRange[0] - min) / Math.max(Number.EPSILON, max - min) * chartWidth;
@@ -210,6 +222,12 @@ function WeightDistributionPreview({
   return <figure className="weight-distribution-preview">
     <figcaption><FieldTitle label={label} help={help} /><div className="weight-preview-summary"><span><b>{peak}</b> {mode.toFixed(1)}</span><span><b>{likely}</b> {cumulativeRange[0].toFixed(1)}–{cumulativeRange[1].toFixed(1)}</span><span><b>{balanceState}</b> {Math.round(softBalance * 100)}%</span></div></figcaption>
     <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${label}: ${min} - ${mode} - ${max}`} preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <linearGradient id={areaGradientId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.02" />
+        </linearGradient>
+      </defs>
       {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
         const y = chartBottom - ratio * chartHeight;
         return <g key={ratio}>
@@ -217,16 +235,18 @@ function WeightDistributionPreview({
           <text className="weight-preview-y-label" x={chartLeft - 8} y={y + 3} textAnchor="end">{ratio.toFixed(2)}</text>
         </g>;
       })}
-      <line className="weight-preview-axis weight-preview-y-axis" x1={chartLeft} y1={chartTop} x2={chartLeft} y2={chartBottom} />
       <line className="weight-preview-axis" x1={chartLeft} y1={chartBottom} x2={chartRight} y2={chartBottom} />
       <rect className="weight-preview-likely-band" x={likelyLeftX} y={chartTop} width={Math.max(0, likelyRightX - likelyLeftX)} height={chartHeight} rx="4" />
       {bins.map((bin, index) => {
         const barHeight = Math.max(1, bin.probability / highestBin * chartHeight);
-        return <rect key={index} className="weight-preview-bar" x={chartLeft + index * barWidth + 1} y={chartBottom - barHeight} width={Math.max(1, barWidth - 2)} height={barHeight} rx="2" />;
+        return <rect key={index} className="weight-preview-bar" x={chartLeft + index * barWidth + 1.5} y={chartBottom - barHeight} width={Math.max(1, barWidth - 3)} height={barHeight} rx="2" />;
       })}
+      {leftCurve.length > 1 && <path className="weight-preview-area" fill={`url(#${areaGradientId})`} d={smoothAreaPath(leftCurve, chartBottom)} />}
+      {rightCurve.length > 1 && <path className="weight-preview-area" fill={`url(#${areaGradientId})`} d={smoothAreaPath(rightCurve, chartBottom)} />}
       <path className="weight-preview-curve" d={smoothCurvePath(leftCurve)} />
       <path className="weight-preview-curve" d={smoothCurvePath(rightCurve)} />
-      <line className="weight-preview-mode" x1={modeX} y1="7" x2={modeX} y2={chartBottom + 4} />
+      <line className="weight-preview-mode" x1={modeX} y1={chartTop - 4} x2={modeX} y2={chartBottom + 4} />
+      <circle className="weight-preview-mode-dot" cx={modeX} cy={modePeakY} r="4" />
       {xTicks.map((value) => {
         const x = chartLeft + (value - min) / Math.max(Number.EPSILON, max - min) * chartWidth;
         return <g key={value}><line className="weight-preview-tick" x1={x} y1={chartBottom} x2={x} y2={chartBottom + 5} /><text className={Math.abs(value - mode) < 0.001 ? "weight-preview-mode-label" : ""} x={x} y="151" textAnchor="middle">{value.toFixed(1)}</text></g>;

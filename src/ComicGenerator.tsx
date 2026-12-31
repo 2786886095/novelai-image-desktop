@@ -1879,7 +1879,8 @@ export function BatchRedraw({ onBack }: { onBack?: () => void }) {
               </label>
               {running ? (
                 <Button variant="danger" onClick={stop} disabled={cancelling}>
-                  {t("batch.results.stop")}
+                  <Icon name="close" />
+                  <span>{t("batch.results.stop")}</span>
                 </Button>
               ) : (
                 <>
@@ -1888,7 +1889,8 @@ export function BatchRedraw({ onBack }: { onBack?: () => void }) {
                     onClick={() => void runTargets(items)}
                     disabled={readyCount === 0}
                   >
-                    {f("batch.results.start", { count: readyCount })}
+                    <Icon name="play" />
+                    <span>{f("batch.results.start", { count: readyCount })}</span>
                   </Button>
                   <Button
                     variant="secondary"

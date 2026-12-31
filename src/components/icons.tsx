@@ -17,6 +17,7 @@ import {
   MdCenterFocusStrong,
   MdCheck,
   MdCheckCircleOutline,
+  MdChevronLeft,
   MdChevronRight,
   MdCleaningServices,
   MdCloudSync,
@@ -27,6 +28,8 @@ import {
   MdDownload,
   MdDraw,
   MdExpandMore,
+  MdFavorite,
+  MdFavoriteBorder,
   MdFitScreen,
   MdFolder,
   MdFolderOpen,
@@ -48,6 +51,7 @@ import {
   MdOutlineRestore,
   MdOutlineSecurity,
   MdPalette,
+  MdPause,
   MdPersonOutline,
   MdPets,
   MdPlayArrow,
@@ -136,7 +140,11 @@ export type IconName =
   | "loader"
   | "sliders"
   | "moreHorizontal"
+  | "chevronLeft"
   | "chevronRight"
+  | "heart"
+  | "heartFilled"
+  | "pause"
   | "database"
   | "archive"
   | "backup"
@@ -209,7 +217,11 @@ const MATERIAL_ICONS: Partial<Record<IconName, IconType>> = {
   loader: MdSync,
   sliders: MdTune,
   moreHorizontal: MdMoreHoriz,
+  chevronLeft: MdChevronLeft,
   chevronRight: MdChevronRight,
+  heart: MdFavoriteBorder,
+  heartFilled: MdFavorite,
+  pause: MdPause,
   database: MdStorage,
   archive: MdArchive,
   backup: MdBackup,
@@ -576,7 +588,16 @@ const PATHS: Partial<Record<IconName, ReactNode>> = {
       <circle cx="19" cy="12" r="1" />
     </>
   ),
+  chevronLeft: <path d="m15 6-6 6 6 6" />,
   chevronRight: <path d="m9 6 6 6-6 6" />,
+  heart: <path d="M12 20.5s-7-4.4-9-8.8C1.6 8.6 3.5 5 6.8 5c2 0 3.5 1.1 5.2 3 1.7-1.9 3.2-3 5.2-3 3.3 0 5.2 3.6 3.8 6.7-2 4.4-9 8.8-9 8.8Z" />,
+  heartFilled: <path fill="currentColor" d="M12 20.5s-7-4.4-9-8.8C1.6 8.6 3.5 5 6.8 5c2 0 3.5 1.1 5.2 3 1.7-1.9 3.2-3 5.2-3 3.3 0 5.2 3.6 3.8 6.7-2 4.4-9 8.8-9 8.8Z" />,
+  pause: (
+    <>
+      <rect x="6.5" y="5" width="3.5" height="14" rx="1" />
+      <rect x="14" y="5" width="3.5" height="14" rx="1" />
+    </>
+  ),
 };
 
 const LEGACY_ICON_MAP: Record<string, IconName> = {

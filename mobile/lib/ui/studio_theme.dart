@@ -68,6 +68,9 @@ abstract final class StudioRadii {
 abstract final class StudioTheme {
   static const _brand = Color(0xFF7047D8);
   static const _cyan = Color(0xFF08AFC7);
+  static const List<FontFeature> tabularFigures = <FontFeature>[
+    FontFeature.tabularFigures(),
+  ];
 
   static ThemeData light() => _build(Brightness.light);
 
@@ -128,16 +131,24 @@ abstract final class StudioTheme {
           ?.copyWith(fontWeight: FontWeight.w600),
       bodyLarge: foundation.textTheme.bodyLarge?.copyWith(height: 1.35),
       bodyMedium: foundation.textTheme.bodyMedium?.copyWith(height: 1.35),
+      bodySmall: foundation.textTheme.bodySmall
+          ?.copyWith(fontFeatures: tabularFigures),
       labelLarge: foundation.textTheme.labelLarge
           ?.copyWith(fontWeight: FontWeight.w700),
+      labelMedium: foundation.textTheme.labelMedium
+          ?.copyWith(fontFeatures: tabularFigures),
+      labelSmall: foundation.textTheme.labelSmall
+          ?.copyWith(fontFeatures: tabularFigures),
     );
+    final subtleBorder =
+        scheme.outlineVariant.withOpacity(dark ? 0.55 : 0.65);
     final cardTheme = foundation.cardTheme.copyWith(
       elevation: 0,
       margin: EdgeInsets.zero,
       color: scheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(StudioRadii.panel),
-        side: BorderSide(color: scheme.outlineVariant),
+        side: BorderSide(color: subtleBorder),
       ),
     );
 
@@ -256,8 +267,7 @@ abstract final class StudioTheme {
           fontWeight: FontWeight.w700,
         ),
       ),
-      dividerTheme:
-          DividerThemeData(color: scheme.outlineVariant, thickness: 1),
+      dividerTheme: DividerThemeData(color: subtleBorder, thickness: 1),
     );
   }
 }

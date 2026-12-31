@@ -18,7 +18,7 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Custom size preset storage on desktop and mobile**: save frequently used custom canvas dimensions as reusable presets (optional label, automatic 64px / 3 Mi-pixel alignment, rename/edit and delete, up to 48 entries) shared across Text-to-Image, Image-to-Image, Inpaint custom size (automatically guarding sizes over 1600px), Batch Redraw and Tavern character visual settings, with full cross-device backup/restore support.
+- **Cross-platform UI polish (unified grid, visual de-noising, charts/icons & tabular figures)**: standardized 4px/8px spacing and radii across both desktop layouts (Classic & Redesign) and mobile, removed decorative gradients and heavy borders from empty states and panels, replaced raw glyph symbols with monochrome line icons, upgraded the weight distribution chart (gradient area fill + peak marker) and V5 Opus allowance dialog (two-column metrics + precision bar), and enabled tabular numerals with concise real-world copy in all 5 languages.
 
 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 
