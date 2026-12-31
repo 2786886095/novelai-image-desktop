@@ -11,6 +11,7 @@ import { Button, CommittedNumberInput, NumberInput, Toggle, SelectMenuCompat } f
 import { confirmAction } from "./components/confirm";
 import { Icon } from "./components/icons";
 import { QualityPresetControl } from "./components/QualityPresetControl";
+import { CustomSizePresetsBar } from "./components/CustomSizePresetsBar";
 import {
   desktopUiFormat,
   desktopUiText,
@@ -359,6 +360,13 @@ function BatchParamFields({
           </button>
         ))}
       </div>
+      <CustomSizePresetsBar
+        width={value.width}
+        height={value.height}
+        language={language}
+        showHeader
+        onSelect={({ width, height }) => onPatch({ width, height })}
+      />
       <div className="comic-panel-param-controls">
         <label className="comic-field">
           <span>{t("batch.param.model")}</span>

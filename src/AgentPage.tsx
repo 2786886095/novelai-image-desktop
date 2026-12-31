@@ -5,6 +5,7 @@ import styleLabels from "../shared/style-library-ui.json";
 import { pageUi } from "./desktop-page-ui";
 import { supportsNAIMediumEffort } from "./types";
 import { EffortControl } from "./components/EffortControl";
+import { CustomSizePresetsBar } from "./components/CustomSizePresetsBar";
 import { compatibleProposalHint } from "./tavern/compatible-proposal";
 import {useDisclosurePresence, disclosureAttributes} from "./components/disclosure-motion";
 import {AnimatedCollapse} from './components/CharacterEditing';
@@ -2654,6 +2655,13 @@ function ImagePanel({ workspace, conversation, character, defaults, stylePresets
               </div>
             </section>)}
           </div>
+          <CustomSizePresetsBar
+            width={runtime.width}
+            height={runtime.height}
+            language={language}
+            showHeader
+            onSelect={({ width, height }) => updateVisual({ width, height })}
+          />
           <div className="tavern-image-parameter-grid">
             <Field label={tx("width")}><NumericField label={tx("imageWidth")} value={runtime.width} min={64} max={4096} step={64} onCommit={(width) => updateVisual({ width })} /></Field>
             <Field label={tx("height")}><NumericField label={tx("imageHeight")} value={runtime.height} min={64} max={4096} step={64} onCommit={(height) => updateVisual({ height })} /></Field>

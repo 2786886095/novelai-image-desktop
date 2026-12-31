@@ -68,6 +68,7 @@ import {
 import { toLocalMediaUrl } from "./local-media-protocol";
 import { normalizeCharacterCaptions } from "../../src/character-presets";
 import { normalizeNegativePromptPresets, type NegativePromptPreset } from "../../src/negative-prompt-library";
+import { normalizeCustomSizePresets } from "../../src/custom-size-presets";
 import { positivePromptPresetStorageId } from "../../src/positive-prompt-presets";
 import {
   agentAttachmentsDirectory,
@@ -1810,6 +1811,7 @@ async function restoreArchive(
       next.settings = {
         ...defaultSettings(),
         ...incoming,
+        customSizePresets: normalizeCustomSizePresets(incoming.customSizePresets),
         ...devicePaths,
         ...preservedPresets,
         ...preservedApis,

@@ -30,6 +30,7 @@ import '../i18n/app_locales.dart';
 import '../i18n/tavern_ui_text.dart';
 import '../models/nai_models.dart';
 import '../state/app_state.dart';
+import '../ui/custom_size_presets.dart';
 import '../ui/studio_theme.dart';
 
 enum _ComposerMenu { commands, mode, reasoning }
@@ -3010,6 +3011,22 @@ class _AgentScreenState extends State<AgentScreen> {
                           ),
                         ))
                     .toList(),
+              ),
+              const SizedBox(height: 10),
+              AnimatedBuilder(
+                animation: controller.app,
+                builder: (context, _) => CustomSizePresetsSection(
+                  currentWidth: width,
+                  currentHeight: height,
+                  language: controller.app.settings.language,
+                  presets: controller.app.settings.customSizePresets,
+                  onSelect: (w, h) => controller.updateActiveCharacterVisual(
+                    width: w,
+                    height: h,
+                  ),
+                  onSave: controller.app.saveCustomSizePreset,
+                  onDelete: controller.app.deleteCustomSizePreset,
+                ),
               ),
               const SizedBox(height: 10),
               LayoutBuilder(builder: (context, constraints) {

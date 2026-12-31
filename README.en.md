@@ -18,7 +18,7 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Fix mobile before/after comparison slider + Enhance comparison placement + desktop inpaint compare alignment**: fixed mobile `BeforeAfterCompare` clipping under `StackFit.expand` tight constraints so dragging across inpaint/i2i/enhance/upscale/director properly reveals before vs after instead of always showing the before image; moved the mobile Enhance comparison control back from Director to the Enhance panel; fixed desktop inpaint compare zoomed alignment and divider drag tracking; moved the desktop "Keep original data when copying images" toggle into Settings → Data & Storage right below saved-image metadata.
+- **Custom size preset storage on desktop and mobile**: save frequently used custom canvas dimensions as reusable presets (optional label, automatic 64px / 3 Mi-pixel alignment, rename/edit and delete, up to 48 entries) shared across Text-to-Image, Image-to-Image, Inpaint custom size (automatically guarding sizes over 1600px), Batch Redraw and Tavern character visual settings, with full cross-device backup/restore support.
 
 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

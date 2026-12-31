@@ -1751,6 +1751,8 @@ export interface AppSettings {
   // Small reusable phrases inserted into any positive/character prompt. These
   // are intentionally stored separately from whole-prompt presets.
   promptChunks: PromptChunk[];
+  // User-saved custom image size presets (64px-aligned NovelAI dimensions).
+  customSizePresets?: import("./custom-size-presets").CustomSizePreset[];
   lastGenerationState: LastGenerationState | null;
   // Per-tool opt-out for restoring lastGenerationState across restarts.
   // All default true (today's behavior); turning one off means that tool

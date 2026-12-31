@@ -442,7 +442,10 @@ class _InpaintPanelState extends State<_InpaintPanel> {
             const SizedBox(height: 12),
             if(state.inpaintEngine=='novelai') InpaintSizeControls(mode: state.inpaintSizeMode, language: language, custom: state.inpaintCustomSize,
               source: workbench == null ? null : (width:workbench.width,height:workbench.height),
-              region:state.inpaintRegion,onMode: state.setInpaintSizeMode, onSize: state.setInpaintCustomSize),
+              region:state.inpaintRegion,onMode: state.setInpaintSizeMode, onSize: state.setInpaintCustomSize,
+              customSizePresets: state.settings.customSizePresets,
+              onSaveCustomSizePreset: state.saveCustomSizePreset,
+              onDeleteCustomSizePreset: state.deleteCustomSizePreset),
             const SizedBox(height: 16),
             Text(
               language.startsWith('zh') ? '生成后下次重绘使用' : 'Next redraw source',

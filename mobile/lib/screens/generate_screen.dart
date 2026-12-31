@@ -1,4 +1,5 @@
 import '../ui/tag_pack_selector.dart';
+import '../ui/custom_size_presets.dart';
 import '../ui/compact_workbench.dart';
 import '../ui/insufficient_balance_ui.dart';
 import '../ui/managed_dialog.dart';
@@ -3186,6 +3187,23 @@ class GenerationSizeControls extends StatelessWidget {
                   ..height = s.height));
               });
         }).toList(),
+      ),
+      const SizedBox(height: 10),
+      CustomSizePresetsSection(
+        currentWidth: p.width,
+        currentHeight: p.height,
+        language: language,
+        presets: watched.settings.customSizePresets,
+        onSelect: (width, height) {
+          if (imageToImage && watched.workbenchImage != null) {
+            state.setI2ISizeMode('custom');
+          }
+          state.setParam((x) => (x
+            ..width = width
+            ..height = height));
+        },
+        onSave: state.saveCustomSizePreset,
+        onDelete: state.deleteCustomSizePreset,
       ),
       const SizedBox(height: 10),
       Row(

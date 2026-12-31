@@ -1,5 +1,6 @@
 import { pendingHistoryFileEdits, sanitizeGroupFolderName } from "./history-file-path";
 import {normalizeNegativePromptPresets} from "../../src/negative-prompt-library";
+import {normalizeCustomSizePresets} from "../../src/custom-size-presets";
 import {normalizeAutomaticComparison} from "../../src/automatic-comparison";
 import {normalizeTypography,DEFAULT_TYPOGRAPHY} from "../../src/typography";
 import {normalizeSavedAgentModels,agentEffort} from '../../src/agent/model-selections';
@@ -530,6 +531,7 @@ export function defaultSettings(): AppSettings {
     positivePromptPresets: [],
     positivePromptPresetGroups: [],
     promptChunks: [],
+    customSizePresets: [],
     lastGenerationState: null,
     persistGenerateParams: true,
     persistI2IParams: true,
@@ -660,6 +662,7 @@ function normalize(raw: Partial<PersistedData> | null): PersistedData {
         .filter((preset) => preset.id && preset.name)
     : [];
   settings.negativePromptPresets = normalizeNegativePromptPresets(settings.negativePromptPresets);
+  settings.customSizePresets = normalizeCustomSizePresets(settings.customSizePresets);
   settings.positivePromptPresets = Array.isArray(settings.positivePromptPresets)
     ? settings.positivePromptPresets
         .filter((preset) => preset && typeof preset === "object")
@@ -981,7 +984,7 @@ export function setSetting<K extends SettingKey>(key: K, value: AppSettings[K]):
   const replaceCredential = (SENSITIVE_SETTING_KEYS as readonly string[]).includes(key);
   data.settings = {
     ...data.settings,
-    [key]: key === "negativePromptPresets" ? normalizeNegativePromptPresets(value) : key === "automaticComparison" ? normalizeAutomaticComparison(value) : key === "uiTypography" ? normalizeTypography(value) : key === "agentUiPreferences" ? normalizeAgentUiPreferences(value) : key === "language" ? normalizeLanguage(value) : key === "completionSound" ? normalizeCompletionSound(value) : key === "openaiImageEdit" ? normalizeOpenAIImageEditSettings(value) : key === "inpaintEngine" ? (value === "openai" ? "openai" : "novelai") : value,
+    [key]: key === "negativePromptPresets" ? normalizeNegativePromptPresets(value) : key === "customSizePresets" ? normalizeCustomSizePresets(value) : key === "automaticComparison" ? normalizeAutomaticComparison(value) : key === "uiTypography" ? normalizeTypography(value) : key === "agentUiPreferences" ? normalizeAgentUiPreferences(value) : key === "language" ? normalizeLanguage(value) : key === "completionSound" ? normalizeCompletionSound(value) : key === "openaiImageEdit" ? normalizeOpenAIImageEditSettings(value) : key === "inpaintEngine" ? (value === "openai" ? "openai" : "novelai") : value,
   };
   // High-frequency draft updates (every keystroke / slider tick / style switch)
   // and usageCount-only telemetry updates commit immediately to the in-memory

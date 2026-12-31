@@ -20,6 +20,7 @@ import '../models/nai_models.dart';
 import '../references/reference_presets.dart';
 import '../state/app_state.dart';
 import '../ui/quality_preset_control.dart';
+import '../ui/custom_size_presets.dart';
 import '../ui/studio_shell.dart';
 import '../ui/studio_theme.dart';
 import 'generate_screen.dart';
@@ -1887,8 +1888,11 @@ class _BatchParamsEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final appState = context.read<AppState>();
     final language =
         context.select<AppState, String>((s) => s.settings.language);
+    final customSizePresets = context.select<AppState, List<CustomSizePreset>>(
+        (s) => s.settings.customSizePresets);
     String t(String key) => mobileUiTextFor(language, key);
     return ExpansionTile(
       tilePadding: EdgeInsets.zero,
@@ -1946,6 +1950,22 @@ class _BatchParamsEditor extends StatelessWidget {
                     },
                   ))
               .toList(),
+        ),
+        const SizedBox(height: 8),
+        CustomSizePresetsSection(
+          currentWidth: params.width,
+          currentHeight: params.height,
+          language: language,
+          presets: customSizePresets,
+          onSelect: (width, height) {
+            onCustomSizeSelected?.call();
+            params
+              ..width = width
+              ..height = height;
+            onChanged();
+          },
+          onSave: appState.saveCustomSizePreset,
+          onDelete: appState.deleteCustomSizePreset,
         ),
         const SizedBox(height: 8),
         Row(

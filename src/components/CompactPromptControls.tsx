@@ -2,6 +2,7 @@ import {useEffect,useId,useRef,useState,type ButtonHTMLAttributes,type ReactNode
 import {AppPortal,SelectMenu} from './ui';
 import {RESOLUTION_TIERS,RESOLUTION_RATIOS,resolutionForTier,nearestResolutionTier,nearestResolutionRatio,resolutionLabels,resolutionPickerRatio,resolutionSizeAllowed} from '../resolution-tiers';
 import {Icon,type IconName} from './icons';
+import {CustomSizePresetsBar} from './CustomSizePresetsBar';
 import {capsuleTagUnits,capsuleWeightText,changeCapsuleWeight,removeCapsuleTag,compactText,capsuleWheelDirection} from '../compact-prompt';
 import {tagPackKey,useTagPackLabels} from '../tag-pack-lookup';
 import '../compact-prompt.css';
@@ -23,7 +24,14 @@ export function ResolutionPicker({width,height,onChange,language,children,maxDim
    <div><span className="resolution-select-label">{labels.tier}</span><SelectMenu ariaLabel={labels.tier} value={String(tier)} options={[...RESOLUTION_TIERS.map((t,i)=>({value:String(t),label:`${t} MP · ${labels.tiers[i]}`,disabled:!allowed(t,sizeRatio)})),{value:'custom',label:labels.custom}]} onChange={value=>{if(value==='custom')focusDimensions();else if(allowed(Number(value),sizeRatio))onChange(resolutionForTier(Number(value),sizeRatio));}}/></div>
    <div><span className="resolution-select-label">{labels.ratio}</span><SelectMenu ariaLabel={labels.ratio} value={ratio} options={[...RESOLUTION_RATIOS.map(value=>({value,label:value,disabled:!allowed(tier==='custom'?1:tier,value)})),{value:'custom',label:labels.custom}]} onChange={value=>{if(value==='custom')focusDimensions();else if(allowed(tier==='custom'?1:tier,value))onChange(resolutionForTier(tier==='custom'?1:tier,value));}}/></div>
   </div>
-  <div className="resolution-actual" title={width*height<=1024*1024?labels.normal:labels.large} aria-live="polite">{width} × {height} · {(width*height/1_000_000).toFixed(3)} MP</div>
+  <CustomSizePresetsBar
+   width={width}
+   height={height}
+   language={language}
+   onSelect={onChange}
+   maxDimension={maxDimension}
+   leading={<div className="resolution-actual" title={width*height<=1024*1024?labels.normal:labels.large} aria-live="polite">{width} × {height} · {(width*height/1_000_000).toFixed(3)} MP</div>}
+  />
 
   <div className="compact-custom-size">{children}</div>
 

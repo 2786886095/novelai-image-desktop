@@ -1,6 +1,8 @@
 library;
 
 import 'automatic_comparison.dart';
+import 'custom_size_preset.dart';
+export 'custom_size_preset.dart';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import '../prompts/prompt_skill_legacy_fingerprints.dart';
@@ -25,7 +27,7 @@ class NaiOption {
 }
 
 const appName = 'Langbai NovelAI Studio';
-const appVersion = '3.4.7';
+const appVersion = '3.4.8';
 
 const naiModels = <NaiOption>[
   NaiOption(
@@ -1079,6 +1081,7 @@ class AppSettings {
   List<Map<String,String>> negativePromptPresets;
   List<PositivePromptPreset> positivePromptPresets;
   List<String> positivePromptPresetGroups;
+  List<CustomSizePreset> customSizePresets;
   String reversePromptSkillVersion;
   String convertPromptSkillVersion;
   String promptAssistantSkillVersion;
@@ -1220,6 +1223,7 @@ class AppSettings {
     List<Map<String,String>>? negativePromptPresets,
     List<PositivePromptPreset>? positivePromptPresets,
     List<String>? positivePromptPresetGroups,
+    List<CustomSizePreset>? customSizePresets,
     String? reversePromptSkillVersion,
     String? convertPromptSkillVersion,
     String? promptAssistantSkillVersion,
@@ -1301,7 +1305,8 @@ class AppSettings {
         positivePromptPresets = mergeLegacyPositivePresets(
             positivePromptPresets ?? [], characterPromptPresets ?? []),
         positivePromptPresetGroups =
-            _normalizePositivePresetGroups(positivePromptPresetGroups, positivePromptPresets ?? const []) {
+            _normalizePositivePresetGroups(positivePromptPresetGroups, positivePromptPresets ?? const []),
+        customSizePresets = normalizeCustomSizePresets(customSizePresets) {
     this.convertSystemPromptPresetId = resolveImageSystemPresetId(this.reverseConvertPromptPresets, convertSystemPromptPresetId, reverseConvertPromptPresetId, 'convert');
     this.reverseSystemPromptPresetId = resolveImageSystemPresetId(this.reverseConvertPromptPresets, reverseSystemPromptPresetId, reverseConvertPromptPresetId, 'reverse');
   }
@@ -1386,6 +1391,8 @@ class AppSettings {
         'positivePromptPresets':
             positivePromptPresets.map((item) => item.toJson()).toList(),
         'positivePromptPresetGroups': positivePromptPresetGroups,
+        'customSizePresets':
+            customSizePresets.map((item) => item.toJson()).toList(),
         'reversePromptSkillVersion': reversePromptSkillVersion,
         'convertPromptSkillVersion': convertPromptSkillVersion,
         'promptAssistantSkillVersion': promptAssistantSkillVersion,
@@ -1564,6 +1571,7 @@ class AppSettings {
             .map((item) => item.toString().replaceAll(RegExp(r'\s+'), ' ').trim())
             .where((item) => item.isNotEmpty)
             .toList(),
+        customSizePresets: normalizeCustomSizePresets(j['customSizePresets']),
         reversePromptSkillVersion: _optionalPromptSkillVersion(j['reversePromptSkillVersion']),
         convertPromptSkillVersion: _optionalPromptSkillVersion(j['convertPromptSkillVersion']),
         promptAssistantSkillVersion: _optionalPromptSkillVersion(j['promptAssistantSkillVersion']),

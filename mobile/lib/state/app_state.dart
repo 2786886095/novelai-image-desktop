@@ -573,6 +573,52 @@ class AppState extends ChangeNotifier {
       await storage.setSettings(saved);settings.negativePromptPresets=next;notifyListeners();
     });_negativeSave=operation;return operation;
   }
+  Future<void> _customSizePresetSave = Future.value();
+  Future<UpsertCustomSizePresetResult> saveCustomSizePreset({
+    String? editId,
+    String name = '',
+    required int width,
+    required int height,
+  }) {
+    final operation = _customSizePresetSave.catchError((Object _) {}).then((_) async {
+      final result = upsertCustomSizePreset(
+        settings.customSizePresets,
+        editId: editId,
+        name: name,
+        width: width,
+        height: height,
+      );
+      if (result.status == UpsertCustomSizePresetStatus.added ||
+          result.status == UpsertCustomSizePresetStatus.updated) {
+        final saved = AppSettings.fromJson({
+          ...settings.toJson(),
+          'customSizePresets':
+              result.presets.map((item) => item.toJson()).toList(),
+        });
+        await storage.setSettings(saved);
+        settings.customSizePresets = result.presets;
+        notifyListeners();
+      }
+      return result;
+    });
+    _customSizePresetSave = operation.then((_) {});
+    return operation;
+  }
+
+  Future<void> deleteCustomSizePreset(String id) {
+    final operation = _customSizePresetSave.catchError((Object _) {}).then((_) async {
+      final next = removeCustomSizePreset(settings.customSizePresets, id);
+      final saved = AppSettings.fromJson({
+        ...settings.toJson(),
+        'customSizePresets': next.map((item) => item.toJson()).toList(),
+      });
+      await storage.setSettings(saved);
+      settings.customSizePresets = next;
+      notifyListeners();
+    });
+    _customSizePresetSave = operation;
+    return operation;
+  }
   Future<void> _comparisonSave=Future.value();
   Future<void> setAutomaticComparison(String surface,bool enabled) {
     final operation=_comparisonSave.catchError((Object _){}).then((_)async{
