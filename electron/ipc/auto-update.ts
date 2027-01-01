@@ -27,7 +27,7 @@ let prepareInstall: () => Promise<void> = async () => {};
 let installFailed:()=>void=()=>{};
 let downloadedInstallerPath = "";
 let downloadedVersion = "";
-let downloadInFlight: Promise<{ ok: boolean; message: string }> | null = null;
+let downloadInFlight: Promise<{ ok: boolean; message: string; source?: UpdateSource }> | null = null;
 let installLaunchInFlight = false;
 let automaticInstallTimer: NodeJS.Timeout | null = null;
 let updateLease:symbol|null=null;
@@ -180,9 +180,14 @@ function parseLatestYamlSha512(payload: string): string {
   return match?.[1] ?? "";
 }
 
-export async function planAppUpdate(signal?:AbortSignal, preferredSource?:string):Promise<AppUpdatePlan>{
+const isFailoverEligibleError = (error: any): boolean => {
+  if (accessFailure(error)) return true;
+  const msg = String(error?.message ?? "");
+  return /返回 HTTP \d+|返回 连接失败|返回了网页或元数据|重定向异常|发行附件不可用|ETIMEDOUT|ECONNRESET|ECONNABORTED|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|timeout/i.test(msg);
+};
+
+async function planAppUpdateForSource(source: UpdateSource, signal?: AbortSignal): Promise<AppUpdatePlan> {
   signal?.throwIfAborted();
-  const source:UpdateSource = updateSourceOrder(preferredSource ?? getSettings()?.updateSource)[0];
   let version:string, setup:RemoteReleaseAsset, manifest:string;
   const validVersion=(value:string)=>/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(value);
   const parseManifestSetup=(yamlText:string)=>{
@@ -231,6 +236,24 @@ export async function planAppUpdate(signal?:AbortSignal, preferredSource?:string
   trustedPlans.set(plan,{asset:{...setup},source});return plan;
 }
 
+export async function planAppUpdate(signal?:AbortSignal, preferredSource?:string):Promise<AppUpdatePlan>{
+  signal?.throwIfAborted();
+  const order = updateSourceOrder(preferredSource ?? getSettings()?.updateSource);
+  let lastError: unknown;
+  for (let i = 0; i < order.length; i++) {
+    try {
+      return await planAppUpdateForSource(order[i], signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      lastError = error;
+      if (i + 1 >= order.length || !isFailoverEligibleError(error)) {
+        throw error;
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError ?? "更新规划失败"));
+}
+
 async function downloadPlan(plan:AppUpdatePlan,signal?:AbortSignal,progress?:(percent:number)=>void):Promise<{path:string;version:string}>{
   const entry=trustedPlans.get(plan);if(!entry)throw Error('更新计划不是本机查询结果');
   const {asset:setup,source}=entry;
@@ -256,7 +279,7 @@ async function downloadPlan(plan:AppUpdatePlan,signal?:AbortSignal,progress?:(pe
   return { path: installerPath, version: plan.version };
 }
 
-async function runDownload(preferredSource: string): Promise<{ ok: boolean; message: string }> {
+async function runDownload(preferredSource: string): Promise<{ ok: boolean; message: string; source?: UpdateSource }> {
   if (process.platform !== "win32") {
     return { ok: false, message: "当前平台请从发行页面手动下载安装包。" };
   }
@@ -266,18 +289,25 @@ async function runDownload(preferredSource: string): Promise<{ ok: boolean; mess
   downloadedVersion = "";
   send({ kind: "checking" });
 
+  const order = updateSourceOrder(preferredSource);
   const errors: string[] = [];
-  {
+  for (let i = 0; i < order.length; i++) {
+    const source = order[i];
     try {
-      const result = await downloadPlan(await planAppUpdate(undefined, preferredSource));
+      const plan = await planAppUpdateForSource(source);
+      const result = await downloadPlan(plan);
       downloadedInstallerPath = result.path;
       downloadedVersion = result.version;
       send({ kind: "progress", percent: 100 });
       send({ kind: "downloaded", version: result.version });
       scheduleAutomaticInstall();
-      return { ok: true, message: "安装包下载完成，正在自动重启安装" };
+      return { ok: true, message: "安装包下载完成，正在自动重启安装", source };
     } catch (error: any) {
-      errors.push(error?.message ?? String(error));
+      const label = source === "cnb" ? "CNB.cool" : "GitHub";
+      errors.push(`${label}：${error?.message ?? String(error)}`);
+      if (i + 1 >= order.length || !isFailoverEligibleError(error)) {
+        break;
+      }
     }
   }
 
@@ -286,8 +316,8 @@ async function runDownload(preferredSource: string): Promise<{ ok: boolean; mess
   return { ok: false, message };
 }
 
-/** Download from GitHub or CNB.cool (China mirror); legacy Gitee values migrate to GitHub. */
-export function downloadUpdate(preferredSource: string = "github"): Promise<{ ok: boolean; message: string }> {
+/** Download from the preferred official source with automatic failover (GitHub <-> CNB.cool). */
+export function downloadUpdate(preferredSource: string = "github"): Promise<{ ok: boolean; message: string; source?: UpdateSource }> {
   if(updateLease||installLaunchInFlight)return Promise.resolve({ok:false,message:'软件更新已交接，请等待当前任务完成'});
   if(automaticInstallTimer)return Promise.resolve({ok:true,message:'安装包已验证，正在准备自动安装'});
   if (!downloadInFlight) {

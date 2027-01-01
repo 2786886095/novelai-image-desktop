@@ -4938,7 +4938,43 @@ class AppState extends ChangeNotifier {
     }; notifyListeners(); return; }
     updateInstalling=true;updateProgress=0;notifyListeners();
     try {
-      final stage=await ApkUpdate.install(settings,updateInfo!, (value){updateProgress=value;notifyListeners();});
+      final currentInfo = updateInfo!;
+      String stage;
+      try {
+        stage=await ApkUpdate.install(settings,currentInfo, (value){updateProgress=value;notifyListeners();});
+      } catch (error) {
+        final canFailover = error is HttpException ||
+            error is SocketException ||
+            error is TimeoutException ||
+            error is http.ClientException;
+        if (!canFailover) rethrow;
+        final currentSource = currentInfo.source ??
+            (settings.updateSource == 'cnb' ? 'cnb' : 'github');
+        final backupSource = currentSource == 'cnb' ? 'github' : 'cnb';
+        final fallback = await checkAppUpdateFromSource(settings, backupSource);
+        if (fallback.error != null ||
+            !fallback.hasUpdate ||
+            fallback.browserOnly ||
+            fallback.apkSha256 == null ||
+            (currentInfo.latestVersion != null &&
+                fallback.latestVersion != null &&
+                compareVersions(
+                        fallback.latestVersion!, currentInfo.latestVersion!) <
+                    0)) {
+          rethrow;
+        }
+        updateInfo = fallback;
+        updateProgress = 0;
+        notifyListeners();
+        stage = await ApkUpdate.install(settings, fallback, (value) {
+          updateProgress = value;
+          notifyListeners();
+        });
+        if (settings.updateSource != backupSource) {
+          settings.updateSource = backupSource;
+          await storage.setSettings(settings);
+        }
+      }
       status=stage=='permission_required' ? parityText(settings.language,'update.allowSystemInstall') : parityText(settings.language,'update.systemInstallerOpened');
     }catch(error){status='${_rt('status.updateFailedShort')}: $error';}
     finally{updateInstalling=false;notifyListeners();}
@@ -4952,6 +4988,12 @@ class AppState extends ChangeNotifier {
       notifyListeners();
     }
     updateInfo = await checkAppUpdate(settings);
+    if (updateInfo?.error == null &&
+        updateInfo?.source != null &&
+        updateInfo!.source != settings.updateSource) {
+      settings.updateSource = updateInfo!.source!;
+      await storage.setSettings(settings);
+    }
     updateChecking = false;
     if (manual) {
       status = updateInfo?.error != null

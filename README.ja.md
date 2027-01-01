@@ -18,8 +18,8 @@
 
 ## 今回の更新
 
-- **V5 透過背景インペイントと数字末尾ウェイト破損を修正（デスクトップ・モバイル共通）**：数字で終わるタグ直後の V4/V5 ウェイト終端記号を自動正規化し、極端な重み誤解釈によるオレンジ／緑ノイズを防止。V5 で `straight_alpha` を既定有効化し、透過境界 RGB ブリード、不透明画像／マスクの 3ch RGB 正規化、乗算済みアルファによるフェザー合成で暗縁を解消しました。
-- **CNB.cool 中国ミラーを追加（ログイン不要・両端末の更新元切替に対応）**：設定の「ダウンロード・更新元」から GitHub と CNB.cool を切り替えでき、バージョン固定 URL・HTTPS ホスト許可リスト・SHA-512／SHA-256 検証をそのまま維持します。
+- **更新元の自動フェイルオーバー＆利用可能ミラーの自動記憶（GitHub ⇄ CNB.cool・両端末対応）**：初期設定は GitHub 優先とし、更新確認やインストーラー取得がタイムアウト／通信エラー等で失敗した場合は **CNB.cool 中国ミラー** へ自動切替し、成功した接続先を新しい既定値として記憶します（逆方向も同様）。バージョン固定 URL・HTTPS 許可リスト・SHA-512／SHA-256 検証は従来通り維持します。
+- **V5 透過背景インペイントと数字末尾ウェイト破損修正（両端末共通）**：数字末尾ウェイト終端の自動正規化、V5 `straight_alpha` 既定有効化、透過境界 RGB ブリードおよび乗算済みアルファ合成を実装。
 
 [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中国ミラー](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

@@ -6,7 +6,7 @@ import { proxyConfig } from "./proxy";
 export type UpdateSource = "github" | "cnb";
 
 export function updateSourceOrder(preferredSource: string = "github"): UpdateSource[] {
-  return preferredSource === "cnb" ? ["cnb"] : ["github"];
+  return preferredSource === "cnb" ? ["cnb", "github"] : ["github", "cnb"];
 }
 const REPO = "2786886095/novelai-image-desktop";
 export const GITHUB_RELEASE_URL = `https://github.com/${REPO}/releases/latest`;
@@ -112,6 +112,7 @@ async function checkGithubUpdate(currentVersion: string): Promise<UpdateInfo> {
       currentVersion,
       latestVersion,
       releaseUrl: GITHUB_RELEASE_URL,
+      source: "github",
     };
   } catch (manifestError) {
     try {
@@ -121,6 +122,7 @@ async function checkGithubUpdate(currentVersion: string): Promise<UpdateInfo> {
         currentVersion,
         latestVersion: latest.version,
         releaseUrl: latest.pageUrl,
+        source: "github",
       };
     } catch (apiError: any) {
       const manifestMessage = manifestError instanceof Error
@@ -151,22 +153,31 @@ async function checkCnbUpdate(currentVersion: string): Promise<UpdateInfo> {
     currentVersion,
     latestVersion,
     releaseUrl: CNB_RELEASE_URL,
+    source: "cnb",
   };
 }
 
-/** Legacy Gitee preferences migrate to GitHub; CNB.cool is an explicit opt-in China mirror. */
+/**
+ * Legacy Gitee preferences migrate to GitHub first; when the preferred official
+ * source fails, automatically fail over to the other official mirror (GitHub <-> CNB.cool).
+ */
 export async function checkUpdate(preferredSource: string = "github"): Promise<UpdateInfo> {
   const currentVersion = app.getVersion();
-  const source = updateSourceOrder(preferredSource)[0];
-  try {
-    return source === "cnb"
-      ? await checkCnbUpdate(currentVersion)
-      : await checkGithubUpdate(currentVersion);
-  } catch (error) {
-    return {
-      hasUpdate: false,
-      currentVersion,
-      error: error instanceof Error ? error.message : String(error),
-    };
+  const order = updateSourceOrder(preferredSource);
+  const errors: string[] = [];
+  for (const source of order) {
+    try {
+      return source === "cnb"
+        ? await checkCnbUpdate(currentVersion)
+        : await checkGithubUpdate(currentVersion);
+    } catch (error) {
+      const label = source === "cnb" ? "CNB.cool" : "GitHub";
+      errors.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
+  return {
+    hasUpdate: false,
+    currentVersion,
+    error: errors.join("；"),
+  };
 }

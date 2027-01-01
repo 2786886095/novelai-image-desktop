@@ -1776,9 +1776,23 @@ ipcMain.handle("artistDetective:downloadDirectory", () => detectiveDownloadDirec
     void shell.openExternal(parsed.toString());
     return { ok: true };
   });
-  ipcMain.handle("app:checkUpdate", () => checkUpdate(getSettings().updateSource));
+  ipcMain.handle("app:checkUpdate", async () => {
+    const current = getSettings().updateSource;
+    const info = await checkUpdate(current);
+    if (!info.error && info.source && info.source !== current) {
+      try { setSetting("updateSource", info.source); } catch { /* keep non-fatal */ }
+    }
+    return info;
+  });
   ipcMain.handle("app:isPortable", () => isPortableBuild());
-  ipcMain.handle("app:downloadUpdate", () => downloadUpdate(getSettings().updateSource));
+  ipcMain.handle("app:downloadUpdate", async () => {
+    const current = getSettings().updateSource;
+    const result = await downloadUpdate(current);
+    if (result.ok && result.source && result.source !== current) {
+      try { setSetting("updateSource", result.source); } catch { /* keep non-fatal */ }
+    }
+    return result;
+  });
   ipcMain.handle("app:installUpdate", () => installUpdate());
 }
 

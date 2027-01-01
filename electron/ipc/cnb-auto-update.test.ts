@@ -149,4 +149,75 @@ describe("CNB.cool China mirror auto-update", () => {
       adapter.release();
     }
   });
+
+  it.skipIf(process.platform !== "win32")("automatically fails over from GitHub to CNB.cool during download and reports resolved source", async () => {
+    vi.useFakeTimers();
+    state.data.settings.updateSource = "github";
+    const netErr = Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" });
+    state.get
+      // GitHub API + GitHub latest.yml both time out
+      .mockRejectedValueOnce(netErr)
+      .mockRejectedValueOnce(netErr)
+      // Automatic failover to CNB.cool succeeds
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: { "content-type": "text/yaml" },
+        data: cnbManifest(),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+        data: Readable.from([Buffer.from("cnb-installer-bytes")]),
+      });
+
+    const api = await import("./auto-update");
+    const result = await api.downloadUpdate("github");
+    expect(result).toMatchObject({ ok: true, source: "cnb" });
+    expect(state.get.mock.calls.some(([url]) => String(url).includes("github.com"))).toBe(true);
+    expect(state.get.mock.calls.some(([url]) => String(url).includes("cnb.cool"))).toBe(true);
+    const saved = path.join(state.temp, "langbai-novelai-update", "3.4.10", "Langbai-NovelAI-Studio-Setup-3.4.10.exe");
+    expect(fs.readFileSync(saved, "utf8")).toBe("cnb-installer-bytes");
+  });
+
+  it.skipIf(process.platform !== "win32")("automatically fails over from CNB.cool to GitHub during download and reports resolved source", async () => {
+    vi.useFakeTimers();
+    state.data.settings.updateSource = "cnb";
+    const netErr = Object.assign(new Error("connect ECONNRESET"), { code: "ECONNRESET" });
+    state.get
+      // CNB.cool latest.yml fails
+      .mockRejectedValueOnce(netErr)
+      // Failover to GitHub API succeeds
+      .mockResolvedValueOnce({
+        status: 200,
+        data: {
+          tag_name: "v3.4.10",
+          html_url: "https://github.com/2786886095/novelai-image-desktop/releases/tag/v3.4.10",
+          assets: [
+            {
+              name: "Langbai-NovelAI-Studio-Setup-3.4.10.exe",
+              browser_download_url: "https://github.com/2786886095/novelai-image-desktop/releases/download/v3.4.10/Langbai-NovelAI-Studio-Setup-3.4.10.exe",
+              size: Buffer.byteLength("cnb-installer-bytes"),
+            },
+            {
+              name: "latest.yml",
+              browser_download_url: "https://github.com/2786886095/novelai-image-desktop/releases/download/v3.4.10/latest.yml",
+            },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: { "content-type": "text/yaml" },
+        data: cnbManifest(),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        headers: { "content-type": "application/octet-stream" },
+        data: Readable.from([Buffer.from("cnb-installer-bytes")]),
+      });
+
+    const api = await import("./auto-update");
+    const result = await api.downloadUpdate("cnb");
+    expect(result).toMatchObject({ ok: true, source: "github" });
+  });
 });

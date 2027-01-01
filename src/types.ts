@@ -1773,6 +1773,8 @@ export interface UpdateInfo {
   currentVersion: string;
   latestVersion?: string;
   releaseUrl?: string;
+  /** Which verified update source answered this check ("github" or "cnb"). */
+  source?: "github" | "cnb";
   /** populated when the check itself failed (network / rate limit) */
   error?: string;
 }
@@ -2343,7 +2345,7 @@ export interface NaiDesktopApi {
   ) => Promise<{ ok: boolean; text?: string; error?: string; sourceLanguage?: string }>;
   checkUpdate: () => Promise<UpdateInfo>;
   isPortable: () => Promise<boolean>;
-  downloadUpdate: () => Promise<{ ok: boolean; message: string }>;
+  downloadUpdate: () => Promise<{ ok: boolean; message: string; source?: "github" | "cnb" }>;
   installUpdate: () => Promise<void>;
   onUpdateEvent: (callback: (event: UpdateProgressEvent) => void) => () => void;
   onNavigateBack?: (callback: () => void) => () => void;

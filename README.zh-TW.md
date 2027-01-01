@@ -18,8 +18,8 @@ NovelAI 圖像創作工作臺，介面支援簡體中文、繁體中文、英語
 
 ## 本次更新
 
-- **修復 V5 透明底重繪與數字結尾權重爆色問題（雙端同步）**：自動規範 V4/V5 提示詞中數字結尾權重閉合語法，避免誤判為超高權重造成橘／綠噪點；V5 預設啟用 `straight_alpha`，上傳前對透明底執行不透明邊界像素外擴與 3 通道 RGB 淨化，並將重繪羽化合成改為預乘 Alpha 以消除黑邊。
-- **新增 CNB.cool 中國站免登入高速鏡像（雙端更新與下載）**：支援在桌面端與行動端「設定 → 下載與更新來源」切換至 CNB.cool 中國站鏡像，維持固定版本綁定、HTTPS 白名單與 SHA-512／SHA-256 完整性驗證。
+- **雙端更新來源失敗自動切換並記憶可用線路（GitHub ⇄ CNB.cool）**：初始預設優先連接 GitHub；若在檢查更新或下載安裝包階段發生網路逾時、斷線或 HTTP 異常，會自動切換至 **CNB.cool 中國站免登入高速鏡像** 重試，並自動將成功可用的來源記為新預設（反向亦然），全程維持固定版本 URL、HTTPS 白名單與 SHA-512／SHA-256 完整性驗證。
+- **V5 透明底重繪與數字結尾權重爆色修復（雙端同步）**：自動規範數字結尾權重閉合語法、預設啟用 V5 `straight_alpha` 並修正透明底黑邊與 3 通道 RGB 淨化。
 
 [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中國站鏡像](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

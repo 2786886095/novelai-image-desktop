@@ -18,8 +18,8 @@
 
 ## 이번 업데이트
 
-- **V5 투명 배경 인페인트 및 숫자 끝 가중치 깨짐 수정(데스크톱·모바일 공통)**: 숫자로 끝나는 태그 뒤의 V4/V5 가중치 닫힘 문법을 자동 정규화하여 과도한 가중치 오인식으로 인한 주황/초록 노이즈 뭉침을 방지했습니다. V5 기본 `straight_alpha` 활성화, 불투명 경계 RGB 블리딩, 3채널 RGB 정규화 및 프리멀티플라이드 알파 페더 합성을 적용해 투명 경계 검은 테두리를 제거했습니다.
-- **CNB.cool 중국 고속 미러 추가(비로그인 다운로드·양쪽 업데이트 소스 전환)**: 설정의 ‘다운로드 및 업데이트 소스’에서 GitHub와 CNB.cool을 전환할 수 있으며, 버전 고정 URL·HTTPS 허용 목록·SHA-512/SHA-256 무결성 검증을 동일하게 유지합니다.
+- **업데이트 소스 자동 장애 조치 및 작동 미러 자동 기억(GitHub ⇄ CNB.cool, 데스크톱·모바일 공통)**: 기본값은 GitHub 우선이며, 업데이트 확인이나 설치 파일 다운로드 중 네트워크 오류·시간 초과가 발생하면 **CNB.cool 중국 고속 미러**로 자동 전환하고 성공한 미러를 새 기본값으로 저장합니다(반대 방향 동일). 버전 고정 URL·HTTPS 허용 목록·SHA-512/SHA-256 무결성 검증은 그대로 유지됩니다.
+- **V5 투명 배경 인페인트 및 숫자 끝 가중치 깨짐 수정(데스크톱·모바일 공통)**: 숫자 끝 가중치 닫힘 문법 자동 정규화, V5 `straight_alpha` 기본 활성화 및 프리멀티플라이드 알파 페더 합성을 적용했습니다.
 
 [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 중국 미러](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

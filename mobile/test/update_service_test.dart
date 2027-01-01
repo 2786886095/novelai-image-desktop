@@ -61,14 +61,58 @@ void main() {
     expect(result.hasUpdate, isTrue);
     expect(hosts, ['github.com', 'api.github.com']);
   });
-  test('failure remains visible and does not use removed mirrors', () async {
+  test('failure remains visible after both official mirrors fail and never uses removed mirrors', () async {
     final hosts = <String>[];
     final result = await checkAppUpdateWithClient(MockClient((r) async {
       hosts.add(r.url.host);
       return http.Response('blocked', 403);
     }), isAndroid: false);
     expect(result.error, 'network');
-    expect(hosts, ['github.com', 'api.github.com']);
+    expect(hosts, ['github.com', 'api.github.com', 'cnb.cool']);
+    expect(hosts.any((h) => h.contains('gitee')), isFalse);
+  });
+  test('automatically fails over from GitHub to CNB.cool when GitHub is blocked', () async {
+    final hosts = <String>[];
+    final result = await checkAppUpdateWithClient(MockClient((r) async {
+      hosts.add(r.url.host);
+      if (r.url.host == 'github.com' || r.url.host == 'api.github.com') {
+        return http.Response('timeout', 503);
+      }
+      if (r.url.path.endsWith('latest.yml')) {
+        return http.Response('version: 99.0.0\n', 200);
+      }
+      return http.Response(
+        jsonEncode({
+          'version': '99.0.0',
+          'assets': [
+            {'name': 'app-release.apk', 'size': 2048, 'sha256': 'd' * 64}
+          ],
+        }),
+        200,
+      );
+    }), preferredSource: 'github', isAndroid: true, isIOS: false);
+    expect(result.hasUpdate, isTrue);
+    expect(result.error, isNull);
+    expect(result.source, 'cnb');
+    expect(result.releaseUrl,
+        'https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/download/v99.0.0/app-release.apk');
+    expect(() => validateApkUpdateInfo(result), returnsNormally);
+    expect(hosts, ['github.com', 'github.com', 'api.github.com', 'api.github.com', 'cnb.cool', 'cnb.cool']);
+  });
+  test('automatically fails over from CNB.cool to GitHub when CNB.cool is blocked', () async {
+    final hosts = <String>[];
+    final result = await checkAppUpdateWithClient(MockClient((r) async {
+      hosts.add(r.url.host);
+      if (r.url.host == 'cnb.cool') {
+        return http.Response('blocked', 503);
+      }
+      return http.Response('version: 99.0.0\n', 200);
+    }), preferredSource: 'cnb', isAndroid: false, isIOS: false);
+    expect(result.hasUpdate, isTrue);
+    expect(result.error, isNull);
+    expect(result.source, 'github');
+    expect(result.releaseUrl, githubReleaseUrl);
+    expect(hosts, ['cnb.cool', 'cnb.cool', 'github.com']);
   });
   test('missing Android APK retains a browser-only update notice', () async {
     final result = await checkAppUpdateWithClient(

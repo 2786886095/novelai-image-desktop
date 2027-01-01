@@ -1356,7 +1356,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   async checkUpdate() {
     try {
       const info = await window.naiDesktop.checkUpdate();
-      set({ updateInfo: info });
+      set((state) => ({
+        updateInfo: info,
+        settings: !info.error && info.source && state.settings && state.settings.updateSource !== info.source
+          ? { ...state.settings, updateSource: info.source }
+          : state.settings,
+      }));
     } catch {
       // silent — update check is best-effort
     }
@@ -1370,6 +1375,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ updateProgress: { kind: "checking" } });
     try {
       const result = await window.naiDesktop.downloadUpdate();
+      if (result.ok && result.source) {
+        set((state) => ({
+          settings: state.settings && state.settings.updateSource !== result.source
+            ? { ...state.settings, updateSource: result.source! }
+            : state.settings,
+        }));
+      }
       if (!result.ok) set({ updateProgress: { kind: "error", message: result.message }, toast: result.message });
     } catch (error: any) {
       const message = compactStoreError(get().settings, error?.message ?? error);

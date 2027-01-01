@@ -11,6 +11,7 @@ class UpdateInfo {
   final String currentVersion;
   final String? latestVersion;
   final String? releaseUrl;
+  final String? source;
   final String? error;
   final bool browserOnly;
   final String? apkSha256;
@@ -24,6 +25,7 @@ class UpdateInfo {
     required this.currentVersion,
     this.latestVersion,
     this.releaseUrl,
+    this.source,
     this.error,
     this.browserOnly = false,
     this.apkSha256,
@@ -33,6 +35,9 @@ class UpdateInfo {
     this.ipaSize,
   });
 }
+
+List<String> updateSourceOrder(String preferredSource) =>
+    preferredSource == 'cnb' ? const ['cnb', 'github'] : const ['github', 'cnb'];
 
 int compareVersions(String left, String right) {
   List<int> parts(String value) => value
@@ -58,6 +63,20 @@ Future<UpdateInfo> checkAppUpdate(AppSettings settings) async {
     return await checkAppUpdateWithClient(
       client,
       preferredSource: settings.updateSource,
+    );
+  } finally {
+    client.close();
+  }
+}
+
+Future<UpdateInfo> checkAppUpdateFromSource(
+    AppSettings settings, String source) async {
+  final client = createProxyHttpClient(settings, scope: ProxyScope.update);
+  try {
+    return await checkAppUpdateWithClient(
+      client,
+      preferredSource: source,
+      allowFailover: false,
     );
   } finally {
     client.close();
@@ -139,6 +158,7 @@ UpdateInfo? _platformAsset(String version, bool ios, Object? entries,
       currentVersion: appVersion,
       latestVersion: version,
       releaseUrl: ios ? releasePage : url as String,
+      source: cnb ? 'cnb' : 'github',
       apkSha256: ios ? null : digest,
       apkSize: ios ? null : size,
       ipaUrl: ios ? url as String : null,
@@ -165,6 +185,7 @@ Future<UpdateInfo> _recoverMetadata(
       currentVersion: appVersion,
       latestVersion: version,
       releaseUrl: cnb ? cnbReleaseUrl : _githubReleaseUrl,
+      source: cnb ? 'cnb' : 'github',
       browserOnly: true);
 }
 
@@ -220,7 +241,8 @@ Future<UpdateInfo> _checkGithubApi(
     headers: const {'Accept': 'application/vnd.github+json'},
   );
   if (response.statusCode == 404) {
-    return const UpdateInfo(hasUpdate: false, currentVersion: current);
+    return const UpdateInfo(
+        hasUpdate: false, currentVersion: current, source: 'github');
   }
   if (response.statusCode < 200 || response.statusCode >= 300) {
     throw Exception('HTTP ${response.statusCode}');
@@ -244,7 +266,8 @@ Future<UpdateInfo> _checkGithubApi(
       hasUpdate: newer,
       currentVersion: current,
       latestVersion: latest,
-      releaseUrl: _githubReleaseUrl);
+      releaseUrl: _githubReleaseUrl,
+      source: 'github');
 }
 
 Future<UpdateInfo> _checkGithub(
@@ -269,6 +292,7 @@ Future<UpdateInfo> _checkGithub(
       currentVersion: current,
       latestVersion: latest,
       releaseUrl: _githubReleaseUrl,
+      source: 'github',
     );
   } catch (_) {
     return _checkGithubApi(client, isAndroid: isAndroid, isIOS: isIOS);
@@ -309,21 +333,37 @@ Future<UpdateInfo> _checkCnb(
     currentVersion: current,
     latestVersion: latest,
     releaseUrl: cnbReleaseUrl,
+    source: 'cnb',
   );
 }
 
-/// Legacy Gitee preferences migrate to GitHub; CNB.cool is an explicit opt-in China mirror.
+/// Legacy Gitee preferences migrate to GitHub first; when the preferred official
+/// source fails, automatically fail over to the other official mirror (GitHub <-> CNB.cool).
 Future<UpdateInfo> checkAppUpdateWithClient(http.Client client,
-    {String preferredSource = 'github', bool? isAndroid, bool? isIOS}) async {
+    {String preferredSource = 'github',
+    bool? isAndroid,
+    bool? isIOS,
+    bool allowFailover = true}) async {
   try {
     final android = isAndroid ?? Platform.isAndroid;
     final ios = isIOS ?? Platform.isIOS;
     if (android && ios) {
       throw const FormatException('Conflicting update platform');
     }
-    return preferredSource == 'cnb'
-        ? await _checkCnb(client, isAndroid: android, isIOS: ios)
-        : await _checkGithub(client, isAndroid: android, isIOS: ios);
+    final order = allowFailover
+        ? updateSourceOrder(preferredSource)
+        : [preferredSource == 'cnb' ? 'cnb' : 'github'];
+    Object? lastError;
+    for (final source in order) {
+      try {
+        return source == 'cnb'
+            ? await _checkCnb(client, isAndroid: android, isIOS: ios)
+            : await _checkGithub(client, isAndroid: android, isIOS: ios);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ?? Exception('update check failed');
   } catch (_) {
     return const UpdateInfo(
         hasUpdate: false, currentVersion: appVersion, error: 'network');

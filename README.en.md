@@ -18,8 +18,8 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Fixed V5 transparent-background inpainting & digit-ending weight artifacts (Desktop & Mobile)**: automatically normalizes V4/V5 numeric weight closers when a weighted tag ends with digits (preventing accidental extreme weights that caused orange/green noise blobs); enables V5 `straight_alpha` by default, bleeds opaque RGB edges into transparent pixels and sanitizes 3-channel opaque uploads/masks, and composites feathered inpaint regions in premultiplied alpha to eliminate dark halos.
-- **Added CNB.cool China direct download & update mirror (Desktop & Mobile)**: switchable in Settings → Download and update source alongside GitHub, enforcing pinned version URLs, HTTPS host allowlists, and SHA-512 / SHA-256 verification.
+- **Automatic update mirror failover & sticky working source (GitHub ⇄ CNB.cool, Desktop & Mobile)**: starts on GitHub by default; if an update check or installer download fails due to network timeout, connection reset, or HTTP error, automatically switches to the **CNB.cool China direct mirror** (and vice versa) and persists the working mirror as the new default while keeping pinned version URLs, strict HTTPS host allowlists, and SHA-512 / SHA-256 verification.
+- **V5 transparent-background inpainting & digit-ending weight fixes (Desktop & Mobile)**: normalizes digit-ending V4/V5 numeric weight closers, enables V5 `straight_alpha` by default, bleeds opaque edges, and composites feathered inpaint regions in premultiplied alpha.
 
 [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool China Mirror](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 
