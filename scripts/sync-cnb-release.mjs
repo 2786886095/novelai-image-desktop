@@ -36,7 +36,7 @@ async function apiRequest(url, options = {}, attempts = 4, timeoutMs = 60_000) {
         ...options,
         headers: {
           Authorization: `Bearer ${token}`,
-          Accept: "application/vnd.cnb.api+json, application/json",
+          Accept: "application/vnd.cnb.api+json",
           ...options.headers,
         },
         signal: AbortSignal.timeout(timeoutMs),
