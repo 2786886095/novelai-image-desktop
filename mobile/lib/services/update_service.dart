@@ -64,12 +64,20 @@ Future<UpdateInfo> checkAppUpdate(AppSettings settings) async {
   }
 }
 
-const _githubReleaseUrl =
+const githubReleaseUrl =
     'https://github.com/2786886095/novelai-image-desktop/releases/latest';
+const _githubReleaseUrl = githubReleaseUrl;
 const _githubLatestYmlUrl =
     'https://github.com/2786886095/novelai-image-desktop/releases/latest/download/latest.yml';
 const _githubReleaseApiUrl =
     'https://api.github.com/repos/2786886095/novelai-image-desktop/releases/latest';
+
+const cnbReleaseUrl =
+    'https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest';
+const _cnbLatestYmlUrl =
+    'https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest/download/latest.yml';
+const _cnbDownloadBase =
+    'https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/download';
 
 String? parseLatestYmlVersion(String source) {
   final match = RegExp(
@@ -102,11 +110,12 @@ Future<http.Response> _getWithRetry(
 }
 
 final _versionPattern = RegExp(r'^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$');
-String _tagAsset(String version, String name) =>
-    '${_githubReleaseUrl.substring(0, _githubReleaseUrl.lastIndexOf('/'))}/download/v$version/$name';
+String _tagAsset(String version, String name, {bool cnb = false}) => cnb
+    ? '$_cnbDownloadBase/v$version/$name'
+    : '${_githubReleaseUrl.substring(0, _githubReleaseUrl.lastIndexOf('/'))}/download/v$version/$name';
 
 UpdateInfo? _platformAsset(String version, bool ios, Object? entries,
-    {required bool verification}) {
+    {required bool verification, bool cnb = false}) {
   final name = ios ? 'novelai-mobile-unsigned.ipa' : 'app-release.apk';
   if (entries is! List) return null;
   final rows = entries.whereType<Map>().where((r) => r['name'] == name);
@@ -116,8 +125,9 @@ UpdateInfo? _platformAsset(String version, bool ios, Object? entries,
   final digest = raw is String && (verification || raw.startsWith('sha256:'))
       ? (verification ? raw : raw.substring(7)).toLowerCase()
       : '';
-  final pinned = _tagAsset(version, name);
+  final pinned = _tagAsset(version, name, cnb: cnb);
   final url = verification ? pinned : row['browser_download_url'];
+  final releasePage = cnb ? cnbReleaseUrl : _githubReleaseUrl;
   if ((url != pinned &&
           url != pinned.replaceFirst('/download/v', '/download/')) ||
       size is! int ||
@@ -128,7 +138,7 @@ UpdateInfo? _platformAsset(String version, bool ios, Object? entries,
       hasUpdate: true,
       currentVersion: appVersion,
       latestVersion: version,
-      releaseUrl: ios ? _githubReleaseUrl : url as String,
+      releaseUrl: ios ? releasePage : url as String,
       apkSha256: ios ? null : digest,
       apkSize: ios ? null : size,
       ipaUrl: ios ? url as String : null,
@@ -137,15 +147,16 @@ UpdateInfo? _platformAsset(String version, bool ios, Object? entries,
 }
 
 Future<UpdateInfo> _recoverMetadata(
-    http.Client client, String version, bool ios) async {
+    http.Client client, String version, bool ios,
+    {bool cnb = false}) async {
   // The Windows latest.yml hash is NOT an APK or IPA hash. Bind both the
   // verification record and the output URL to the observed, validated tag.
   try {
-    final raw = await _verificationRecord(client, version)
+    final raw = await _verificationRecord(client, version, cnb: cnb)
         .timeout(const Duration(seconds: 8));
     if (raw is Map && raw['version'] == version) {
-      final info =
-          _platformAsset(version, ios, raw['assets'], verification: true);
+      final info = _platformAsset(version, ios, raw['assets'],
+          verification: true, cnb: cnb);
       if (info != null) return info;
     }
   } on Exception {/* Keep the release notice; no install capability. */}
@@ -153,23 +164,27 @@ Future<UpdateInfo> _recoverMetadata(
       hasUpdate: true,
       currentVersion: appVersion,
       latestVersion: version,
-      releaseUrl: _githubReleaseUrl,
+      releaseUrl: cnb ? cnbReleaseUrl : _githubReleaseUrl,
       browserOnly: true);
 }
 
-Future<Object?> _verificationRecord(http.Client client, String version) async {
-  var uri = Uri.parse(_tagAsset(version, 'verification.json'));
+Future<Object?> _verificationRecord(http.Client client, String version,
+    {bool cnb = false}) async {
+  var uri = Uri.parse(_tagAsset(version, 'verification.json', cnb: cnb));
+  final allowedHosts = cnb
+      ? const {'cnb.cool', 'asset.cnb.cool'}
+      : const {
+          'github.com',
+          'release-assets.githubusercontent.com',
+          'objects.githubusercontent.com'
+        };
   final deadline = DateTime.now().add(const Duration(seconds: 8));
   for (var hops = 0; hops <= 5; hops++) {
     if (DateTime.now().isAfter(deadline) ||
         uri.scheme != 'https' ||
         uri.userInfo.isNotEmpty ||
         uri.port != 443 ||
-        !const {
-          'github.com',
-          'release-assets.githubusercontent.com',
-          'objects.githubusercontent.com'
-        }.contains(uri.host)) return null;
+        !allowedHosts.contains(uri.host)) return null;
     final response =
         await client.send(http.Request('GET', uri)..followRedirects = false);
     if (response.statusCode != 200 ||
@@ -271,7 +286,33 @@ Future<UpdateInfo> _checkGithub(
   return manifestInfo;
 }
 
-/// Old source preferences are ignored after migrating to GitHub-only updates.
+Future<UpdateInfo> _checkCnb(
+  http.Client client, {
+  required bool isAndroid,
+  bool isIOS = false,
+}) async {
+  const current = appVersion;
+  final response = await _getWithRetry(client, Uri.parse(_cnbLatestYmlUrl));
+  if (response.statusCode < 200 || response.statusCode >= 300) {
+    throw Exception('HTTP ${response.statusCode}');
+  }
+  final latest = parseLatestYmlVersion(response.body);
+  if (latest == null || !_versionPattern.hasMatch(latest)) {
+    throw Exception('invalid CNB manifest');
+  }
+  final newer = compareVersions(latest, current) > 0;
+  if ((isAndroid || isIOS) && newer) {
+    return _recoverMetadata(client, latest, isIOS, cnb: true);
+  }
+  return UpdateInfo(
+    hasUpdate: newer,
+    currentVersion: current,
+    latestVersion: latest,
+    releaseUrl: cnbReleaseUrl,
+  );
+}
+
+/// Legacy Gitee preferences migrate to GitHub; CNB.cool is an explicit opt-in China mirror.
 Future<UpdateInfo> checkAppUpdateWithClient(http.Client client,
     {String preferredSource = 'github', bool? isAndroid, bool? isIOS}) async {
   try {
@@ -280,7 +321,9 @@ Future<UpdateInfo> checkAppUpdateWithClient(http.Client client,
     if (android && ios) {
       throw const FormatException('Conflicting update platform');
     }
-    return await _checkGithub(client, isAndroid: android, isIOS: ios);
+    return preferredSource == 'cnb'
+        ? await _checkCnb(client, isAndroid: android, isIOS: ios)
+        : await _checkGithub(client, isAndroid: android, isIOS: ios);
   } catch (_) {
     return const UpdateInfo(
         hasUpdate: false, currentVersion: appVersion, error: 'network');

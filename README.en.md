@@ -4,7 +4,7 @@
 
 [简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-> [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) provides the current release notes and actual assets. See the download section for installation limits.
+> [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool China Mirror (direct, no login)](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) provide the current release notes and actual assets. See the download section for installation limits.
 
 ### From an idea to a collection of images.
 
@@ -12,15 +12,16 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ![Promotional fan illustration; the interface shown is a visual concept](./docs/assets/readme/furina-workbench.png)
 
-**[Download the latest release](https://github.com/2786886095/novelai-image-desktop/releases/latest)** · [Getting started (Chinese)](./docs/guide/GETTING_STARTED.md) · [Feature guide (Chinese)](./docs/guide/FEATURES.md)
+**[Download Latest (GitHub)](https://github.com/2786886095/novelai-image-desktop/releases/latest)** · **[China Mirror (CNB.cool)](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest)** · [Getting started (Chinese)](./docs/guide/GETTING_STARTED.md) · [Feature guide (Chinese)](./docs/guide/FEATURES.md)
 
 > Bring your own **NovelAI Persistent API Token**. Model access and generation charges depend on your NovelAI account. Optional image analysis, prompt conversion and Tavern AI services require separate configuration.
 
 ## This update
 
-- **Cross-platform UI polish (unified grid, visual de-noising, charts/icons & tabular figures)**: standardized 4px/8px spacing and radii across both desktop layouts (Classic & Redesign) and mobile, removed decorative gradients and heavy borders from empty states and panels, replaced raw glyph symbols with monochrome line icons, upgraded the weight distribution chart (gradient area fill + peak marker) and V5 Opus allowance dialog (two-column metrics + precision bar), and enabled tabular numerals with concise real-world copy in all 5 languages.
+- **Fixed V5 transparent-background inpainting & digit-ending weight artifacts (Desktop & Mobile)**: automatically normalizes V4/V5 numeric weight closers when a weighted tag ends with digits (preventing accidental extreme weights that caused orange/green noise blobs); enables V5 `straight_alpha` by default, bleeds opaque RGB edges into transparent pixels and sanitizes 3-channel opaque uploads/masks, and composites feathered inpaint regions in premultiplied alpha to eliminate dark halos.
+- **Added CNB.cool China direct download & update mirror (Desktop & Mobile)**: switchable in Settings → Download and update source alongside GitHub, enforcing pinned version URLs, HTTPS host allowlists, and SHA-512 / SHA-256 verification.
 
-[Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
+[GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool China Mirror](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 
 ## Quick start
 
@@ -66,7 +67,7 @@ The following existing screenshot is from **2026-08-30 / v2.0.1** and illustrate
 
 ## Installation and updates
 
-Open the [Latest release page](https://github.com/2786886095/novelai-image-desktop/releases/latest) and choose the package for your platform from its assets. Use that page's version-specific notes rather than an old version or tag link. Package availability and installation requirements may change between releases.
+Open the [Latest release page](https://github.com/2786886095/novelai-image-desktop/releases/latest) (or the [CNB.cool China mirror](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) for direct mainland access without login) and choose the package for your platform from its assets. Use that page's version-specific notes rather than an old version or tag link. Package availability and installation requirements may change between releases.
 
 | Platform | Choose on the Latest page | Installation limits |
 | --- | --- | --- |

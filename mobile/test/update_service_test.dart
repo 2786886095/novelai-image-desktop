@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:novelai_mobile/services/apk_update.dart';
+import 'package:novelai_mobile/services/ios_update.dart';
 import 'package:novelai_mobile/services/update_service.dart';
 import 'package:novelai_mobile/models/nai_models.dart';
 
@@ -76,5 +78,91 @@ void main() {
         isAndroid: true);
     expect(result.hasUpdate, isTrue); expect(result.browserOnly, isTrue);
     expect(result.apkSha256,isNull);expect(result.error,isNull);
+  });
+  test('persists explicit CNB.cool update source while migrating Gitee to GitHub', () {
+    expect(AppSettings.fromJson({'updateSource': 'cnb'}).updateSource, 'cnb');
+    expect(AppSettings.fromJson({'updateSource': 'gitee'}).updateSource, 'github');
+    expect(AppSettings.fromJson({'updateSource': 'unknown'}).updateSource, 'github');
+  });
+  for (final ios in [false, true]) {
+    test('CNB.cool ${ios ? 'iOS' : 'Android'} resolves pinned asset via verification.json without touching GitHub', () async {
+      final hosts = <String>[];
+      final assetName = ios ? 'novelai-mobile-unsigned.ipa' : 'app-release.apk';
+      final result = await checkAppUpdateWithClient(MockClient((r) async {
+        hosts.add(r.url.host);
+        if (r.url.toString() ==
+            'https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest/download/latest.yml') {
+          return http.Response('version: 99.0.0\n', 200);
+        }
+        if (r.url.toString() ==
+            'https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/download/v99.0.0/verification.json') {
+          return http.Response('', 302, headers: {
+            'location': 'https://asset.cnb.cool/assets/t/mock-verif',
+          });
+        }
+        if (r.url.toString() == 'https://asset.cnb.cool/assets/t/mock-verif') {
+          return http.Response(
+            jsonEncode({
+              'version': '99.0.0',
+              'assets': [
+                {'name': assetName, 'size': 1024, 'sha256': 'c' * 64}
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('unexpected ${r.url}', 404);
+      }), preferredSource: 'cnb', isAndroid: !ios, isIOS: ios);
+      expect(result.hasUpdate, isTrue);
+      expect(result.browserOnly, isFalse);
+      expect(result.latestVersion, '99.0.0');
+      expect(hosts, ['cnb.cool', 'cnb.cool', 'asset.cnb.cool']);
+      if (ios) {
+        expect(result.ipaUrl,
+            'https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/download/v99.0.0/novelai-mobile-unsigned.ipa');
+        expect(result.releaseUrl, cnbReleaseUrl);
+        expect(() => validateIpaUpdateInfo(result), returnsNormally);
+      } else {
+        expect(result.releaseUrl,
+            'https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/download/v99.0.0/app-release.apk');
+        expect(() => validateApkUpdateInfo(result), returnsNormally);
+      }
+    });
+  }
+  test('CNB.cool rejects off-site verification redirect and untrusted APK/IPA URLs', () async {
+    final result = await checkAppUpdateWithClient(MockClient((r) async {
+      if (r.url.path.endsWith('latest.yml')) {
+        return http.Response('version: 99.0.0\n', 200);
+      }
+      return http.Response('', 302, headers: {
+        'location': 'https://evil.example.org/verification.json',
+      });
+    }), preferredSource: 'cnb', isAndroid: true);
+    expect(result.hasUpdate, isTrue);
+    expect(result.browserOnly, isTrue);
+    expect(result.releaseUrl, cnbReleaseUrl);
+    expect(result.apkSha256, isNull);
+    expect(
+      () => validateApkUpdateInfo(UpdateInfo(
+        hasUpdate: true,
+        currentVersion: appVersion,
+        latestVersion: '99.0.0',
+        releaseUrl: 'https://cnb.cool/other-org/repo/-/releases/download/v99.0.0/app-release.apk',
+        apkSha256: 'c' * 64,
+        apkSize: 1024,
+      )),
+      throwsFormatException,
+    );
+    expect(
+      () => validateIpaUpdateInfo(UpdateInfo(
+        hasUpdate: true,
+        currentVersion: appVersion,
+        latestVersion: '99.0.0',
+        ipaUrl: 'https://cnb.cool/other-org/repo/-/releases/download/v99.0.0/novelai-mobile-unsigned.ipa',
+        ipaSha256: 'c' * 64,
+        ipaSize: 1024,
+      )),
+      throwsFormatException,
+    );
   });
 }

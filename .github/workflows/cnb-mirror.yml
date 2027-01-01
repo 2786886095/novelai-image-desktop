@@ -1,0 +1,80 @@
+name: Mirror to CNB.cool
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional existing GitHub release tag to mirror (e.g. v3.4.9)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cnb-mirror-${{ github.repository }}-${{ inputs.tag || github.event.release.tag_name || 'git' }}
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CNB_REPO: langbai-studio/novelai-image-desktop
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Mirror main branch and release tags to CNB.cool
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${CNB_TOKEN:-}" || { echo "CNB_TOKEN secret is not configured"; exit 1; }
+          git config http.postBuffer 524288000
+          git config http.version HTTP/1.1
+          git fetch --prune origin '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/v*:refs/tags/v*'
+          git remote remove cnb 2>/dev/null || true
+          git remote add cnb "https://cnb:${CNB_TOKEN}@cnb.cool/${CNB_REPO}.git"
+          git push --force cnb 'refs/remotes/origin/main:refs/heads/main'
+          git push --force cnb 'refs/tags/v*:refs/tags/v*'
+
+      - name: Resolve release tag to sync
+        id: target
+        shell: bash
+        run: |
+          tag="${{ inputs.tag || github.event.release.tag_name }}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Download GitHub release assets and notes
+        if: steps.target.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ steps.target.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .tmp/cnb-assets
+          gh release download "$TARGET_TAG" --dir .tmp/cnb-assets --clobber
+          gh release view "$TARGET_TAG" --json name,body --jq '.body // ""' > .tmp/cnb-notes.md
+          ls -lh .tmp/cnb-assets
+
+      - name: Sync complete release assets to CNB.cool
+        if: steps.target.outputs.tag != ''
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_RELEASE_TAG: ${{ steps.target.outputs.tag }}
+        run: node scripts/sync-cnb-release.mjs "${{ steps.target.outputs.tag }}" --dir .tmp/cnb-assets --notes-file .tmp/cnb-notes.md

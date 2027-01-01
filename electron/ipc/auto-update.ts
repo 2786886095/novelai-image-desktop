@@ -15,8 +15,9 @@ import type { UpdateProgressEvent } from "../../src/types";
 import { proxyConfigForUrl } from "./proxy";
 import {
   latestGithubRelease, GITHUB_LATEST_YAML_URL, GITHUB_RELEASE_URL, GITHUB_RELEASE_API_URL,
+  CNB_LATEST_YAML_URL, cnbPinnedAssetUrl, updateSourceOrder,
   compareVersions,
-  type RemoteReleaseAsset,
+  type RemoteReleaseAsset, type UpdateSource,
 } from "./update";
 import type {AppUpdateAdapter,AppUpdatePlan} from './agent-app-update';
 
@@ -31,7 +32,7 @@ let installLaunchInFlight = false;
 let automaticInstallTimer: NodeJS.Timeout | null = null;
 let updateLease:symbol|null=null;
 let downloadedSha512='';
-const trustedPlans=new WeakMap<AppUpdatePlan,RemoteReleaseAsset>();
+const trustedPlans=new WeakMap<AppUpdatePlan,{asset:RemoteReleaseAsset;source:UpdateSource}>();
 
 export function reserveAppUpdate():symbol {
  if(updateLease||downloadInFlight||installLaunchInFlight||automaticInstallTimer)throw Error('已有软件更新任务');
@@ -65,9 +66,11 @@ function findAsset(assets: RemoteReleaseAsset[], name: string): RemoteReleaseAss
   return found;
 }
 
-function validateDownloadUrl(url: string, _source: "github") {
+function validateDownloadUrl(url: string, source: UpdateSource) {
   const parsed = new URL(url);
-  const allowed = new Set(["github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]);
+  const allowed = source === "cnb"
+    ? new Set(["cnb.cool", "asset.cnb.cool"])
+    : new Set(["github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]);
   if (parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password || !allowed.has(parsed.hostname)) {
     throw new Error(`拒绝不受信任的更新地址：${parsed.hostname}`);
   }
@@ -76,22 +79,23 @@ function validateDownloadUrl(url: string, _source: "github") {
 const accessFailure = (e:any) => [403,404,408,429,500,502,503,504,618].includes(e?.response?.status)
   || ['ENOTFOUND','ETIMEDOUT','ECONNABORTED','ECONNRESET','EAI_AGAIN','ECONNREFUSED'].includes(e?.code);
 
-function downloadAdvice(asset:string,host:string,e:any) {
+function downloadAdvice(asset:string,host:string,e:any,source:UpdateSource="github") {
   const reason=e?.response?.status ? `HTTP ${e.response.status}` : String(e?.code || "连接失败");
-  return new Error(`${asset}：${host} 返回 ${reason}。请检查更新代理或切换节点，也可从 GitHub 发行页手动下载。`);
+  const page=source==="cnb"?"CNB.cool 发行页":"GitHub 发行页";
+  return new Error(`${asset}：${host} 返回 ${reason}。请检查更新代理或切换节点，也可从 ${page}手动下载。`);
 }
 
-// Only read-only requests for the same release asset. No third-party mirror,
-// implicit direct retry, persisted signed URL, or change to installation policy.
-async function requestAsset(asset: RemoteReleaseAsset, type:"stream"|"text",signal?:AbortSignal) {
+// Only read-only requests for the same release asset. No implicit cross-mirror
+// fallback, implicit direct retry, persisted signed URL, or change to installation policy.
+async function requestAsset(asset: RemoteReleaseAsset, type:"stream"|"text",signal?:AbortSignal,source:UpdateSource="github") {
   const candidates=[asset.url];
-  if (asset.id && Number.isSafeInteger(asset.id) && asset.id>0)
+  if (source==="github" && asset.id && Number.isSafeInteger(asset.id) && asset.id>0)
     candidates.push(`${GITHUB_RELEASE_API_URL.replace(/latest$/, "assets")}/${asset.id}?download=${Date.now()}`);
   const settings=getSettings();
   for (let i=0;i<candidates.length;i++) {
     let url=candidates[i];
     for(let hops=0;;hops++) {
-      validateDownloadUrl(url,"github"); signal?.throwIfAborted();
+      validateDownloadUrl(url,source); signal?.throwIfAborted();
       const target=new URL(url);
       try {
         const res=await axios.get(url,{
@@ -109,13 +113,14 @@ async function requestAsset(asset: RemoteReleaseAsset, type:"stream"|"text",sign
         }
         if (/text\/html|application\/json/i.test(String(res.headers?.["content-type"]))) {
           res.data?.destroy?.();
-          throw Error("更新下载返回了网页或元数据，而不是发行附件。请检查代理或从 GitHub 发行页手动下载。");
+          const page=source==="cnb"?"CNB.cool 发行页":"GitHub 发行页";
+          throw Error(`更新下载返回了网页或元数据，而不是发行附件。请检查代理或从 ${page}手动下载。`);
         }
         return res;
       } catch(e:any) {
         e?.response?.data?.destroy?.(); signal?.throwIfAborted();
         if(!accessFailure(e))throw e;
-        if(i+1===candidates.length)throw downloadAdvice(asset.name,target.hostname,e);
+        if(i+1===candidates.length)throw downloadAdvice(asset.name,target.hostname,e,source);
         break;
       }
     }
@@ -136,8 +141,9 @@ async function downloadAsset(
   progressState: { completed: number; total: number },
   signal?:AbortSignal,
   progress?:(percent:number)=>void,
+  source:UpdateSource="github",
 ) {
-  const response = await requestAsset(asset,"stream",signal);
+  const response = await requestAsset(asset,"stream",signal,source);
   let received = 0;
   const meter = new Transform({
     transform(chunk, _encoding, callback) {
@@ -164,8 +170,8 @@ async function downloadAsset(
   progressState.completed += received;
 }
 
-async function readTextAsset(asset: RemoteReleaseAsset, signal?:AbortSignal): Promise<string> {
-  const response = await requestAsset(asset,"text",signal);
+async function readTextAsset(asset: RemoteReleaseAsset, signal?:AbortSignal, source:UpdateSource="github"): Promise<string> {
+  const response = await requestAsset(asset,"text",signal,source);
   return String(response.data ?? "");
 }
 
@@ -174,45 +180,60 @@ function parseLatestYamlSha512(payload: string): string {
   return match?.[1] ?? "";
 }
 
-export async function planAppUpdate(signal?:AbortSignal):Promise<AppUpdatePlan>{
+export async function planAppUpdate(signal?:AbortSignal, preferredSource?:string):Promise<AppUpdatePlan>{
   signal?.throwIfAborted();
+  const source:UpdateSource = updateSourceOrder(preferredSource ?? getSettings()?.updateSource)[0];
   let version:string, setup:RemoteReleaseAsset, manifest:string;
   const validVersion=(value:string)=>/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(value);
-  let release;
-  try { release=await latestGithubRelease(); }
-  catch(e) { signal?.throwIfAborted(); if(!accessFailure(e))throw e; }
-  signal?.throwIfAborted();
-  if(release) {
-    version=release.version;
-    if(!validVersion(version))throw Error('发行版本格式无效');
-    setup=findAsset(release.assets,`Langbai-NovelAI-Studio-Setup-${version}.exe`);
-    manifest=await readTextAsset(findAsset(release.assets,"latest.yml"),signal);
-  } else {
-    // API quota is shared by users of an exit node. The public manifest is
-    // independently available; never use a floating "latest" installer URL.
-    manifest=await readTextAsset({name:"latest.yml",url:GITHUB_LATEST_YAML_URL},signal);
+  const parseManifestSetup=(yamlText:string)=>{
     const parser=require("js-yaml");
-    const doc=parser.load(manifest,{schema:parser.JSON_SCHEMA});
-    version=String(doc?.version??"");
-    if(!validVersion(version))throw Error("发行版本格式无效");
-    const name=`Langbai-NovelAI-Studio-Setup-${version}.exe`;
+    const doc=parser.load(yamlText,{schema:parser.JSON_SCHEMA});
+    const parsedVersion=String(doc?.version??"");
+    if(!validVersion(parsedVersion))throw Error("发行版本格式无效");
+    const name=`Langbai-NovelAI-Studio-Setup-${parsedVersion}.exe`;
     const matches=Array.isArray(doc.files)?doc.files.filter((f:any)=>f?.url===name):[];
     if(matches.length!==1 || doc.path!==name || matches[0].sha512!==doc.sha512)throw Error("更新清单的安装包与校验值不一致");
-    setup={name,size:matches[0].size,url:GITHUB_RELEASE_URL.replace(/latest$/,`download/v${version}/${name}`)};
+    const pinnedUrl=source==="cnb"
+      ? cnbPinnedAssetUrl(parsedVersion,name)
+      : GITHUB_RELEASE_URL.replace(/latest$/,`download/v${parsedVersion}/${name}`);
+    return {version:parsedVersion,setup:{name,size:matches[0].size,url:pinnedUrl}};
+  };
+  if(source==="cnb") {
+    // Public CNB.cool release manifest; never use a floating "latest" installer URL.
+    manifest=await readTextAsset({name:"latest.yml",url:CNB_LATEST_YAML_URL},signal,"cnb");
+    ({version,setup}=parseManifestSetup(manifest));
+  } else {
+    let release;
+    try { release=await latestGithubRelease(); }
+    catch(e) { signal?.throwIfAborted(); if(!accessFailure(e))throw e; }
+    signal?.throwIfAborted();
+    if(release) {
+      version=release.version;
+      if(!validVersion(version))throw Error('发行版本格式无效');
+      setup=findAsset(release.assets,`Langbai-NovelAI-Studio-Setup-${version}.exe`);
+      manifest=await readTextAsset(findAsset(release.assets,"latest.yml"),signal,"github");
+    } else {
+      // API quota is shared by users of an exit node. The public manifest is
+      // independently available; never use a floating "latest" installer URL.
+      manifest=await readTextAsset({name:"latest.yml",url:GITHUB_LATEST_YAML_URL},signal,"github");
+      ({version,setup}=parseManifestSetup(manifest));
+    }
   }
+  const sourceLabel = source === "cnb" ? "CNB.cool" : "GitHub";
   const expectedHash = parseLatestYamlSha512(manifest);
-  if (!/^[A-Za-z0-9+/]{86}==$/.test(expectedHash)) throw new Error("GitHub 更新清单缺少完整性校验值");
+  if (!/^[A-Za-z0-9+/]{86}==$/.test(expectedHash)) throw new Error(`${sourceLabel} 更新清单缺少完整性校验值`);
   const manifestVersion=/^version:\s*["']?([^\s"']+)/m.exec(manifest)?.[1];
   const manifestPath=/^path:\s*["']?([^\r\n"']+)/m.exec(manifest)?.[1]?.trim();
   if(manifestVersion!==version||manifestPath!==setup.name||setup.name!==`Langbai-NovelAI-Studio-Setup-${version}.exe`)throw Error('发行版与更新清单版本或安装包不一致');
   if(!Number.isSafeInteger(setup.size)||setup.size===undefined||setup.size<=0||setup.size>2*1024*1024*1024)throw Error('安装包大小无效');
-  validateDownloadUrl(setup.url,'github');
+  validateDownloadUrl(setup.url,source);
   const plan=Object.freeze({version:version,bytes:setup.size,sha512:expectedHash,sourceUrl:setup.url});
-  trustedPlans.set(plan,{...setup});return plan;
+  trustedPlans.set(plan,{asset:{...setup},source});return plan;
 }
 
 async function downloadPlan(plan:AppUpdatePlan,signal?:AbortSignal,progress?:(percent:number)=>void):Promise<{path:string;version:string}>{
-  const setup=trustedPlans.get(plan);if(!setup)throw Error('更新计划不是本机查询结果');
+  const entry=trustedPlans.get(plan);if(!entry)throw Error('更新计划不是本机查询结果');
+  const {asset:setup,source}=entry;
   signal?.throwIfAborted();
 
   const updateDir = join(app.getPath("temp"), "langbai-novelai-update", plan.version);
@@ -224,18 +245,18 @@ async function downloadPlan(plan:AppUpdatePlan,signal?:AbortSignal,progress?:(pe
     installerPath,
     expectedSize,
     { completed: 0, total: expectedSize },
-    signal,progress,
+    signal,progress,source,
   );
   signal?.throwIfAborted();
   if (await sha512Base64(installerPath) !== plan.sha512) {
     await rm(installerPath, { force: true });
-    throw new Error("GitHub 安装包完整性校验失败");
+    throw new Error(`${source === "cnb" ? "CNB.cool" : "GitHub"} 安装包完整性校验失败`);
   }
   downloadedSha512=plan.sha512;
   return { path: installerPath, version: plan.version };
 }
 
-async function runDownload(_preferredSource: string): Promise<{ ok: boolean; message: string }> {
+async function runDownload(preferredSource: string): Promise<{ ok: boolean; message: string }> {
   if (process.platform !== "win32") {
     return { ok: false, message: "当前平台请从发行页面手动下载安装包。" };
   }
@@ -248,7 +269,7 @@ async function runDownload(_preferredSource: string): Promise<{ ok: boolean; mes
   const errors: string[] = [];
   {
     try {
-      const result = await downloadPlan(await planAppUpdate());
+      const result = await downloadPlan(await planAppUpdate(undefined, preferredSource));
       downloadedInstallerPath = result.path;
       downloadedVersion = result.version;
       send({ kind: "progress", percent: 100 });
@@ -265,7 +286,7 @@ async function runDownload(_preferredSource: string): Promise<{ ok: boolean; mes
   return { ok: false, message };
 }
 
-/** Download only from GitHub; accept obsolete saved source values. */
+/** Download from GitHub or CNB.cool (China mirror); legacy Gitee values migrate to GitHub. */
 export function downloadUpdate(preferredSource: string = "github"): Promise<{ ok: boolean; message: string }> {
   if(updateLease||installLaunchInFlight)return Promise.resolve({ok:false,message:'软件更新已交接，请等待当前任务完成'});
   if(automaticInstallTimer)return Promise.resolve({ok:true,message:'安装包已验证，正在准备自动安装'});
@@ -337,7 +358,7 @@ export async function installUpdate(lease?:symbol,signal?:AbortSignal,onStarted?
 export function desktopAppUpdateAdapter(log:(message:string)=>void):AppUpdateAdapter {
  let lease:symbol|undefined;
  return {currentVersion:()=>app.getVersion(),supported:()=>process.platform==='win32',busy:appUpdateBusy,
-  plan:async signal=>{const plan=await planAppUpdate(signal);return compareVersions(plan.version,app.getVersion())>0?plan:null;},
+  plan:async signal=>{const plan=await planAppUpdate(signal,getSettings()?.updateSource);return compareVersions(plan.version,app.getVersion())>0?plan:null;},
   reserve:()=>{lease=reserveAppUpdate();},release:()=>{
    if(lease&&updateLease===lease&&!installLaunchInFlight){
     // Cancellation/failure invalidates the prepared capability, not just the

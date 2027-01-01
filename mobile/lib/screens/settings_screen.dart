@@ -27,6 +27,7 @@ import '../ui/zoomable_image.dart';
 import '../i18n/image_actions_text.dart';
 import '../ui/studio_theme.dart';
 import '../ui/studio_dropdown.dart';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -51,6 +52,8 @@ import 'data_backup_settings.dart';
 import 'resource_database_settings.dart';
 
 const _projectGithubUrl = 'https://github.com/2786886095/novelai-image-desktop';
+const _projectCnbUrl =
+    'https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest';
 const _wechatRewardAsset = 'assets/about/wechat-reward.jpg';
 const _alipayRewardAsset = 'assets/about/alipay-reward.jpg';
 
@@ -493,7 +496,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const ExternalMcpSettingsCard(),
           _Section(
               title: settingsText.updateSourceTitle,
-              children: const [ListTile(title: Text('GitHub'))]),
+              children: [
+                StudioDropdownButtonFormField<String>(
+                  value: s.updateSource == 'cnb' ? 'cnb' : 'github',
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: settingsText.updateSourceTitle,
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    DropdownMenuItem(
+                      value: 'github',
+                      child: Text(settingsText.updateSourceGithub),
+                    ),
+                    DropdownMenuItem(
+                      value: 'cnb',
+                      child: Text(settingsText.updateSourceCnb),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    final next = value == 'cnb' ? 'cnb' : 'github';
+                    state.setSettings((x) => x.updateSource = next);
+                    unawaited(state.checkUpdate());
+                  },
+                ),
+              ]),
           _Section(title: languageText.sectionTitle, children: [
             StudioDropdownButtonFormField<String>(
               value: normalizeAppLocaleCode(s.language),
@@ -992,6 +1020,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               trailing: const Icon(Icons.open_in_new),
               onTap: () => launchUrl(
                 Uri.parse(_projectGithubUrl),
+                mode: LaunchMode.externalApplication,
+              ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.cloud_download_outlined),
+              title: Text(settingsText.aboutChinaMirror),
+              subtitle: const Text(_projectCnbUrl),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: () => launchUrl(
+                Uri.parse(_projectCnbUrl),
                 mode: LaunchMode.externalApplication,
               ),
             ),

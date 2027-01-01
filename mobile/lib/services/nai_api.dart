@@ -179,6 +179,101 @@ void validateNaiReferenceExtras(GenerateParams params, GenerateExtras extras) {
   }
 }
 
+/// NovelAI V4/V5 parses `([-+]?\d+(?:\.\d+)?)::` greedily as opening a new
+/// numeric emphasis block. When a weighted tag ends with digits right before
+/// its closing `::` (e.g. `0.5::reverse:1999::, white shirt` or
+/// `1.2::year 2026::, 1girl`), NovelAI reads `1999::` / `2026::` as a massive
+/// opening weight on every subsequent token, exploding V5 output into solid
+/// orange or green/white static. Inserting a space before that closing `::`
+/// (`0.5::reverse:1999 ::`) keeps the exact tag/weight and closes cleanly.
+String sanitizeNovelAiNumericWeightClosers(String text) {
+  if (text.isEmpty || !text.contains('::')) return text;
+  bool isDigit(int code) => code >= 48 && code <= 57;
+  final boundaryBeforePattern = RegExp(r'[\s,;，。(\[{]');
+  final endOrNextWeightPattern =
+      RegExp(r'^\s*(?:$|[,;，。)\]}]|[-+]?\d+(?:\.\d+)?::)');
+  final segments = text.split('|');
+  var changed = false;
+  final sanitized = <String>[];
+  for (final seg in segments) {
+    if (!seg.contains('::')) {
+      sanitized.add(seg);
+      continue;
+    }
+    final markers = <int>[];
+    for (var pos = seg.indexOf('::');
+        pos != -1;
+        pos = seg.indexOf('::', pos + 2)) {
+      markers.add(pos);
+    }
+    if (markers.length < 2) {
+      sanitized.add(seg);
+      continue;
+    }
+
+    var inBlock = false;
+    final out = StringBuffer();
+    var cursor = 0;
+    var segChanged = false;
+    for (var m = 0; m < markers.length; m++) {
+      final idx = markers[m];
+      if (!inBlock) {
+        inBlock = true;
+        continue;
+      }
+      if (idx > 0 && isDigit(seg.codeUnitAt(idx - 1))) {
+        var numStart = idx;
+        while (numStart > 0 && isDigit(seg.codeUnitAt(numStart - 1))) {
+          numStart--;
+        }
+        if (numStart >= 2 &&
+            seg[numStart - 1] == '.' &&
+            isDigit(seg.codeUnitAt(numStart - 2))) {
+          numStart--;
+          while (numStart > 0 && isDigit(seg.codeUnitAt(numStart - 1))) {
+            numStart--;
+          }
+        }
+        if (numStart > 0 &&
+            (seg[numStart - 1] == '+' || seg[numStart - 1] == '-')) {
+          numStart--;
+        }
+        final numValue = double.tryParse(seg.substring(numStart, idx));
+        final remainingMarkers = markers.length - m - 1;
+        final boundaryBefore = numStart == 0 ||
+            boundaryBeforePattern.hasMatch(seg[numStart - 1]);
+        final rest = seg.substring(idx + 2);
+        final hasContentAfter = !endOrNextWeightPattern.hasMatch(rest);
+        final plausibleForgottenOpener = boundaryBefore &&
+            remainingMarkers.isOdd &&
+            hasContentAfter &&
+            numValue != null &&
+            numValue.isFinite &&
+            numValue.abs() <= 20;
+        if (plausibleForgottenOpener) {
+          continue;
+        }
+        out
+          ..write(seg.substring(cursor, idx))
+          ..write(' ::');
+        cursor = idx + 2;
+        segChanged = true;
+        inBlock = false;
+      } else {
+        inBlock = false;
+      }
+    }
+    if (!segChanged) {
+      sanitized.add(seg);
+    } else {
+      changed = true;
+      out.write(seg.substring(cursor));
+      sanitized.add(out.toString());
+    }
+  }
+  return changed ? sanitized.join('|') : text;
+}
+
 class NaiApi {
   MultilingualTagPacks? multilingualTagPacks;
 
@@ -741,9 +836,19 @@ class NaiApi {
   ) async {
     imageBytes = await processingImageBytes(imageBytes);
     params = params.normalized();
-    // Decode and resize before payload building can encode paid references.
-    final preparedImage =
-        await resizeImageToSizeAsync(imageBytes, params.width, params.height);
+    // Decode, normalize alpha/RGB, and resize before payload building can encode paid references.
+    final allowTransparency = params.isV5 &&
+        promptRequestsTransparency(
+          transparentBackground: params.transparentBackground,
+          positivePrompt: params.positivePrompt,
+          stylePrompt: params.stylePrompt,
+        );
+    final preparedImage = await prepareSourceImageForUploadAsync(
+      imageBytes,
+      params.width,
+      params.height,
+      allowTransparency: allowTransparency,
+    );
     final seed = params.seedMode != 'random' && params.seed > 0
         ? params.seed
         : randomSeed();
@@ -800,12 +905,19 @@ class NaiApi {
     final seed = params.seedMode != 'random' && params.seed > 0
         ? params.seed
         : randomSeed();
+    final allowTransparency = inpaintModel.startsWith('nai-diffusion-5') &&
+        promptRequestsTransparency(
+          transparentBackground: params.transparentBackground,
+          positivePrompt: params.positivePrompt,
+          stylePrompt: params.stylePrompt,
+        );
     final prepared = await prepareInpaintAssetsAsync(
       await processingImageBytes(imageBytes),
       await processingImageBytes(maskBytes),
       targetWidth: params.width,
       targetHeight: params.height,
       region: region,
+      allowTransparency: allowTransparency,
     );
     final candidates = <String>[inpaintModel];
     if (inpaintModel == 'nai-diffusion-5-curated-inpainting') {
@@ -982,21 +1094,29 @@ class NaiApi {
     final hasFurryDataset =
         RegExp(r'(?:^|,\s*)fur dataset(?:\s*,|$)', caseSensitive: false)
             .hasMatch(basePrompt);
-    final modePrompt =
+    final rawModePrompt =
         settings.modelMode == 'furry' && params.isV4Plus && !hasFurryDataset
             ? (params.isV5 ? ['fur dataset',basePrompt].where((v)=>v.isNotEmpty).join(', ') : _merge('fur dataset',basePrompt))
             : basePrompt;
+    final modePrompt = params.isV4Plus
+        ? sanitizeNovelAiNumericWeightClosers(rawModePrompt)
+        : rawModePrompt;
     final qualityPreset = params.qualityPreset;
     final tags = _qualityTags(params.model, qualityPreset, params.isV5 ? '' : modePrompt);
     final transparentBackground = params.isV5 && params.transparentBackground;
     final effectivePrompt = params.isV5
         ? _v5BaseCaption(modePrompt,[if(transparentBackground)'transparent background',if(tags.isNotEmpty)tags].join(', '),params.autoAppendQuotedText,activeCharacters)
         : _merge(modePrompt,tags);
-    final effectiveNegative = _merge(
+    final rawNegative = _merge(
         params.negativePrompt, _ucPresetText(params.model, params.ucPreset));
+    final effectiveNegative = params.isV4Plus
+        ? sanitizeNovelAiNumericWeightClosers(rawNegative)
+        : rawNegative;
     final charCaptions = activeCharacters
         .map((c) => {
-              'char_caption': c.prompt.trim(),
+              'char_caption': params.isV4Plus
+                  ? sanitizeNovelAiNumericWeightClosers(c.prompt.trim())
+                  : c.prompt.trim(),
               // The V4/V4.5 API requires a center even when placement is left
               // to the AI. An empty list produces HTTP 500; (0.5, 0.5) is the
               // AI-choice sentinel while use_coords remains false.
@@ -1013,7 +1133,10 @@ class NaiApi {
       if (!params.isMediumEffort)
         for (var i = 0; i < activeCharacters.length; i++)
           {
-            'char_caption': activeCharacters[i].negativePrompt.trim(),
+            'char_caption': params.isV4Plus
+                ? sanitizeNovelAiNumericWeightClosers(
+                    activeCharacters[i].negativePrompt.trim())
+                : activeCharacters[i].negativePrompt.trim(),
             'centers': charCaptions[i]['centers'],
           },
     ];
@@ -1061,7 +1184,10 @@ class NaiApi {
     };
     if (params.isV5) {
       parameters['tag_hint_transparent_background'] = transparentBackground;
-      parameters['straight_alpha'] = transparentBackground;
+      // NovelAI's official V5 frontend defaults `straight_alpha` to `true` on
+      // every V5 request; explicit metadata replay (applied below) can still
+      // override it when reproducing a legacy `straight_alpha: false` image.
+      parameters['straight_alpha'] = true;
     }
     if (params.variety && params.supportsVariety) {
       parameters['skip_cfg_above_sigma'] = 58;

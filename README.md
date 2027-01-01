@@ -4,7 +4,7 @@
 
 [简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-**下载入口：** [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) 提供当前发行说明与实际附件；安装方式与限制见下方下载区。
+**下载入口：** [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中国站镜像（免登录高速）](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) 提供当前发行说明与实际附件；安装方式与限制见下方下载区。
 
 ### 从一句灵感，到一组作品。
 
@@ -13,6 +13,7 @@ NovelAI 图像创作工作台，界面支持简体中文、繁体中文、英语
 ![芙宁娜主题宣传插画，软件界面为视觉示意](./docs/assets/readme/furina-workbench.png)
 
 <a href="https://github.com/2786886095/novelai-image-desktop/releases/latest"><img src="https://img.shields.io/badge/下载最新版-GitHub-2563EB?style=for-the-badge&amp;labelColor=2563EB" width="216" alt="下载最新版 · GitHub" /></a>
+<a href="https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest"><img src="https://img.shields.io/badge/中国站高速下载-CNB.cool-059669?style=for-the-badge&amp;labelColor=059669" width="232" alt="中国站高速下载 · CNB.cool" /></a>
 &nbsp; **[首次使用教程](./docs/guide/GETTING_STARTED.md)** · **[查看全部功能](./docs/guide/FEATURES.md)**
 
 > 需配置自己的 **NovelAI Persistent API Token**，生成费用与模型权限以 NovelAI 账号为准。[反推、转换和酒馆等可选 AI 服务需另行配置](./docs/guide/GETTING_STARTED.md#optional)。
@@ -24,9 +25,10 @@ NovelAI 图像创作工作台，界面支持简体中文、繁体中文、英语
 
 ## 本次更新
 
-- **双端界面全面精修（统一栅格、视觉降噪、图表图标与等宽数字）**：统一桌面端新/旧两套布局与移动端的 4px/8px 间距和圆角规范，去除空画布/空历史渐变光斑与冗余描边，将残留符号替换为统一单色线性图标，升级双端权重概率分布图（面积渐变 + 峰值锚点）与 V5 Opus 额度双栏对比刻度条，并全面启用等宽数字与五语种真实操作指引文案。
+- **修复 V5 透明底重绘与数字结尾权重爆色问题（双端同步）**：自动规范 V4/V5 提示词中数字结尾权重闭合语法（如 `0.5::tag1999::` 自动补空格避免被误判为超高权重导致橙/绿噪点团）；V5 默认开启 `straight_alpha` 防止透明背景预乘黑底扩散，透明通道上传前执行不透明像素边界外扩与 3 通道 RGB 净化，重绘羽化合成改用预乘 Alpha 计算并消除半透明黑边。
+- **新增 CNB.cool 中国站免登录高速镜像（双端更新与下载）**：支持在桌面端与移动端「设置 → 下载与更新源」切换至 CNB.cool 中国站镜像，保持与 GitHub 同等级的固定版本绑定、HTTPS 白名单与 SHA-512 / SHA-256 校验；五平台发行附件随 GitHub 发版自动同步至中国站。
 
-[Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
+[GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中国站镜像](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 
 ## 先完成你的第一张图
 
@@ -80,7 +82,7 @@ NovelAI 图像创作工作台，界面支持简体中文、繁体中文、英语
 
 ### Latest · 当前发行文件
 
-[最新发行说明与附件](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [更新记录](./docs/RELEASE_NOTES.md) · [默认分支源码](https://github.com/2786886095/novelai-image-desktop/tree/main)
+[GitHub 最新发行说明与附件](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中国站高速镜像（免登录）](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [更新记录](./docs/RELEASE_NOTES.md) · [默认分支源码](https://github.com/2786886095/novelai-image-desktop/tree/main)
 
 | 平台 | 下载入口 | 在 Latest 附件中选择 |
 | --- | --- | --- |

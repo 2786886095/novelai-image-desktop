@@ -10,14 +10,17 @@ const locales=JSON.parse(fs.readFileSync('shared/agent-ux-locales.json','utf8'))
 assert.ok(JSON.stringify(locales).includes('使用酒馆'));
 // Current page entries move with Latest/main; real package/build versions above remain required.
 const repo='https://github.com/2786886095/novelai-image-desktop';
+const cnbLatest='https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest';
+const allowedReleaseLinks=new Set([repo+'/releases/latest',cnbLatest]);
 for(const file of ['README.md','README.en.md','README.ja.md','README.ko.md','README.zh-TW.md']) {
  const readme=fs.readFileSync(file,'utf8');
  assert.ok(!readme.includes('gitee.com'),file+': unexpected release host');
  assert.ok(readme.includes(repo+'/releases/latest'),file+': Latest entry missing');
+ assert.ok(readme.includes(cnbLatest),file+': CNB China mirror entry missing');
  assert.ok(readme.includes(repo+'/tree/main'),file+': main source entry missing');
  const links=readme.match(/https?:\/\/[^\s)\]<>"']+\/releases(?:\/[^\s)\]<>"']*)?/g)||[];
  assert.ok(links.length>0,file+': release links missing');
- for(const link of links)assert.equal(link,repo+'/releases/latest',file+': fixed release entry');
+ for(const link of links)assert.ok(allowedReleaseLinks.has(link),file+': fixed release entry '+link);
  assert.doesNotMatch(readme.split(/\r?\n/).slice(0,12).join('\n'),/\bv?\d+\.\d+\.\d+\b/i,file+': fixed current version');
  const download=readme.split(/^## /m).find(section=>/^(下载与安装|Installation and updates|インストールと更新|설치 및 업데이트|下載與更新)\r?\n/.test(section));
  assert.equal(typeof download,'string',file+': current download section missing');

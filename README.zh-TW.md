@@ -4,7 +4,7 @@
 
 [简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-> [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) 提供目前的發行說明與實際附件；安裝方式與限制請見下方下載區。
+> [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中國站鏡像（免登入高速）](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) 提供目前的發行說明與實際附件；安裝方式與限制請見下方下載區。
 
 ### 從一句靈感，到一組作品。
 
@@ -12,15 +12,16 @@ NovelAI 圖像創作工作臺，介面支援簡體中文、繁體中文、英語
 
 ![主題宣傳插畫，軟體介面為視覺示意](./docs/assets/readme/furina-workbench.png)
 
-**[下載最新發行版](https://github.com/2786886095/novelai-image-desktop/releases/latest)** · [首次使用教學（簡體中文）](./docs/guide/GETTING_STARTED.md) · [功能指南（簡體中文）](./docs/guide/FEATURES.md)
+**[下載最新發行版（GitHub）](https://github.com/2786886095/novelai-image-desktop/releases/latest)** · **[中國站高速鏡像（CNB.cool）](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest)** · [首次使用教學（簡體中文）](./docs/guide/GETTING_STARTED.md) · [功能指南（簡體中文）](./docs/guide/FEATURES.md)
 
 > 需設定自己的 **NovelAI Persistent API Token**。模型權限與生成費用依 NovelAI 帳號而定。圖片反推、提示詞轉換與酒館等選用 AI 服務需另外設定。
 
 ## 本次更新
 
-- **雙端介面全面精修（統一柵格、視覺降噪、圖表圖示與等寬數字）**：統一桌面端新／舊兩套版面與行動端的 4px/8px 間距與圓角規範，移除空畫布／空歷史漸層光斑與多餘描邊，將殘留符號替換為統一單色線性圖示，升級雙端權重機率分布圖（漸層面積＋峰值錨點）與 V5 Opus 額度雙欄對比刻度條，並全面啟用等寬數字與五語種實務指引文案。
+- **修復 V5 透明底重繪與數字結尾權重爆色問題（雙端同步）**：自動規範 V4/V5 提示詞中數字結尾權重閉合語法，避免誤判為超高權重造成橘／綠噪點；V5 預設啟用 `straight_alpha`，上傳前對透明底執行不透明邊界像素外擴與 3 通道 RGB 淨化，並將重繪羽化合成改為預乘 Alpha 以消除黑邊。
+- **新增 CNB.cool 中國站免登入高速鏡像（雙端更新與下載）**：支援在桌面端與行動端「設定 → 下載與更新來源」切換至 CNB.cool 中國站鏡像，維持固定版本綁定、HTTPS 白名單與 SHA-512／SHA-256 完整性驗證。
 
-[Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
+[GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中國站鏡像](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 
 ## 快速開始
 
@@ -66,7 +67,7 @@ Windows 本機酒館 Agent 經確認後安裝已驗證的相容元件，不直�
 
 ## 下載與更新
 
-發行版本、適用平臺、簽署狀態及更新限制以 [Latest 發行頁](https://github.com/2786886095/novelai-image-desktop/releases/latest)的最新說明為準。各下載連結皆開啟附件清單，請依下表選擇套件格式。[原始碼（main）](https://github.com/2786886095/novelai-image-desktop/tree/main) · [更新紀錄（簡體中文）](./docs/RELEASE_NOTES.md)。
+發行版本、適用平臺、簽署狀態及更新限制以 [Latest 發行頁](https://github.com/2786886095/novelai-image-desktop/releases/latest)或 [CNB.cool 中國站鏡像](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) 的最新說明為準。各下載連結皆開啟附件清單，請依下表選擇套件格式。[原始碼（main）](https://github.com/2786886095/novelai-image-desktop/tree/main) · [更新紀錄（簡體中文）](./docs/RELEASE_NOTES.md)。
 
 | 平臺 | 在 Latest 選擇的附件 | 說明 |
 | --- | --- | --- |

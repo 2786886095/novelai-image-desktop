@@ -37,16 +37,19 @@ describe("release version consistency", () => {
 
   it("uses moving Latest and main entries in all README languages", () => {
     const repo = "https://github.com/2786886095/novelai-image-desktop";
+    const cnbLatest = "https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest";
+    const allowedReleaseLinks = new Set([`${repo}/releases/latest`, cnbLatest]);
     for (const file of ["README.md", "README.en.md", "README.ja.md", "README.ko.md", "README.zh-TW.md"]) {
       const readme = read(file);
       const releaseLinks = readme.match(/https?:\/\/[^\s)\]<>"']+\/releases(?:\/[^\s)\]<>"']*)?/g) ?? [];
 
       expect(readme, file).not.toContain("gitee.com");
       expect(readme, file).toContain(`${repo}/releases/latest`);
+      expect(readme, file).toContain(cnbLatest);
       expect(readme, file).toContain(`${repo}/tree/main`);
       expect(releaseLinks.length, file).toBeGreaterThan(0);
       for (const link of releaseLinks) {
-        expect(link, file).toBe(`${repo}/releases/latest`);
+        expect(allowedReleaseLinks.has(link), `${file}: ${link}`).toBe(true);
       }
       // Dated screenshots and historical facts may retain their real versions.
       expect(readme.split(/\r?\n/).slice(0, 12).join("\n"), file)

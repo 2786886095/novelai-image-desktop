@@ -611,6 +611,91 @@ function withPipeCharCaptions(
     .join(" | ");
 }
 
+/**
+ * NovelAI V4/V5 parses `([-+]?\d+(?:\.\d+)?)::` greedily as opening a new
+ * numeric emphasis block. When a weighted tag ends with digits right before its
+ * closing `::` (e.g. `0.5::reverse:1999::, white shirt` or
+ * `1.2::year 2026::, 1girl`), the server reads `1999::` / `2026::` as a massive
+ * opening weight (1999x / 2026x) on every subsequent token, exploding V5
+ * generation and inpainting into solid orange or green/white static.
+ *
+ * Inserting a single space before that closing `::` (`0.5::reverse:1999 ::`)
+ * preserves the exact tag and weight while making `::` unambiguously close the
+ * active weight block.
+ */
+export function sanitizeNovelAiNumericWeightClosers(text: string): string {
+  if (!text || !text.includes("::")) return text;
+  const isDigit = (code: number) => code >= 48 && code <= 57;
+  const segments = text.split("|");
+  let changed = false;
+  const sanitized = segments.map((seg) => {
+    if (!seg.includes("::")) return seg;
+    const markers: number[] = [];
+    for (let pos = seg.indexOf("::"); pos !== -1; pos = seg.indexOf("::", pos + 2)) {
+      markers.push(pos);
+    }
+    if (markers.length < 2) return seg;
+
+    let inBlock = false;
+    let out = "";
+    let cursor = 0;
+    let segChanged = false;
+    for (let m = 0; m < markers.length; m += 1) {
+      const idx = markers[m];
+      if (!inBlock) {
+        inBlock = true;
+        continue;
+      }
+      if (idx > 0 && isDigit(seg.charCodeAt(idx - 1))) {
+        let numStart = idx;
+        while (numStart > 0 && isDigit(seg.charCodeAt(numStart - 1))) {
+          numStart -= 1;
+        }
+        if (
+          numStart >= 2 &&
+          seg[numStart - 1] === "." &&
+          isDigit(seg.charCodeAt(numStart - 2))
+        ) {
+          numStart -= 1;
+          while (numStart > 0 && isDigit(seg.charCodeAt(numStart - 1))) {
+            numStart -= 1;
+          }
+        }
+        if (numStart > 0 && (seg[numStart - 1] === "+" || seg[numStart - 1] === "-")) {
+          numStart -= 1;
+        }
+        const numValue = Number(seg.slice(numStart, idx));
+        const remainingMarkers = markers.length - m - 1;
+        const boundaryBefore =
+          numStart === 0 || /[\s,;，。(\[{]/.test(seg[numStart - 1]);
+        const rest = seg.slice(idx + 2);
+        const hasContentAfter = !/^\s*(?:$|[,;，。)\]}]|[-+]?\d+(?:\.\d+)?::)/.test(rest);
+        const plausibleForgottenOpener =
+          boundaryBefore &&
+          remainingMarkers % 2 === 1 &&
+          hasContentAfter &&
+          Number.isFinite(numValue) &&
+          Math.abs(numValue) <= 20;
+        if (plausibleForgottenOpener) {
+          // User opened a new reasonable weight block (e.g. `1.5::cat, 0.8::dog::`)
+          // without closing the previous one; keep `inBlock` open.
+          continue;
+        }
+        out += seg.slice(cursor, idx) + " ::";
+        cursor = idx + 2;
+        segChanged = true;
+        inBlock = false;
+      } else {
+        inBlock = false;
+      }
+    }
+    if (!segChanged) return seg;
+    changed = true;
+    return out + seg.slice(cursor);
+  });
+  return changed ? sanitized.join("|") : text;
+}
+
 type PayloadParams = Omit<GenerateParams, "model"> & { model: string };
 
 export function buildPayload(
@@ -642,24 +727,38 @@ export function buildPayload(
   // In the official client, Furry is a mode for every V4+ checkpoint rather
   // than a separate V4/V5 model. It is represented by placing `fur dataset,`
   // at the very start of the prompt. Keep the dedicated Furry V3 unchanged.
-  const modePrompt =
+  const rawModePrompt =
     extras?.modelMode === "furry" && isV4Plus(params.model) &&
     !/(?:^|,\s*)fur dataset(?:\s*,|$)/i.test(basePrompt)
       ? (v5Caption ? ["fur dataset",basePrompt].filter(Boolean).join(", ") : merge("fur dataset",basePrompt))
       : basePrompt;
+  const v4Plus = isV4Plus(params.model);
+  const modePrompt = v4Plus
+    ? sanitizeNovelAiNumericWeightClosers(rawModePrompt)
+    : rawModePrompt;
   const qualityPreset = params.qualityPreset ?? (params.qualityToggle ? "standard" : "none");
   const transparentBackground = isNAIV5Model(params.model) && params.transparentBackground;
-  const cleanedCharCaptions = normalizedCharCaptions(extras, params.model, params.preservePromptText).map(c => mediumEffort ? { ...c, negativePrompt: "" } : c);
+  const cleanedCharCaptions = normalizedCharCaptions(extras, params.model, params.preservePromptText).map((c) => {
+    const prompt = v4Plus ? sanitizeNovelAiNumericWeightClosers(c.prompt) : c.prompt;
+    const negativePrompt = mediumEffort
+      ? ""
+      : v4Plus
+        ? sanitizeNovelAiNumericWeightClosers(c.negativePrompt)
+        : c.negativePrompt;
+    return { ...c, prompt, negativePrompt };
+  });
   const tags = qualityTags(params.model, qualityPreset, v5Caption ? "" : modePrompt);
   const effectivePrompt = v5Caption
     ? v5BaseCaption(modePrompt, [transparentBackground ? "transparent background" : "", tags].filter(Boolean).join(", "),
         params.autoAppendQuotedText !== false, cleanedCharCaptions)
     : merge(modePrompt, tags);
-  const effectiveNegative = merge(
+  const rawNegative = merge(
     params.negativePrompt,
     ucPresetText(params.model, params.ucPreset),
   );
-  const v4Plus = isV4Plus(params.model);
+  const effectiveNegative = v4Plus
+    ? sanitizeNovelAiNumericWeightClosers(rawNegative)
+    : rawNegative;
   const inputPrompt = charCaptionMode === "pipe"
     ? withPipeCharCaptions(effectivePrompt, cleanedCharCaptions) : effectivePrompt;
 
@@ -703,7 +802,12 @@ export function buildPayload(
 
   if (v5) {
     parameters.tag_hint_transparent_background = transparentBackground;
-    parameters.straight_alpha = transparentBackground;
+    // NovelAI's official V5 frontend defaults `straight_alpha` to `true` on
+    // every V5 request (even opaque ones). Sending `false` forces premultiplied
+    // alpha handling in V5's 32-channel VAE and breaks transparent-PNG inpaint.
+    // Explicit metadataReplay (applied below) can still override this when
+    // reproducing an imported legacy `straight_alpha: false` image.
+    parameters.straight_alpha = true;
   }
 
   // "Variety+" is implemented by skipping CFG above a sigma threshold — NovelAI
@@ -1451,6 +1555,231 @@ export interface PreparedInpaintAssets {
   sourcePng: Buffer;
   /** Official-client-style feathered mask, one alpha byte per request pixel. */
   blendAlpha: Uint8Array;
+  /**
+   * Keep output alpha locked to 255 when the source is opaque and transparent
+   * output was not requested, preventing V5 `straight_alpha` noise from
+   * punching accidental semi-transparent holes into opaque base images.
+   */
+  preserveOpaqueAlpha?: boolean;
+}
+
+const TRANSPARENT_PROMPT_PATTERN =
+  /(?:^|[^a-z0-9])(?:transparent[\s_-]+background|has[\s_-]+alpha|alpha[\s_-]+transparency)(?=$|[^a-z0-9])/i;
+
+type UploadTransparencyHints = Partial<
+  Pick<
+    GenerateParams,
+    "model" | "transparentBackground" | "positivePrompt" | "stylePrompt"
+  >
+>;
+
+export function promptRequestsTransparency(params?: UploadTransparencyHints) {
+  if (!params) return false;
+  if (params.transparentBackground) return true;
+  const combined = [params.stylePrompt, params.positivePrompt]
+    .filter((segment): segment is string => typeof segment === "string" && segment.length > 0)
+    .join(", ");
+  return combined.length > 0 && TRANSPARENT_PROMPT_PATTERN.test(combined);
+}
+
+function shouldPreserveV5UploadTransparency(params?: UploadTransparencyHints) {
+  return Boolean(
+    params?.model &&
+      isNAIV5Model(params.model) &&
+      promptRequestsTransparency(params),
+  );
+}
+
+/**
+ * Scrub NovelAI stealth-metadata alpha LSBs (254..255) to opaque 255 when the
+ * image contains no genuinely transparent pixels (`alpha < 254`). Returns
+ * `true` when the image is opaque (possibly after scrubbing), `false` when it
+ * has real transparency.
+ */
+function scrubStealthAlphaIfOpaque(png: PNG): boolean {
+  for (let idx = 3; idx < png.data.length; idx += 4) {
+    if (png.data[idx] < 254) return false;
+  }
+  for (let idx = 3; idx < png.data.length; idx += 4) {
+    png.data[idx] = 255;
+  }
+  return true;
+}
+
+function encodePngRgb(png: PNG): Buffer {
+  return PNG.sync.write(png, { colorType: 2, inputHasAlpha: true });
+}
+
+function encodeFlattenedWhiteRgbPng(png: PNG): Buffer {
+  const flat = new PNG({ width: png.width, height: png.height });
+  for (let idx = 0; idx < png.data.length; idx += 4) {
+    const a = png.data[idx + 3] / 255;
+    if (a >= 1) {
+      flat.data[idx] = png.data[idx];
+      flat.data[idx + 1] = png.data[idx + 1];
+      flat.data[idx + 2] = png.data[idx + 2];
+    } else if (a <= 0) {
+      flat.data[idx] = 255;
+      flat.data[idx + 1] = 255;
+      flat.data[idx + 2] = 255;
+    } else {
+      const inv = 1 - a;
+      flat.data[idx] = Math.round(png.data[idx] * a + 255 * inv);
+      flat.data[idx + 1] = Math.round(png.data[idx + 1] * a + 255 * inv);
+      flat.data[idx + 2] = Math.round(png.data[idx + 2] * a + 255 * inv);
+    }
+    flat.data[idx + 3] = 255;
+  }
+  return encodePngRgb(flat);
+}
+
+/**
+ * Prepare a straight-alpha RGBA PNG for V5 upload by bleeding nearby opaque
+ * foreground RGB into zero-alpha (`a === 0`) pixels (preserving `a === 0`) and
+ * filling distant zero-alpha pixels with neutral white `[255, 255, 255, 0]`
+ * instead of pitch-black `[0, 0, 0, 0]`. Every visible pixel (`a > 0`) stays
+ * bit-identical.
+ */
+function encodeStraightAlphaRgbaPng(png: PNG, bleedPasses = 16): Buffer {
+  const { width: w, height: h } = png;
+  const count = w * h;
+  const out = new PNG({ width: w, height: h });
+  png.data.copy(out.data);
+
+  const filled = new Uint8Array(count);
+  const workRgb = new Uint8Array(count * 3);
+  let hasOpaque = false;
+  let hasVisible = false;
+  let hasZeroAlpha = false;
+  for (let p = 0; p < count; p += 1) {
+    const o = p * 4;
+    const r = p * 3;
+    workRgb[r] = out.data[o];
+    workRgb[r + 1] = out.data[o + 1];
+    workRgb[r + 2] = out.data[o + 2];
+    const a = out.data[o + 3];
+    if (a >= 250) {
+      filled[p] = 1;
+      hasOpaque = true;
+      hasVisible = true;
+    } else if (a > 0) {
+      hasVisible = true;
+    } else {
+      hasZeroAlpha = true;
+    }
+  }
+  if (!hasZeroAlpha) {
+    return PNG.sync.write(out, { colorType: 6 });
+  }
+  // If the entire image is translucent (no pixels with alpha >= 250), seed
+  // from all non-zero-alpha pixels instead.
+  if (!hasOpaque && hasVisible) {
+    for (let p = 0; p < count; p += 1) {
+      if (out.data[p * 4 + 3] > 0) filled[p] = 1;
+    }
+  }
+
+  if (hasOpaque || hasVisible) {
+    let frontier: number[] = [];
+    for (let p = 0; p < count; p += 1) {
+      if (filled[p]) continue;
+      const x = p % w;
+      const y = (p - x) / w;
+      if (
+        (x > 0 && filled[p - 1]) ||
+        (x + 1 < w && filled[p + 1]) ||
+        (y > 0 && filled[p - w]) ||
+        (y + 1 < h && filled[p + w])
+      ) {
+        frontier.push(p);
+      }
+    }
+
+    const queued = new Uint8Array(count);
+    for (let pass = 0; pass < bleedPasses && frontier.length > 0; pass += 1) {
+      const updates: Array<[number, number, number, number]> = [];
+      for (let i = 0; i < frontier.length; i += 1) {
+        const p = frontier[i];
+        if (filled[p]) continue;
+        const x = p % w;
+        const y = (p - x) / w;
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
+        let n = 0;
+        if (x > 0 && filled[p - 1]) {
+          const o = (p - 1) * 3;
+          sumR += workRgb[o]; sumG += workRgb[o + 1]; sumB += workRgb[o + 2]; n += 1;
+        }
+        if (x + 1 < w && filled[p + 1]) {
+          const o = (p + 1) * 3;
+          sumR += workRgb[o]; sumG += workRgb[o + 1]; sumB += workRgb[o + 2]; n += 1;
+        }
+        if (y > 0 && filled[p - w]) {
+          const o = (p - w) * 3;
+          sumR += workRgb[o]; sumG += workRgb[o + 1]; sumB += workRgb[o + 2]; n += 1;
+        }
+        if (y + 1 < h && filled[p + w]) {
+          const o = (p + w) * 3;
+          sumR += workRgb[o]; sumG += workRgb[o + 1]; sumB += workRgb[o + 2]; n += 1;
+        }
+        if (n > 0) {
+          updates.push([p, Math.round(sumR / n), Math.round(sumG / n), Math.round(sumB / n)]);
+        }
+      }
+      if (updates.length === 0) break;
+      const nextFrontier: number[] = [];
+      for (let i = 0; i < updates.length; i += 1) {
+        const [p, r, g, b] = updates[i];
+        const o = p * 3;
+        workRgb[o] = r;
+        workRgb[o + 1] = g;
+        workRgb[o + 2] = b;
+        filled[p] = 1;
+        const x = p % w;
+        const y = (p - x) / w;
+        if (x > 0 && !filled[p - 1] && !queued[p - 1]) { queued[p - 1] = 1; nextFrontier.push(p - 1); }
+        if (x + 1 < w && !filled[p + 1] && !queued[p + 1]) { queued[p + 1] = 1; nextFrontier.push(p + 1); }
+        if (y > 0 && !filled[p - w] && !queued[p - w]) { queued[p - w] = 1; nextFrontier.push(p - w); }
+        if (y + 1 < h && !filled[p + w] && !queued[p + w]) { queued[p + w] = 1; nextFrontier.push(p + w); }
+      }
+      frontier = nextFrontier;
+    }
+  }
+
+  for (let p = 0; p < count; p += 1) {
+    const o = p * 4;
+    if (out.data[o + 3] > 0) continue;
+    if (filled[p]) {
+      const r = p * 3;
+      out.data[o] = workRgb[r];
+      out.data[o + 1] = workRgb[r + 1];
+      out.data[o + 2] = workRgb[r + 2];
+    } else {
+      out.data[o] = 255;
+      out.data[o + 1] = 255;
+      out.data[o + 2] = 255;
+    }
+    out.data[o + 3] = 0;
+  }
+  return PNG.sync.write(out, { colorType: 6 });
+}
+
+export function prepareSourceImageForNaiUpload(
+  buffer: Buffer,
+  width: number,
+  height: number,
+  params?: UploadTransparencyHints,
+): Buffer {
+  const resizedPng = resizeImageBufferToPng(buffer, width, height);
+  const decoded = PNG.sync.read(resizedPng);
+  if (scrubStealthAlphaIfOpaque(decoded)) {
+    return encodePngRgb(decoded);
+  }
+  if (shouldPreserveV5UploadTransparency(params)) {
+    return encodeStraightAlphaRgbaPng(decoded);
+  }
+  return encodeFlattenedWhiteRgbPng(decoded);
 }
 
 interface PreparedLimitedImage {
@@ -1574,14 +1903,34 @@ function resizeImageBufferToPng(buffer: Buffer, width: number, height: number) {
       const x1 = Math.min(source.width - 1, x0 + 1);
       const fx = sourceX - x0;
       const dst = (y * width + x) * 4;
-      for (let channel = 0; channel < 4; channel += 1) {
-        const top =
-          source.data[(y0 * source.width + x0) * 4 + channel] * (1 - fx) +
-          source.data[(y0 * source.width + x1) * 4 + channel] * fx;
-        const bottom =
-          source.data[(y1 * source.width + x0) * 4 + channel] * (1 - fx) +
-          source.data[(y1 * source.width + x1) * 4 + channel] * fx;
-        target.data[dst + channel] = Math.round(top * (1 - fy) + bottom * fy);
+      const i00 = (y0 * source.width + x0) * 4;
+      const i10 = (y0 * source.width + x1) * 4;
+      const i01 = (y1 * source.width + x0) * 4;
+      const i11 = (y1 * source.width + x1) * 4;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+      const a00 = source.data[i00 + 3] / 255;
+      const a10 = source.data[i10 + 3] / 255;
+      const a01 = source.data[i01 + 3] / 255;
+      const a11 = source.data[i11 + 3] / 255;
+      const outA = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
+      if (outA <= 0) {
+        target.data[dst] = 0;
+        target.data[dst + 1] = 0;
+        target.data[dst + 2] = 0;
+        target.data[dst + 3] = 0;
+      } else {
+        for (let channel = 0; channel < 3; channel += 1) {
+          const premul =
+            source.data[i00 + channel] * a00 * w00 +
+            source.data[i10 + channel] * a10 * w10 +
+            source.data[i01 + channel] * a01 * w01 +
+            source.data[i11 + channel] * a11 * w11;
+          target.data[dst + channel] = Math.round(premul / outA);
+        }
+        target.data[dst + 3] = Math.round(Math.min(1, Math.max(0, outA)) * 255);
       }
     }
   }
@@ -1654,7 +2003,7 @@ function prepareLatentInpaintMask(
       requestMask.data[rgbaIndex + 3] = 255;
     }
   }
-  return { png: PNG.sync.write(requestMask), selected, width, height };
+  return { png: encodePngRgb(requestMask), selected, width, height };
 }
 
 function dilateLatentMask(
@@ -2036,7 +2385,7 @@ export async function quoteAnlasCost(
 export function prepareInpaintAssets(
   imageBuffer: Buffer,
   maskBase64: string,
-  targetSize?: Pick<GenerateParams, "width" | "height">,
+  targetSize?: Pick<GenerateParams, "width" | "height"> & UploadTransparencyHints,
   options?: { focused?: boolean },
 ): PreparedInpaintAssets {
   const sourcePng = PNG.sync.read(bufferToPng(imageBuffer));
@@ -2061,15 +2410,25 @@ export function prepareInpaintAssets(
     Buffer.from(stripBase64Prefix(maskBase64), "base64"),
   );
   const resized = width !== originalWidth || height !== originalHeight;
-  const normalizedSource = resized
-    ? resizeImageBufferToPng(PNG.sync.write(sourcePng), width, height)
-    : PNG.sync.write(sourcePng);
+  const normalizedPng = resized
+    ? PNG.sync.read(resizeImageBufferToPng(PNG.sync.write(sourcePng), width, height))
+    : sourcePng;
+  const isOpaque = scrubStealthAlphaIfOpaque(normalizedPng);
+  const allowTransparency = shouldPreserveV5UploadTransparency(targetSize);
+  const uploadSource = isOpaque
+    ? encodePngRgb(normalizedPng)
+    : allowTransparency
+      ? encodeStraightAlphaRgbaPng(normalizedPng)
+      : encodeFlattenedWhiteRgbPng(normalizedPng);
+  const normalizedSource = isOpaque
+    ? uploadSource
+    : PNG.sync.write(normalizedPng, { colorType: 6 });
   // Match the official two-stage mask path: quantize to the model's 1/8 grid,
   // then upload a full-size nearest-neighbour expansion of that binary grid.
   // A separately grown and feathered copy is used for local compositing.
   const latentMask = prepareLatentInpaintMask(maskPng, width, height);
   return {
-    imageBase64: normalizedSource.toString("base64"),
+    imageBase64: uploadSource.toString("base64"),
     maskBase64: latentMask.png.toString("base64"),
     width,
     height,
@@ -2084,6 +2443,7 @@ export function prepareInpaintAssets(
       width,
       height,
     ),
+    preserveOpaqueAlpha: isOpaque && !allowTransparency,
   };
 }
 
@@ -2092,6 +2452,7 @@ export function compositeInpaintBuffers(
   assets: PreparedInpaintAssets,
 ) {
   const source = PNG.sync.read(assets.sourcePng);
+  const forceOpaque = Boolean(assets.preserveOpaqueAlpha);
   return buffers.map((buffer) => {
     let generatedBuffer = buffer;
     let generated = PNG.sync.read(bufferToPng(generatedBuffer));
@@ -2106,13 +2467,54 @@ export function compositeInpaintBuffers(
 
     const composited = new PNG({ width: assets.width, height: assets.height });
     for (let pixel = 0; pixel < assets.width * assets.height; pixel += 1) {
-      const alpha = assets.blendAlpha[pixel] / 255;
+      const blendByte = assets.blendAlpha[pixel];
       const rgba = pixel * 4;
-      for (let channel = 0; channel < 4; channel += 1) {
-        composited.data[rgba + channel] = Math.round(
-          generated.data[rgba + channel] * alpha +
-            source.data[rgba + channel] * (1 - alpha),
+      if (blendByte === 0) {
+        composited.data[rgba] = source.data[rgba];
+        composited.data[rgba + 1] = source.data[rgba + 1];
+        composited.data[rgba + 2] = source.data[rgba + 2];
+        composited.data[rgba + 3] = forceOpaque ? 255 : source.data[rgba + 3];
+        continue;
+      }
+      if (blendByte === 255) {
+        composited.data[rgba] = generated.data[rgba];
+        composited.data[rgba + 1] = generated.data[rgba + 1];
+        composited.data[rgba + 2] = generated.data[rgba + 2];
+        composited.data[rgba + 3] = forceOpaque ? 255 : generated.data[rgba + 3];
+        continue;
+      }
+      // Blend in premultiplied alpha space so feathered borders over transparent
+      // source pixels keep crisp straight-alpha colors without dark halos.
+      const w = blendByte / 255;
+      const invW = 1 - w;
+      const genA = forceOpaque ? 1 : generated.data[rgba + 3] / 255;
+      const srcA = forceOpaque ? 1 : source.data[rgba + 3] / 255;
+      const genWeight = w * genA;
+      const srcWeight = invW * srcA;
+      const outA = genWeight + srcWeight;
+      if (outA <= 0) {
+        composited.data[rgba] = 0;
+        composited.data[rgba + 1] = 0;
+        composited.data[rgba + 2] = 0;
+        composited.data[rgba + 3] = 0;
+      } else {
+        composited.data[rgba] = Math.round(
+          (generated.data[rgba] * genWeight + source.data[rgba] * srcWeight) /
+            outA,
         );
+        composited.data[rgba + 1] = Math.round(
+          (generated.data[rgba + 1] * genWeight +
+            source.data[rgba + 1] * srcWeight) /
+            outA,
+        );
+        composited.data[rgba + 2] = Math.round(
+          (generated.data[rgba + 2] * genWeight +
+            source.data[rgba + 2] * srcWeight) /
+            outA,
+        );
+        composited.data[rgba + 3] = forceOpaque
+          ? 255
+          : Math.round(Math.min(1, Math.max(0, outA)) * 255);
       }
     }
 
@@ -5302,10 +5704,11 @@ export async function generateI2I(
     // expects the input image to match width×height; sending an arbitrary size
     // risks a 400/500 or a misaligned composition.
     const { buffer: workbenchBuffer } = await readWorkbenchImage(sourcePath);
-    const base64Image = resizeImageBufferToPng(
+    const base64Image = prepareSourceImageForNaiUpload(
       workbenchBuffer,
       params.width,
       params.height,
+      params,
     ).toString("base64");
     const preset = i2i.enhanceMagnitude === undefined ? undefined : naiEnhancePreset(i2i.enhanceMagnitude);
     const strength = preset?.strength ?? clamp01(i2i.strength, 0.7);
@@ -5406,10 +5809,11 @@ async function redrawImageRequest(
       stripBase64Prefix(request.imageBase64),
       "base64",
     );
-    const base64Image = resizeImageBufferToPng(
+    const base64Image = prepareSourceImageForNaiUpload(
       srcBuffer,
       params.width,
       params.height,
+      params,
     ).toString("base64");
     const preparedExtras = await prepareExtras(
       params,
@@ -5532,7 +5936,18 @@ export async function inpaintImage(
       } : {...c}),
     } : preparedExtras;
     const preparedAssets = focused
-      ? prepareInpaintAssets(focused.crop,focused.cropMask.toString('base64'),focused.size,{focused:true})
+      ? prepareInpaintAssets(
+          focused.crop,
+          focused.cropMask.toString('base64'),
+          {
+            ...focused.size,
+            model: params.model,
+            transparentBackground: params.transparentBackground,
+            positivePrompt: params.positivePrompt,
+            stylePrompt: params.stylePrompt,
+          },
+          { focused: true },
+        )
       : prepareInpaintAssets(buffer, maskBase64, params);
     const actualSeed =
       params.seedMode !== "random" && params.seed >= 0
@@ -5604,7 +6019,7 @@ export async function inpaintImage(
     if (buffers.length === 0)
       return { ok: false, message: "重绘成功但无图片返回。", items: [] };
     let outputBuffers = compositeInpaintBuffers(buffers, preparedAssets);
-    if(focused) outputBuffers=outputBuffers.map(patch=>compositeFocusedPatch(patch,focused,resizeImageBufferToPng));
+    if(focused) outputBuffers=outputBuffers.map(patch=>compositeFocusedPatch(patch,focused,resizeImageBufferToPng,preparedAssets.preserveOpaqueAlpha));
     const items = await saveBuffers(
       outputBuffers,
       focused ? {...chosen.historyParams,width:focused.source.width,height:focused.source.height} : chosen.historyParams,

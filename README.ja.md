@@ -4,7 +4,7 @@
 
 [简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-> 現在の配布ファイルとリリース説明は [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) を参照してください。インストール方法と制限は下のダウンロード欄に記載しています。
+> 現在の配布ファイルとリリース説明は [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) または [CNB.cool 中国ミラー（ログイン不要）](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) を参照してください。インストール方法と制限は下のダウンロード欄に記載しています。
 
 ### ひとつのアイデアから、一連の作品へ。
 
@@ -12,15 +12,16 @@
 
 ![宣伝用ファンイラスト。描かれた UI はイメージです](./docs/assets/readme/furina-workbench.png)
 
-**[最新版をダウンロード](https://github.com/2786886095/novelai-image-desktop/releases/latest)** · [初回設定ガイド（中国語）](./docs/guide/GETTING_STARTED.md) · [機能ガイド（中国語）](./docs/guide/FEATURES.md)
+**[最新版をダウンロード（GitHub）](https://github.com/2786886095/novelai-image-desktop/releases/latest)** · **[中国ミラー（CNB.cool）](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest)** · [初回設定ガイド（中国語）](./docs/guide/GETTING_STARTED.md) · [機能ガイド（中国語）](./docs/guide/FEATURES.md)
 
 > 自分の **NovelAI Persistent API Token** を設定してください。モデルの利用権限と生成料金は NovelAI アカウントに依存します。画像解析・プロンプト変換・酒場 AI などの追加サービスには別途設定が必要です。
 
 ## 今回の更新
 
-- **デスクトップ・モバイル UI 全面リファイン（グリッド統一・視覚ノイズ低減・チャート／アイコン改善・等幅数字）**：デスクトップの新旧レイアウトとモバイル全体で 4px/8px グリッドと角丸を統一し、空キャンバスや履歴の過剰なグラデーション・枠線を整理。記号を単色ラインアイコンへ置き換え、ウェイト確率分布チャート（面積グラデーション＋ピーク点）と V5 Opus 枠ダイアログ（2 列指標＋精密バー）を刷新し、等幅数字と実践的な 5 言語ガイド文言を適用しました。
+- **V5 透過背景インペイントと数字末尾ウェイト破損を修正（デスクトップ・モバイル共通）**：数字で終わるタグ直後の V4/V5 ウェイト終端記号を自動正規化し、極端な重み誤解釈によるオレンジ／緑ノイズを防止。V5 で `straight_alpha` を既定有効化し、透過境界 RGB ブリード、不透明画像／マスクの 3ch RGB 正規化、乗算済みアルファによるフェザー合成で暗縁を解消しました。
+- **CNB.cool 中国ミラーを追加（ログイン不要・両端末の更新元切替に対応）**：設定の「ダウンロード・更新元」から GitHub と CNB.cool を切り替えでき、バージョン固定 URL・HTTPS ホスト許可リスト・SHA-512／SHA-256 検証をそのまま維持します。
 
-[Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
+[GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中国ミラー](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 
 ## はじめ方
 
@@ -66,7 +67,7 @@ Windows のローカル酒場 Agent は確認後に検証済み互換コンポ�
 
 ## インストールと更新
 
-[Latest ページ](https://github.com/2786886095/novelai-image-desktop/releases/latest)の添付ファイルから、自分の環境に合うパッケージを選んでください。古いバージョンやタグのリンクではなく、そのページの版ごとの注意事項を確認してください。配布ファイルと導入条件はリリースにより変わる場合があります。
+[Latest ページ](https://github.com/2786886095/novelai-image-desktop/releases/latest)または [CNB.cool 中国ミラー](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) の添付ファイルから、自分の環境に合うパッケージを選んでください。古いバージョンやタグのリンクではなく、そのページの版ごとの注意事項を確認してください。配布ファイルと導入条件はリリースにより変わる場合があります。
 
 | OS | Latest ページで選ぶファイル | インストール上の制約 |
 | --- | --- | --- |

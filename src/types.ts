@@ -1569,8 +1569,8 @@ export interface AppSettings {
   proxyForAi: boolean;
   proxyForUpdate: boolean;
   proxyForTranslate: boolean;
-  /** Preferred app update/download mirror. The other source remains fallback. */
-  updateSource: "github";
+  /** Preferred app update/download source: GitHub or CNB.cool China mirror. */
+  updateSource: "github" | "cnb";
   completionSound?: { enabled: boolean; volume: number; dataUrl: string; name: string };
   uiTypography?: import("./typography").UiTypography;
   automaticComparison?: import("./automatic-comparison").AutomaticComparison;
@@ -1768,7 +1768,7 @@ export interface AppSettings {
 export type SettingKey = keyof AppSettings;
 
 export interface UpdateInfo {
-  /** true when a newer release is available on Gitee or GitHub */
+  /** true when a newer release is available on GitHub or CNB.cool */
   hasUpdate: boolean;
   currentVersion: string;
   latestVersion?: string;

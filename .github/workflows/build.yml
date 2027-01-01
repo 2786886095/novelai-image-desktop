@@ -610,6 +610,32 @@ jobs:
           BUILD_RUN: ${{ inputs.verified_build_run || github.run_id }}
         run: node scripts/publish-verified-release.mjs
 
+      - name: Mirror verified release to CNB.cool China download mirror
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CNB_REPO: langbai-studio/novelai-image-desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${CNB_TOKEN:-}" ]; then
+            echo "CNB_TOKEN secret is not configured; skipping CNB.cool mirror sync."
+            exit 0
+          fi
+          tag="v$(node -p 'require("./package.json").version')"
+          git config http.postBuffer 524288000
+          git config http.version HTTP/1.1
+          git fetch origin "refs/tags/$tag:refs/tags/$tag"
+          git remote remove cnb 2>/dev/null || true
+          git remote add cnb "https://cnb:${CNB_TOKEN}@cnb.cool/${CNB_REPO}.git"
+          git push --force cnb "$GITHUB_SHA:refs/heads/main" "refs/tags/$tag:refs/tags/$tag"
+          mkdir -p .tmp/cnb-assets
+          gh release download "$tag" --dir .tmp/cnb-assets --clobber
+          gh release view "$tag" --json body --jq '.body // ""' > .tmp/cnb-notes.md
+          node scripts/sync-cnb-release.mjs "$tag" --dir .tmp/cnb-assets --notes-file .tmp/cnb-notes.md
+
       - name: Sync verified release source and multilingual homepage to main
         if: inputs.reviewed_v301_role_release || inputs.reviewed_v302_mobile_release || inputs.reviewed_v303_capsule_release || inputs.reviewed_v304_mcp_release || inputs.reviewed_v305_resources_release
         shell: bash

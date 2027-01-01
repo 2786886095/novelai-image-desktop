@@ -69,7 +69,10 @@ it.each([[1152,1728],[4096,2160]])('%ix%i actual inpaint wire crops locally, sav
  const sent=wire(fixture.post.mock.calls[0][1]),p=sent.request.parameters,im=PNG.sync.read(sent.image),ma=PNG.sync.read(sent.mask);
  expect(sent.request.action).toBe('infill');expect([p.width,p.height]).toEqual([im.width,im.height]);expect([ma.width,ma.height]).toEqual([im.width,im.height]);
  expect(p.width%64).toBe(0);expect(p.height%64).toBe(0);expect(p.width*p.height).toBeLessThanOrEqual(1048576);expect(p.width).toBeGreaterThan(r.width);
- const cropOrigin=(r.y*width+r.x)*4;expect(im.data.subarray(0,4)).toEqual(f.source.data.subarray(cropOrigin,cropOrigin+4));
+ const cropOrigin=(r.y*width+r.x)*4;
+ const [sr,sg,sb,sa]=f.source.data.subarray(cropOrigin,cropOrigin+4),alpha=sa/255;
+ const expectedWireOrigin=Buffer.from([Math.round(sr*alpha+255*(1-alpha)),Math.round(sg*alpha+255*(1-alpha)),Math.round(sb*alpha+255*(1-alpha)),255]);
+ expect(im.data.subarray(0,4)).toEqual(expectedWireOrigin);
  for(const key of ['v4_prompt','v4_negative_prompt'])expect(p[key].caption.char_captions[0].centers[0]).toEqual({x:.25,y:.75});expect(extras).toEqual(original);
  expect(ma.data[0]).toBe(0);expect(ma.data[(Math.floor(ma.height/2)*ma.width+Math.floor(ma.width/2))*4]).toBe(255);
  expect(fixture.resizes.every(c=>c.from[0]!==width||c.from[1]!==height)).toBe(true);

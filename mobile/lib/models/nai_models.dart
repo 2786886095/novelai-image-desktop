@@ -27,7 +27,7 @@ class NaiOption {
 }
 
 const appName = 'Langbai NovelAI Studio';
-const appVersion = '3.4.9';
+const appVersion = '3.5.0';
 
 const naiModels = <NaiOption>[
   NaiOption(
@@ -1510,7 +1510,7 @@ class AppSettings {
         proxyForAi: j['proxyForAi'] ?? true,
         proxyForUpdate: j['proxyForUpdate'] ?? true,
         proxyForTranslate: j['proxyForTranslate'] ?? true,
-        updateSource: 'github',
+        updateSource: j['updateSource'] == 'cnb' ? 'cnb' : 'github',
         translateProvider: j['translateProvider'] ?? 'google',
         translateTargetLanguage:
             normalizeTranslationPreference(j['translateTargetLanguage']),

@@ -40,15 +40,25 @@ void validateApkUpdateInfo(UpdateInfo info) {
       !RegExp(r'^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$').hasMatch(version)) {
     throw const FormatException('No valid update version');
   }
-  if (uri == null ||
-      uri.scheme != 'https' ||
-      uri.host != 'github.com' ||
-      uri.hasQuery ||
-      uri.hasFragment ||
-      ![
+  final validGithub = uri != null &&
+      uri.host == 'github.com' &&
+      [
         '/2786886095/novelai-image-desktop/releases/download/v$version/app-release.apk',
         '/2786886095/novelai-image-desktop/releases/download/$version/app-release.apk'
-      ].contains(uri.path)) {
+      ].contains(uri.path);
+  final validCnb = uri != null &&
+      uri.host == 'cnb.cool' &&
+      [
+        '/langbai-studio/novelai-image-desktop/-/releases/download/v$version/app-release.apk',
+        '/langbai-studio/novelai-image-desktop/-/releases/download/$version/app-release.apk'
+      ].contains(uri.path);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      (uri.hasPort && uri.port != 443) ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      (!validGithub && !validCnb)) {
     throw const FormatException('Untrusted or mismatched update URL');
   }
   if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(digest) ||

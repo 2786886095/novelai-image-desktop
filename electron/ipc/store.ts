@@ -600,7 +600,7 @@ function normalize(raw: Partial<PersistedData> | null): PersistedData {
     ? String(rawSettings.reverseConvertPromptPresetId)
     : settings.reverseConvertPromptPresets[0]?.id ?? "";
   Object.assign(settings, imageTaskPresetIds(rawSettings, settings.reverseConvertPromptPresets));
-  settings.updateSource = "github";
+  settings.updateSource = settings.updateSource === "cnb" ? "cnb" : "github";
   settings.stylePromptPresetGroups = Array.from(
     new Set(
       (Array.isArray(settings.stylePromptPresetGroups)
@@ -984,7 +984,7 @@ export function setSetting<K extends SettingKey>(key: K, value: AppSettings[K]):
   const replaceCredential = (SENSITIVE_SETTING_KEYS as readonly string[]).includes(key);
   data.settings = {
     ...data.settings,
-    [key]: key === "negativePromptPresets" ? normalizeNegativePromptPresets(value) : key === "customSizePresets" ? normalizeCustomSizePresets(value) : key === "automaticComparison" ? normalizeAutomaticComparison(value) : key === "uiTypography" ? normalizeTypography(value) : key === "agentUiPreferences" ? normalizeAgentUiPreferences(value) : key === "language" ? normalizeLanguage(value) : key === "completionSound" ? normalizeCompletionSound(value) : key === "openaiImageEdit" ? normalizeOpenAIImageEditSettings(value) : key === "inpaintEngine" ? (value === "openai" ? "openai" : "novelai") : value,
+    [key]: key === "updateSource" ? (value === "cnb" ? "cnb" : "github") : key === "negativePromptPresets" ? normalizeNegativePromptPresets(value) : key === "customSizePresets" ? normalizeCustomSizePresets(value) : key === "automaticComparison" ? normalizeAutomaticComparison(value) : key === "uiTypography" ? normalizeTypography(value) : key === "agentUiPreferences" ? normalizeAgentUiPreferences(value) : key === "language" ? normalizeLanguage(value) : key === "completionSound" ? normalizeCompletionSound(value) : key === "openaiImageEdit" ? normalizeOpenAIImageEditSettings(value) : key === "inpaintEngine" ? (value === "openai" ? "openai" : "novelai") : value,
   };
   // High-frequency draft updates (every keystroke / slider tick / style switch)
   // and usageCount-only telemetry updates commit immediately to the in-memory

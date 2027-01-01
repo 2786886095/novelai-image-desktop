@@ -740,9 +740,19 @@ class NovelAiAccountApi extends NaiApi {
           I2IParams i2i) =>
       _run(token, settings, (snapshot, frozen) async {
         final p = params.normalized();
-        // Validate input before payload building or any reference encoding.
-        final preparedImage = await resizeImageToSizeAsync(
-            await processingImageBytes(imageBytes), p.width, p.height);
+        // Validate input and normalize alpha/RGB before payload building or any reference encoding.
+        final allowTransparency = p.isV5 &&
+            promptRequestsTransparency(
+              transparentBackground: p.transparentBackground,
+              positivePrompt: p.positivePrompt,
+              stylePrompt: p.stylePrompt,
+            );
+        final preparedImage = await prepareSourceImageForUploadAsync(
+          await processingImageBytes(imageBytes),
+          p.width,
+          p.height,
+          allowTransparency: allowTransparency,
+        );
         _checkCancelled();
         final seed =
             p.seedMode != 'random' && p.seed > 0 ? p.seed : randomSeed();
@@ -780,11 +790,19 @@ class NovelAiAccountApi extends NaiApi {
         final p = params.normalized();
         final seed =
             p.seedMode != 'random' && p.seed > 0 ? p.seed : randomSeed();
+        final allowTransparency = inpaintModel.startsWith('nai-diffusion-5') &&
+            promptRequestsTransparency(
+              transparentBackground: p.transparentBackground,
+              positivePrompt: p.positivePrompt,
+              stylePrompt: p.stylePrompt,
+            );
         final prepared = await prepareInpaintAssetsAsync(
             await processingImageBytes(imageBytes),
             await processingImageBytes(maskBytes),
             targetWidth: p.width,
-            targetHeight: p.height, region:region);
+            targetHeight: p.height,
+            region: region,
+            allowTransparency: allowTransparency);
         _checkCancelled();
         p
           ..model = inpaintModel

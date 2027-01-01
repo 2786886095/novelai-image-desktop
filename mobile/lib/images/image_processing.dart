@@ -58,6 +58,7 @@ class PreparedDirectorImage {
 
 class PreparedInpaintAssets {
   final Uint8List? originalImageBytes;
+  final Uint8List? sourceImageBytes;
   final Uint8List? regionCoverage;
   final InpaintRegion? region;
   final Uint8List imageBytes;
@@ -68,9 +69,11 @@ class PreparedInpaintAssets {
   final int originalWidth;
   final int originalHeight;
   final bool resized;
+  final bool preserveOpaqueAlpha;
 
   const PreparedInpaintAssets({
     this.originalImageBytes,
+    this.sourceImageBytes,
     this.regionCoverage,
     this.region,
     required this.imageBytes,
@@ -81,7 +84,311 @@ class PreparedInpaintAssets {
     required this.originalWidth,
     required this.originalHeight,
     required this.resized,
+    this.preserveOpaqueAlpha = false,
   });
+}
+
+final _transparentPromptPattern = RegExp(
+  r'(?:^|[^a-z0-9])(?:transparent[\s_-]+background|has[\s_-]+alpha|alpha[\s_-]+transparency)(?=$|[^a-z0-9])',
+  caseSensitive: false,
+);
+
+bool promptRequestsTransparency({
+  bool transparentBackground = false,
+  String positivePrompt = '',
+  String stylePrompt = '',
+}) {
+  if (transparentBackground) return true;
+  final combined = [stylePrompt, positivePrompt]
+      .where((segment) => segment.isNotEmpty)
+      .join(', ');
+  return combined.isNotEmpty && _transparentPromptPattern.hasMatch(combined);
+}
+
+bool _hasGenuineTransparency(image_lib.Image image) {
+  if (image.numChannels < 4) return false;
+  for (final pixel in image) {
+    if (pixel.a.toInt() < 254) return true;
+  }
+  return false;
+}
+
+image_lib.Image _toRgbImage(image_lib.Image source) {
+  final rgb = image_lib.Image(
+    width: source.width,
+    height: source.height,
+    numChannels: 3,
+  );
+  for (var y = 0; y < source.height; y++) {
+    for (var x = 0; x < source.width; x++) {
+      final p = source.getPixel(x, y);
+      rgb.setPixelRgb(x, y, p.r.toInt(), p.g.toInt(), p.b.toInt());
+    }
+  }
+  return rgb;
+}
+
+image_lib.Image _flattenImageOnWhiteRgb(image_lib.Image source) {
+  final rgba = source.convert(
+    format: image_lib.Format.uint8,
+    numChannels: 4,
+  );
+  final rgb = image_lib.Image(
+    width: rgba.width,
+    height: rgba.height,
+    numChannels: 3,
+  );
+  for (var y = 0; y < rgba.height; y++) {
+    for (var x = 0; x < rgba.width; x++) {
+      final p = rgba.getPixel(x, y);
+      final a = p.a.toInt() / 255.0;
+      if (a >= 1.0) {
+        rgb.setPixelRgb(x, y, p.r.toInt(), p.g.toInt(), p.b.toInt());
+      } else if (a <= 0.0) {
+        rgb.setPixelRgb(x, y, 255, 255, 255);
+      } else {
+        final inv = 1.0 - a;
+        rgb.setPixelRgb(
+          x,
+          y,
+          (p.r.toInt() * a + 255.0 * inv).round().clamp(0, 255).toInt(),
+          (p.g.toInt() * a + 255.0 * inv).round().clamp(0, 255).toInt(),
+          (p.b.toInt() * a + 255.0 * inv).round().clamp(0, 255).toInt(),
+        );
+      }
+    }
+  }
+  return rgb;
+}
+
+/// Bleed nearby foreground RGB into zero-alpha (`a == 0`) pixels while keeping
+/// `a == 0` intact, and fill distant zero-alpha pixels with neutral white
+/// `[255, 255, 255, 0]` instead of pitch-black `[0, 0, 0, 0]`.
+image_lib.Image _bleedRgbIntoZeroAlpha(
+  image_lib.Image source, {
+  int bleedPasses = 16,
+}) {
+  final rgba = source.convert(
+    format: image_lib.Format.uint8,
+    numChannels: 4,
+  );
+  final w = rgba.width;
+  final h = rgba.height;
+  final count = w * h;
+  final origAlpha = Uint8List(count);
+  final origRgb = Uint8List(count * 3);
+  final workRgb = Uint8List(count * 3);
+  final filled = Uint8List(count);
+  var hasOpaque = false;
+  var hasVisible = false;
+  var hasZeroAlpha = false;
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final p = rgba.getPixel(x, y);
+      final idx = y * w + x;
+      final o = idx * 3;
+      final r = p.r.toInt();
+      final g = p.g.toInt();
+      final b = p.b.toInt();
+      final a = p.a.toInt();
+      origAlpha[idx] = a;
+      origRgb[o] = r;
+      origRgb[o + 1] = g;
+      origRgb[o + 2] = b;
+      workRgb[o] = r;
+      workRgb[o + 1] = g;
+      workRgb[o + 2] = b;
+      if (a >= 250) {
+        filled[idx] = 1;
+        hasOpaque = true;
+        hasVisible = true;
+      } else if (a > 0) {
+        hasVisible = true;
+      } else {
+        hasZeroAlpha = true;
+      }
+    }
+  }
+  if (!hasZeroAlpha) return rgba;
+  if (!hasOpaque && hasVisible) {
+    for (var p = 0; p < count; p++) {
+      if (origAlpha[p] > 0) filled[p] = 1;
+    }
+  }
+
+  if (hasOpaque || hasVisible) {
+    var frontier = <int>[];
+    for (var p = 0; p < count; p++) {
+      if (filled[p] != 0) continue;
+      final x = p % w;
+      final y = p ~/ w;
+      if ((x > 0 && filled[p - 1] != 0) ||
+          (x + 1 < w && filled[p + 1] != 0) ||
+          (y > 0 && filled[p - w] != 0) ||
+          (y + 1 < h && filled[p + w] != 0)) {
+        frontier.add(p);
+      }
+    }
+    final queued = Uint8List(count);
+    for (var pass = 0; pass < bleedPasses && frontier.isNotEmpty; pass++) {
+      final updateIdx = <int>[];
+      final updateRgb = <int>[];
+      for (final p in frontier) {
+        if (filled[p] != 0) continue;
+        final x = p % w;
+        final y = p ~/ w;
+        var sumR = 0;
+        var sumG = 0;
+        var sumB = 0;
+        var n = 0;
+        if (x > 0 && filled[p - 1] != 0) {
+          final o = (p - 1) * 3;
+          sumR += workRgb[o];
+          sumG += workRgb[o + 1];
+          sumB += workRgb[o + 2];
+          n++;
+        }
+        if (x + 1 < w && filled[p + 1] != 0) {
+          final o = (p + 1) * 3;
+          sumR += workRgb[o];
+          sumG += workRgb[o + 1];
+          sumB += workRgb[o + 2];
+          n++;
+        }
+        if (y > 0 && filled[p - w] != 0) {
+          final o = (p - w) * 3;
+          sumR += workRgb[o];
+          sumG += workRgb[o + 1];
+          sumB += workRgb[o + 2];
+          n++;
+        }
+        if (y + 1 < h && filled[p + w] != 0) {
+          final o = (p + w) * 3;
+          sumR += workRgb[o];
+          sumG += workRgb[o + 1];
+          sumB += workRgb[o + 2];
+          n++;
+        }
+        if (n > 0) {
+          updateIdx.add(p);
+          updateRgb
+            ..add((sumR / n).round())
+            ..add((sumG / n).round())
+            ..add((sumB / n).round());
+        }
+      }
+      if (updateIdx.isEmpty) break;
+      final nextFrontier = <int>[];
+      for (var i = 0; i < updateIdx.length; i++) {
+        final p = updateIdx[i];
+        final o = p * 3;
+        workRgb[o] = updateRgb[i * 3];
+        workRgb[o + 1] = updateRgb[i * 3 + 1];
+        workRgb[o + 2] = updateRgb[i * 3 + 2];
+        filled[p] = 1;
+        final x = p % w;
+        final y = p ~/ w;
+        if (x > 0 && filled[p - 1] == 0 && queued[p - 1] == 0) {
+          queued[p - 1] = 1;
+          nextFrontier.add(p - 1);
+        }
+        if (x + 1 < w && filled[p + 1] == 0 && queued[p + 1] == 0) {
+          queued[p + 1] = 1;
+          nextFrontier.add(p + 1);
+        }
+        if (y > 0 && filled[p - w] == 0 && queued[p - w] == 0) {
+          queued[p - w] = 1;
+          nextFrontier.add(p - w);
+        }
+        if (y + 1 < h && filled[p + w] == 0 && queued[p + w] == 0) {
+          queued[p + w] = 1;
+          nextFrontier.add(p + w);
+        }
+      }
+      frontier = nextFrontier;
+    }
+  }
+
+  final out = image_lib.Image(width: w, height: h, numChannels: 4);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final idx = y * w + x;
+      final o = idx * 3;
+      final a = origAlpha[idx];
+      if (a > 0) {
+        out.setPixelRgba(x, y, origRgb[o], origRgb[o + 1], origRgb[o + 2], a);
+      } else if (filled[idx] != 0) {
+        out.setPixelRgba(x, y, workRgb[o], workRgb[o + 1], workRgb[o + 2], 0);
+      } else {
+        out.setPixelRgba(x, y, 255, 255, 255, 0);
+      }
+    }
+  }
+  return out;
+}
+
+Uint8List _encodePreparedSourceImage(
+  image_lib.Image normalized, {
+  required bool allowTransparency,
+}) {
+  final uint8 = normalized.convert(
+    format: image_lib.Format.uint8,
+    numChannels: normalized.numChannels >= 4 ? 4 : 3,
+  );
+  if (!_hasGenuineTransparency(uint8)) {
+    return Uint8List.fromList(image_lib.encodePng(_toRgbImage(uint8)));
+  }
+  if (allowTransparency) {
+    return Uint8List.fromList(
+      image_lib.encodePng(_bleedRgbIntoZeroAlpha(uint8)),
+    );
+  }
+  return Uint8List.fromList(
+    image_lib.encodePng(_flattenImageOnWhiteRgb(uint8)),
+  );
+}
+
+Uint8List prepareSourceImageForUpload(
+  Uint8List bytes,
+  int width,
+  int height, {
+  bool allowTransparency = false,
+}) {
+  final source = image_lib.decodeImage(bytes, frame: 0);
+  if (source == null) {
+    throw const FormatException('Could not read source image');
+  }
+  final working = (width > 0 && height > 0 && (source.width != width || source.height != height))
+      ? image_lib.copyResize(
+          source,
+          width: width,
+          height: height,
+          interpolation: image_lib.Interpolation.average,
+        )
+      : source;
+  return _encodePreparedSourceImage(
+    working,
+    allowTransparency: allowTransparency,
+  );
+}
+
+Future<Uint8List> prepareSourceImageForUploadAsync(
+  Uint8List bytes,
+  int width,
+  int height, {
+  bool allowTransparency = false,
+}) async {
+  final transferable = TransferableTypedData.fromList([bytes]);
+  final result = await Isolate.run<TransferableTypedData>(() {
+    final output = prepareSourceImageForUpload(
+      transferable.materialize().asUint8List(),
+      width,
+      height,
+      allowTransparency: allowTransparency,
+    );
+    return TransferableTypedData.fromList([output]);
+  });
+  return result.materialize().asUint8List();
 }
 
 const int _inpaintGridSize = 8;
@@ -527,6 +834,7 @@ Future<PreparedInpaintAssets> prepareInpaintAssetsAsync(
   int? targetWidth,
   int? targetHeight,
   InpaintRegion? region,
+  bool allowTransparency = false,
 }) async {
   final imgTransfer = TransferableTypedData.fromList([imageBytes]);
   final maskTransfer = TransferableTypedData.fromList([maskBytes]);
@@ -537,6 +845,7 @@ Future<PreparedInpaintAssets> prepareInpaintAssetsAsync(
       targetWidth: targetWidth,
       targetHeight: targetHeight,
       region: region,
+      allowTransparency: allowTransparency,
     );
   });
 }
@@ -547,6 +856,7 @@ PreparedInpaintAssets prepareInpaintAssets(
   int? targetWidth,
   int? targetHeight,
   InpaintRegion? region,
+  bool allowTransparency = false,
 }) {
   var source = image_lib.decodeImage(imageBytes, frame: 0);
   var mask = image_lib.decodeImage(maskBytes, frame: 0);
@@ -557,6 +867,12 @@ PreparedInpaintAssets prepareInpaintAssets(
     throw const FormatException('Could not read inpaint mask');
   }
   final originalWidth=source.width,originalHeight=source.height;
+  final originalHasTransparency = _hasGenuineTransparency(
+    source.convert(
+      format: image_lib.Format.uint8,
+      numChannels: source.numChannels >= 4 ? 4 : 3,
+    ),
+  );
   if(region!=null){
     final plan=focusedInpaintPlan(region,source.width,source.height);
     if(plan.region!=region)throw const FormatException('Selection changed or exceeds the focused area limit.');
@@ -586,6 +902,18 @@ PreparedInpaintAssets prepareInpaintAssets(
           interpolation: image_lib.Interpolation.cubic,
         )
       : source;
+  final normalizedUint8 = normalizedImage.convert(
+    format: image_lib.Format.uint8,
+    numChannels: normalizedImage.numChannels >= 4 ? 4 : 3,
+  );
+  final normalizedHasTransparency = _hasGenuineTransparency(normalizedUint8);
+  final uploadBytes = _encodePreparedSourceImage(
+    normalizedUint8,
+    allowTransparency: allowTransparency,
+  );
+  final compositingSourceBytes = normalizedHasTransparency
+      ? Uint8List.fromList(image_lib.encodePng(normalizedUint8))
+      : uploadBytes;
 
   // Match the current NovelAI frontend's two-stage path: quantize on the
   // model's 1/8 grid, then expand that binary grid back to full request size
@@ -641,19 +969,20 @@ PreparedInpaintAssets prepareInpaintAssets(
   final requestMask = image_lib.Image(
     width: width,
     height: height,
-    numChannels: 4,
+    numChannels: 3,
   );
   for (var y = 0; y < height; y++) {
     final cellY = min(latentHeight - 1, y ~/ _inpaintGridSize);
     for (var x = 0; x < width; x++) {
       final cellX = min(latentWidth - 1, x ~/ _inpaintGridSize);
       final value = selected[cellY * latentWidth + cellX] == 0 ? 0 : 255;
-      requestMask.setPixelRgba(x, y, value, value, value, 255);
+      requestMask.setPixelRgb(x, y, value, value, value);
     }
   }
 
   return PreparedInpaintAssets(
-    imageBytes: Uint8List.fromList(image_lib.encodePng(normalizedImage)),
+    imageBytes: uploadBytes,
+    sourceImageBytes: compositingSourceBytes,
     maskBytes: Uint8List.fromList(image_lib.encodePng(requestMask)),
     blendAlpha: _buildInpaintBlendAlpha(
       selected,
@@ -670,6 +999,7 @@ PreparedInpaintAssets prepareInpaintAssets(
     originalImageBytes: region==null?null:Uint8List.fromList(imageBytes),
     region: region,
     resized: resized,
+    preserveOpaqueAlpha: !originalHasTransparency && !allowTransparency,
   );
 }
 
@@ -798,24 +1128,30 @@ Uint8List compositeInpaintResult(
         final fy=((y+0.5)*generated.height/region.height-0.5).clamp(0.0,generated.height-1.0);
         final ix=fx.floor(),iy=fy.floor(),dx=fx-ix,dy=fy-iy;
         final dest=output.getPixel(region.x+x,region.y+y);
-        var a=(1-weight)*dest.aNormalized;
+        final destA = prepared.preserveOpaqueAlpha ? 1.0 : dest.aNormalized;
+        var a=(1-weight)*destA;
         var r=a*dest.rNormalized,g=a*dest.gNormalized,b=a*dest.bNormalized;
         for(var j=0;j<2;j++){
           for(var i=0;i<2;i++){
             final p=generated.getPixel(min(ix+i,generated.width-1),min(iy+j,generated.height-1));
-            final fraction=weight*(i==0?1-dx:dx)*(j==0?1-dy:dy)*p.aNormalized;
+            final patchA = prepared.preserveOpaqueAlpha ? 1.0 : p.aNormalized;
+            final fraction=weight*(i==0?1-dx:dx)*(j==0?1-dy:dy)*patchA;
             a+=fraction;r+=fraction*p.rNormalized;g+=fraction*p.gNormalized;b+=fraction*p.bNormalized;
           }
         }
+        final outAlpha = prepared.preserveOpaqueAlpha
+            ? channelMax.round()
+            : (channelMax * a).round().clamp(0, channelMax.round());
         output.setPixelRgba(region.x+x,region.y+y,a==0?0:(channelMax*r/a).round(),
-          a==0?0:(channelMax*g/a).round(),a==0?0:(channelMax*b/a).round(),(channelMax*a).round());
+          a==0?0:(channelMax*g/a).round(),a==0?0:(channelMax*b/a).round(),outAlpha);
       }
     }
     return _copyPngMetadataChunks(generatedBytes,Uint8List.fromList(image_lib.encodePng(output)));
   }
 
-  final source = image_lib.decodeImage(prepared.imageBytes);
-  if (source == null) {
+  final rawSource =
+      image_lib.decodeImage(prepared.sourceImageBytes ?? prepared.imageBytes);
+  if (rawSource == null) {
     throw const FormatException('Could not decode inpaint response');
   }
   if (generated.width != prepared.width ||
@@ -827,31 +1163,79 @@ Uint8List compositeInpaintResult(
       interpolation: image_lib.Interpolation.cubic,
     );
   }
+  final source = rawSource.convert(
+    format: image_lib.Format.uint8,
+    numChannels: 4,
+  );
+  final genRgba = generated.convert(
+    format: image_lib.Format.uint8,
+    numChannels: 4,
+  );
+  final forceOpaque = prepared.preserveOpaqueAlpha;
 
   final composited = image_lib.Image(
     width: prepared.width,
     height: prepared.height,
     numChannels: 4,
   );
-  int mix(num generatedValue, num sourceValue, double alpha) =>
-      (generatedValue * alpha + sourceValue * (1 - alpha))
-          .round()
-          .clamp(0, 255)
-          .toInt();
   for (var y = 0; y < prepared.height; y++) {
     for (var x = 0; x < prepared.width; x++) {
       final index = y * prepared.width + x;
-      final alpha = prepared.blendAlpha[index] / 255;
-      final generatedPixel = generated.getPixel(x, y);
-      final sourcePixel = source.getPixel(x, y);
-      composited.setPixelRgba(
-        x,
-        y,
-        mix(generatedPixel.r, sourcePixel.r, alpha),
-        mix(generatedPixel.g, sourcePixel.g, alpha),
-        mix(generatedPixel.b, sourcePixel.b, alpha),
-        mix(generatedPixel.a, sourcePixel.a, alpha),
-      );
+      final blendByte = prepared.blendAlpha[index];
+      if (blendByte == 0) {
+        final s = source.getPixel(x, y);
+        composited.setPixelRgba(
+          x,
+          y,
+          s.r.toInt(),
+          s.g.toInt(),
+          s.b.toInt(),
+          forceOpaque ? 255 : s.a.toInt(),
+        );
+        continue;
+      }
+      if (blendByte == 255) {
+        final g = genRgba.getPixel(x, y);
+        composited.setPixelRgba(
+          x,
+          y,
+          g.r.toInt(),
+          g.g.toInt(),
+          g.b.toInt(),
+          forceOpaque ? 255 : g.a.toInt(),
+        );
+        continue;
+      }
+      final g = genRgba.getPixel(x, y);
+      final s = source.getPixel(x, y);
+      final w = blendByte / 255.0;
+      final invW = 1.0 - w;
+      final genA = forceOpaque ? 1.0 : g.a.toInt() / 255.0;
+      final srcA = forceOpaque ? 1.0 : s.a.toInt() / 255.0;
+      final genWeight = w * genA;
+      final srcWeight = invW * srcA;
+      final outA = genWeight + srcWeight;
+      if (outA <= 0) {
+        composited.setPixelRgba(x, y, 0, 0, 0, 0);
+      } else {
+        composited.setPixelRgba(
+          x,
+          y,
+          ((g.r.toInt() * genWeight + s.r.toInt() * srcWeight) / outA)
+              .round()
+              .clamp(0, 255)
+              .toInt(),
+          ((g.g.toInt() * genWeight + s.g.toInt() * srcWeight) / outA)
+              .round()
+              .clamp(0, 255)
+              .toInt(),
+          ((g.b.toInt() * genWeight + s.b.toInt() * srcWeight) / outA)
+              .round()
+              .clamp(0, 255)
+              .toInt(),
+          forceOpaque ? 255 : (outA.clamp(0.0, 1.0) * 255.0).round().toInt(),
+        );
+      }
     }
   }
 

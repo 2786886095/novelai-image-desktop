@@ -236,6 +236,7 @@ const DEFAULT_SOCKS_PROXY = "socks5://127.0.0.1:10808";
 const appIconUrl = "./icon.png";
 const onboardingHeroUrl = "./onboarding-hero.png";
 const projectGithubUrl = "https://github.com/2786886095/novelai-image-desktop";
+const projectCnbUrl = "https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest";
 const rewardWechatUrl = "./about/wechat-reward.jpg";
 const rewardAlipayUrl = "./about/alipay-reward.jpg";
 
@@ -7505,7 +7506,20 @@ export function SettingsModal({ onClose, variant = "modal" }: { onClose: () => v
                     <span>{f("settings.aboutVersion", { version: APP_VERSION })}</span>
                   </div>
                 </div>
-                <div className="field"><span>{t("settings.updateSource")}</span><strong>GitHub</strong></div>
+                <label className="field">
+                  <span>{t("settings.updateSource")}</span>
+                  <SelectMenuCompat
+                    aria-label={t("settings.updateSource")}
+                    value={settings.updateSource === "cnb" ? "cnb" : "github"}
+                    onChange={(e) => {
+                      const next = e.target.value === "cnb" ? "cnb" : "github";
+                      void update("updateSource", next).then(() => void useAppStore.getState().checkUpdate());
+                    }}
+                  >
+                    <option value="github">{t("settings.updateSourceGithub")}</option>
+                    <option value="cnb">{t("settings.updateSourceCnb")}</option>
+                  </SelectMenuCompat>
+                </label>
                 <div className="about-block">
                   <div>
                     <strong>{t("settings.aboutProjectTitle")}</strong>
@@ -7517,6 +7531,13 @@ export function SettingsModal({ onClose, variant = "modal" }: { onClose: () => v
                     onClick={() => window.naiDesktop.openExternal(projectGithubUrl)}
                   >
                     {projectGithubUrl}
+                  </button>
+                  <button
+                    type="button"
+                    className="about-link"
+                    onClick={() => window.naiDesktop.openExternal(projectCnbUrl)}
+                  >
+                    {t("settings.aboutChinaMirror")} · {projectCnbUrl}
                   </button>
                 </div>
                 <div className="about-block">
@@ -8239,8 +8260,9 @@ function UpdateBanner() {
   // slot collapses to 0 height when there's no update.
   if (!updateInfo?.hasUpdate) return <div className="update-banner-slot" />;
 
-  // Windows downloads a verified Setup.exe from Gitee (GitHub fallback), so
-  // both installed and portable builds share the same update experience.
+  // Windows downloads a verified Setup.exe from the selected update source
+  // (GitHub or CNB.cool China mirror), so both installed and portable builds
+  // share the same update experience.
   const manualOnly = window.naiDesktop.platform !== "win32";
   const busy = updateProgress?.kind === "checking" || updateProgress?.kind === "progress";
   const downloaded = updateProgress?.kind === "downloaded";

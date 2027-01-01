@@ -149,8 +149,9 @@ class _IosUpdateCardState extends State<IosUpdateCard> {
                 TextButton(
                     key: const ValueKey('ios-update-release-page'),
                     onPressed: () => launchUrl(
-                        Uri.parse(
-                            'https://github.com/2786886095/novelai-image-desktop/releases/latest'),
+                        Uri.parse(app.settings.updateSource == 'cnb'
+                            ? cnbReleaseUrl
+                            : githubReleaseUrl),
                         mode: LaunchMode.externalApplication),
                     child: Text(text[4])),
               ]),

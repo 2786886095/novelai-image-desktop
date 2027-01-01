@@ -3,13 +3,23 @@ import axios from "axios";
 import type { UpdateInfo } from "../../src/types";
 import { proxyConfig } from "./proxy";
 
-export type UpdateSource = "github";
+export type UpdateSource = "github" | "cnb";
 
-export function updateSourceOrder(_legacySource: string = "github"): UpdateSource[] { return ["github"]; }
+export function updateSourceOrder(preferredSource: string = "github"): UpdateSource[] {
+  return preferredSource === "cnb" ? ["cnb"] : ["github"];
+}
 const REPO = "2786886095/novelai-image-desktop";
 export const GITHUB_RELEASE_URL = `https://github.com/${REPO}/releases/latest`;
 export const GITHUB_LATEST_YAML_URL = `${GITHUB_RELEASE_URL}/download/latest.yml`;
 export const GITHUB_RELEASE_API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
+
+export const CNB_REPO = "langbai-studio/novelai-image-desktop";
+export const CNB_RELEASES_PAGE_URL = `https://cnb.cool/${CNB_REPO}/-/releases`;
+export const CNB_RELEASE_URL = `${CNB_RELEASES_PAGE_URL}/latest`;
+export const CNB_LATEST_YAML_URL = `${CNB_RELEASE_URL}/download/latest.yml`;
+export function cnbPinnedAssetUrl(version: string, name: string): string {
+  return `${CNB_RELEASES_PAGE_URL}/download/v${version}/${name}`;
+}
 
 export interface RemoteReleaseAsset {
   id?: number;
@@ -122,9 +132,41 @@ async function checkGithubUpdate(currentVersion: string): Promise<UpdateInfo> {
   }
 }
 
-/** Legacy source settings are accepted but only GitHub is contacted. */
-export async function checkUpdate(_legacySource: string = "github"): Promise<UpdateInfo> {
- const currentVersion=app.getVersion();
- try {return await checkGithubUpdate(currentVersion);}
- catch(error) {return {hasUpdate:false,currentVersion,error:error instanceof Error?error.message:String(error)};}
+async function latestVersionFromCnbYaml(): Promise<string> {
+  const res = await axios.get(CNB_LATEST_YAML_URL, {
+    headers: { Accept: "text/yaml, text/plain, */*", "Cache-Control": "no-cache" },
+    responseType: "text",
+    timeout: 10_000,
+    ...proxyConfig("update"),
+  });
+  const version = parseLatestYamlVersion(res.data);
+  if (!version) throw new Error("CNB.cool latest.yml 中缺少 version 字段");
+  return version;
+}
+
+async function checkCnbUpdate(currentVersion: string): Promise<UpdateInfo> {
+  const latestVersion = await latestVersionFromCnbYaml();
+  return {
+    hasUpdate: compareVersions(latestVersion, currentVersion) > 0,
+    currentVersion,
+    latestVersion,
+    releaseUrl: CNB_RELEASE_URL,
+  };
+}
+
+/** Legacy Gitee preferences migrate to GitHub; CNB.cool is an explicit opt-in China mirror. */
+export async function checkUpdate(preferredSource: string = "github"): Promise<UpdateInfo> {
+  const currentVersion = app.getVersion();
+  const source = updateSourceOrder(preferredSource)[0];
+  try {
+    return source === "cnb"
+      ? await checkCnbUpdate(currentVersion)
+      : await checkGithubUpdate(currentVersion);
+  } catch (error) {
+    return {
+      hasUpdate: false,
+      currentVersion,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }

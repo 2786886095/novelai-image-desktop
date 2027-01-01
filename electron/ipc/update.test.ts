@@ -30,3 +30,20 @@ it('retains download metadata for installer verification',async()=>{
  get.mockResolvedValueOnce({data:{tag_name:'v2.3.1',assets:[{name:'setup.exe',browser_download_url:'https://github.com/example/setup.exe',size:123}]}});
  expect((await latestGithubRelease()).assets).toEqual([{name:'setup.exe',url:'https://github.com/example/setup.exe',size:123}]);
 });
+it('routes explicit CNB.cool preference to CNB.cool without contacting GitHub',async()=>{
+ expect(updateSourceOrder('cnb')).toEqual(['cnb']);
+ get.mockResolvedValueOnce({data:'version: 2.3.2'});
+ expect(await checkUpdate('cnb')).toMatchObject({
+  hasUpdate:true,
+  latestVersion:'2.3.2',
+  releaseUrl:'https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest',
+ });
+ expect(get).toHaveBeenCalledTimes(1);
+ expect(get.mock.calls[0][0]).toBe('https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest/download/latest.yml');
+});
+it('surfaces CNB.cool failures without silently switching back to GitHub',async()=>{
+ get.mockRejectedValueOnce(Error('cnb offline'));
+ expect(await checkUpdate('cnb')).toMatchObject({hasUpdate:false,error:expect.stringContaining('cnb offline')});
+ expect(get).toHaveBeenCalledTimes(1);
+ expect(get.mock.calls[0][0]).toContain('cnb.cool');
+});

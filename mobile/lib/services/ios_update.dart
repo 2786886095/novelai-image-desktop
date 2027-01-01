@@ -16,20 +16,28 @@ const unsignedIpaAssetName = 'novelai-mobile-unsigned.ipa';
 void validateIpaUpdateInfo(UpdateInfo info) {
   final version = info.latestVersion ?? '',
       uri = Uri.tryParse(info.ipaUrl ?? '');
+  final validGithub = uri != null &&
+      uri.host == 'github.com' &&
+      [
+        '/2786886095/novelai-image-desktop/releases/download/v$version/$unsignedIpaAssetName',
+        '/2786886095/novelai-image-desktop/releases/download/$version/$unsignedIpaAssetName'
+      ].contains(uri.path);
+  final validCnb = uri != null &&
+      uri.host == 'cnb.cool' &&
+      [
+        '/langbai-studio/novelai-image-desktop/-/releases/download/v$version/$unsignedIpaAssetName',
+        '/langbai-studio/novelai-image-desktop/-/releases/download/$version/$unsignedIpaAssetName'
+      ].contains(uri.path);
   if (!info.hasUpdate ||
       info.error != null ||
       !RegExp(r'^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$').hasMatch(version) ||
       uri == null ||
       uri.scheme != 'https' ||
-      uri.host != 'github.com' ||
       (uri.hasPort && uri.port != 443) ||
       uri.userInfo.isNotEmpty ||
       uri.hasQuery ||
       uri.hasFragment ||
-      ![
-        '/2786886095/novelai-image-desktop/releases/download/v$version/$unsignedIpaAssetName',
-        '/2786886095/novelai-image-desktop/releases/download/$version/$unsignedIpaAssetName'
-      ].contains(uri.path)) {
+      (!validGithub && !validCnb)) {
     throw const FormatException('Untrusted or mismatched iOS update asset');
   }
   if (!RegExp(r'^[a-f0-9]{64}$').hasMatch(info.ipaSha256 ?? '') ||

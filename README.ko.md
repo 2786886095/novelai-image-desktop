@@ -4,7 +4,7 @@
 
 [简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)
 
-> 현재 배포 파일과 릴리스 설명은 [Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest)를 확인하세요. 설치 방법과 제한은 아래 다운로드 영역에 안내되어 있습니다.
+> 현재 배포 파일과 릴리스 설명은 [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) 또는 [CNB.cool 중국 미러(비로그인 고속)](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest)를 확인하세요. 설치 방법과 제한은 아래 다운로드 영역에 안내되어 있습니다.
 
 ### 하나의 아이디어에서 여러 작품으로.
 
@@ -12,15 +12,16 @@
 
 ![홍보용 팬아트. 그림 속 UI는 시각적 예시입니다](./docs/assets/readme/furina-workbench.png)
 
-**[최신 버전 다운로드](https://github.com/2786886095/novelai-image-desktop/releases/latest)** · [시작 안내(중국어)](./docs/guide/GETTING_STARTED.md) · [기능 안내(중국어)](./docs/guide/FEATURES.md)
+**[최신 버전 다운로드 (GitHub)](https://github.com/2786886095/novelai-image-desktop/releases/latest)** · **[중국 미러 (CNB.cool)](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest)** · [시작 안내(중국어)](./docs/guide/GETTING_STARTED.md) · [기능 안내(중국어)](./docs/guide/FEATURES.md)
 
 > 본인의 **NovelAI Persistent API Token**이 필요합니다. 모델 권한과 생성 비용은 NovelAI 계정에 따라 결정됩니다. 이미지 분석, 프롬프트 변환, Tavern AI 등 선택 기능은 별도로 설정해야 합니다.
 
 ## 이번 업데이트
 
-- **데스크톱·모바일 UI 전면 정교화(그리드 통일·시각 노이즈 저감·차트/아이콘 개선·고정폭 숫자)**: 데스크톱 신/구 레이아웃과 모바일 전반의 4px/8px 간격과 모서리를 정리하고, 빈 캔버스·기록 패널의 과한 그라데이션과 테두리를 제거했습니다. 잔여 텍스트 기호를 단색 라인 아이콘으로 통일하고, 가중치 분포 차트(면적 그라데이션+최빈값 마커)와 V5 Opus 한도 다이얼로그(2열 지표+정밀 바)를 개선했으며 5개 언어 안내 문구와 고정폭 숫자를 전면 적용했습니다.
+- **V5 투명 배경 인페인트 및 숫자 끝 가중치 깨짐 수정(데스크톱·모바일 공통)**: 숫자로 끝나는 태그 뒤의 V4/V5 가중치 닫힘 문법을 자동 정규화하여 과도한 가중치 오인식으로 인한 주황/초록 노이즈 뭉침을 방지했습니다. V5 기본 `straight_alpha` 활성화, 불투명 경계 RGB 블리딩, 3채널 RGB 정규화 및 프리멀티플라이드 알파 페더 합성을 적용해 투명 경계 검은 테두리를 제거했습니다.
+- **CNB.cool 중국 고속 미러 추가(비로그인 다운로드·양쪽 업데이트 소스 전환)**: 설정의 ‘다운로드 및 업데이트 소스’에서 GitHub와 CNB.cool을 전환할 수 있으며, 버전 고정 URL·HTTPS 허용 목록·SHA-512/SHA-256 무결성 검증을 동일하게 유지합니다.
 
-[Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
+[GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 중국 미러](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 
 ## 빠른 시작
 
@@ -66,7 +67,7 @@ Windows 로컬 Tavern Agent는 사용자 확인 후 검증된 호환 구성 요�
 
 ## 설치 및 업데이트
 
-버전, 지원 플랫폼, 서명 상태와 업데이트 제한은 [Latest 릴리스 페이지](https://github.com/2786886095/novelai-image-desktop/releases/latest)의 최신 설명을 기준으로 확인하세요. 각 링크에서 첨부 파일 목록을 열고 아래 형식에 맞는 패키지를 선택하세요. [소스 코드(main)](https://github.com/2786886095/novelai-image-desktop/tree/main) · [변경 기록(중국어)](./docs/RELEASE_NOTES.md).
+버전, 지원 플랫폼, 서명 상태와 업데이트 제한은 [Latest 릴리스 페이지](https://github.com/2786886095/novelai-image-desktop/releases/latest) 또는 [CNB.cool 중국 미러](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest)의 최신 설명을 기준으로 확인하세요. 각 링크에서 첨부 파일 목록을 열고 아래 형식에 맞는 패키지를 선택하세요. [소스 코드(main)](https://github.com/2786886095/novelai-image-desktop/tree/main) · [변경 기록(중국어)](./docs/RELEASE_NOTES.md).
 
 | 플랫폼 | Latest에서 선택할 첨부 파일 | 참고 |
 | --- | --- | --- |
