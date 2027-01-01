@@ -993,14 +993,15 @@ class NaiApi {
     final passes = plan.passes;
     passInput =
         await resizeImageToSizeAsync(passInput, plan.inputWidth, plan.inputHeight);
+    final upscaleUri = Uri.parse(
+        '${_naiBase(settings.imageBaseUrl, 'https://image.novelai.net', settings)}/ai/upscale');
     for (var pass = 0; pass < passes; pass += 1) {
       final res = await _withClient(
         settings,
         (client) => _postWithRetry(
           () => client
               .post(
-                Uri.parse(
-                    '${_naiBase(settings.imageBaseUrl, 'https://image.novelai.net', settings)}/ai/upscale'),
+                upscaleUri,
                 headers: {
                   'Authorization': 'Bearer $token',
                   'Content-Type': 'application/json',
@@ -1011,6 +1012,7 @@ class NaiApi {
               )
               .timeout(const Duration(seconds: 180)),
         ),
+        target: upscaleUri,
       );
       final images = await _extractImages(res.bodyBytes);
       passInput = images.first;
@@ -1047,13 +1049,14 @@ class NaiApi {
           '${options.emotion};;${options.emotionLevel.clamp(0, 5).round()}';
     }
 
+    final augmentUri = Uri.parse(
+        '${_naiBase(settings.imageBaseUrl, 'https://image.novelai.net', settings)}/ai/augment-image');
     final res = await _withClient(
       settings,
       (client) => _postWithRetry(
         () => client
             .post(
-              Uri.parse(
-                  '${_naiBase(settings.imageBaseUrl, 'https://image.novelai.net', settings)}/ai/augment-image'),
+              augmentUri,
               headers: {
                 'Authorization': 'Bearer $token',
                 'Content-Type': 'application/json',
@@ -1063,6 +1066,7 @@ class NaiApi {
             )
             .timeout(const Duration(seconds: 180)),
       ),
+      target: augmentUri,
     );
     return _extractImages(res.bodyBytes);
   }

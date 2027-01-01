@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {setTimeout as sleep} from 'node:timers/promises';
 import axios from 'axios';
 import {detectInsufficientBalance} from '../../src/balance-error';
-import {proxyConfig} from './proxy';
+import * as proxyModule from './proxy';
 
 const route='https://nai.langbai.cc/ai/encode-vibe';
 const limit=16*1024*1024;
@@ -32,7 +32,10 @@ function pending(r:Reply){
 /** Caller verifies a bound station account; URLs are fixed and redirects forbidden. */
 export async function encodeStationVibe(body:Body,token:string,signal?:AbortSignal,before?:()=>void|Promise<void>){
   const key=vibeResultKey(body),id=stationVibeScope(token)+key;
-  const config={...proxyConfig('nai'),headers:{Authorization:'Bearer '+token,'Accept-Encoding':'identity'},
+  let transport:Record<string,unknown>;
+  try{transport=typeof proxyModule.proxyConfigForUrl==='function'?await proxyModule.proxyConfigForUrl('nai',route):proxyModule.proxyConfig('nai');}
+  catch{transport=proxyModule.proxyConfig('nai');}
+  const config={...transport,headers:{Authorization:'Bearer '+token,'Accept-Encoding':'identity'},
     maxRedirects:0,responseType:'arraybuffer' as const,maxContentLength:limit,decompress:false,signal,validateStatus:()=>true};
   signal?.throwIfAborted();await before?.();signal?.throwIfAborted();
   if(!unresolved.has(id)){

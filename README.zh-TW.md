@@ -18,8 +18,8 @@ NovelAI 圖像創作工作臺，介面支援簡體中文、繁體中文、英語
 
 ## 本次更新
 
-- **雙端更新來源失敗自動切換並記憶可用線路（GitHub ⇄ CNB.cool）**：初始預設優先連接 GitHub；若在檢查更新或下載安裝包階段發生網路逾時、斷線或 HTTP 異常，會自動切換至 **CNB.cool 中國站免登入高速鏡像** 重試，並自動將成功可用的來源記為新預設（反向亦然），全程維持固定版本 URL、HTTPS 白名單與 SHA-512／SHA-256 完整性驗證。
-- **V5 透明底重繪與數字結尾權重爆色修復（雙端同步）**：自動規範數字結尾權重閉合語法、預設啟用 V5 `straight_alpha` 並修正透明底黑邊與 3 通道 RGB 淨化。
+- **修復超分、導演工具、氛圍編碼與更新檢查誤用舊代理快取導致逾時（雙端同步）**：將桌面端超分、導演工具、氛圍編碼、詢價、模型偵測與更新檢查及行動端舊版超分／導演工具全面升級為依目標 URL 即時解析系統代理／PAC，切換帳戶後自動重新整理代理快取，並補齊超分 180 秒逾時中文提示。
+- **雙端更新來源失敗自動切換並記憶可用線路（GitHub ⇄ CNB.cool）**：預設優先 GitHub，失敗自動切至 CNB.cool 中國站免登入高速鏡像並記住可用來源。
 
 [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中國站鏡像](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

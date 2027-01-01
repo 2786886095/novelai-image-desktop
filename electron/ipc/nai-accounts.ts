@@ -7,6 +7,17 @@ import {INVALID_NAI_ENDPOINT} from '../../src/nai-endpoint';
 import { MODELS_ORIGIN_ERROR,type NaiAccountInput } from '../../src/nai-accounts';
 import { officialNovelAiLogin, type OfficialLoginInput } from './nai-accounts-login';
 import { activateNaiAccount, currentNaiAccount, restoreNaiAccount, naiAccountsBusy, configureNaiAccountSummaries, rememberNaiAccountSummary, forgetNaiAccountSummary } from './nai-accounts-runtime';
+import * as proxyModule from './proxy';
+
+function triggerProxyRefresh() {
+  try {
+    if (typeof proxyModule.refreshSystemProxy === 'function') {
+      void proxyModule.refreshSystemProxy().catch(() => undefined);
+    }
+  } catch {
+    // Ignore partial test mocks that omit refreshSystemProxy.
+  }
+}
 import { readStore } from './store';
 import {migrateLegacyNaiAccount} from './nai-accounts-migration';
 import {validateNaiAccountReadOnly,requireNaiAccountValidation} from './nai-accounts-validation';
@@ -89,7 +100,7 @@ export function registerNaiAccountsIpc() {
   ipcMain.handle('naiAccounts:select',(_event,id?:string)=>{
     if(!id)throw Error('请选择已保存账户。');
     const v=getVault(); const lease=id?v.bind(id):undefined;
-    try { const snapshot=lease?.snapshot; lease?.release(); activateNaiAccount(snapshot,()=>v.select(id)); return {selectedId:id}; }
+    try { const snapshot=lease?.snapshot; lease?.release(); activateNaiAccount(snapshot,()=>v.select(id)); triggerProxyRefresh(); return {selectedId:id}; }
     finally {lease?.release();}
   });
   ipcMain.handle('naiAccounts:login',async(_event,input:OfficialLoginInput)=>{
@@ -129,7 +140,7 @@ export function registerNaiAccountsIpc() {
     if(v.selectedId()!==id){if(v.selectedId())v.remove(id);else activateNaiAccount(undefined,()=>v.remove(id));return;}
     const next=v.list().find(account=>account.id!==id);
     const lease=next?v.bind(next.id):undefined;
-    try{const snapshot=lease?.snapshot;lease?.release();activateNaiAccount(snapshot,()=>v.remove(id));}
+    try{const snapshot=lease?.snapshot;lease?.release();activateNaiAccount(snapshot,()=>v.remove(id));triggerProxyRefresh();}
     finally{lease?.release();}
   });
   // Deliberate local UI action only: not returned by list/state or exposed to Agent tools.

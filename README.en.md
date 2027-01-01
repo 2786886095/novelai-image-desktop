@@ -18,8 +18,8 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
-- **Automatic update mirror failover & sticky working source (GitHub ⇄ CNB.cool, Desktop & Mobile)**: starts on GitHub by default; if an update check or installer download fails due to network timeout, connection reset, or HTTP error, automatically switches to the **CNB.cool China direct mirror** (and vice versa) and persists the working mirror as the new default while keeping pinned version URLs, strict HTTPS host allowlists, and SHA-512 / SHA-256 verification.
-- **V5 transparent-background inpainting & digit-ending weight fixes (Desktop & Mobile)**: normalizes digit-ending V4/V5 numeric weight closers, enables V5 `straight_alpha` by default, bleeds opaque edges, and composites feathered inpaint regions in premultiplied alpha.
+- **Fixed upscale, director tools, vibe encoding & update check timeouts caused by stale proxy caches (Desktop & Mobile)**: upgraded `/ai/upscale`, `/ai/augment-image`, `/ai/encode-vibe`, price/model probes, update checks, and legacy mobile upscale/augment requests to resolve system proxy / PAC rules dynamically per target URL, refreshed proxy cache on account switches, and clarified 180s upscale timeout diagnostics.
+- **Automatic update mirror failover & sticky working source (GitHub ⇄ CNB.cool)**: starts on GitHub by default and fails over to the CNB.cool China direct mirror (persisting the working source) while retaining pinned version URLs and SHA-512 / SHA-256 verification.
 
 [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool China Mirror](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

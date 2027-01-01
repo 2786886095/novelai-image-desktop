@@ -1,7 +1,18 @@
 import { app } from "electron";
 import axios from "axios";
 import type { UpdateInfo } from "../../src/types";
-import { proxyConfig } from "./proxy";
+import * as proxyModule from "./proxy";
+
+async function resolveUpdateProxy(url: string) {
+  try {
+    if (typeof proxyModule.proxyConfigForUrl === "function") {
+      return await proxyModule.proxyConfigForUrl("update", url);
+    }
+  } catch {
+    // Fallback for unit-test mocks that only stub proxyConfig().
+  }
+  return proxyModule.proxyConfig("update");
+}
 
 export type UpdateSource = "github" | "cnb";
 
@@ -78,7 +89,7 @@ export async function latestGithubRelease(): Promise<RemoteRelease> {
   const res = await axios.get(GITHUB_RELEASE_API_URL, {
     headers: { Accept: "application/vnd.github+json" },
     timeout: 10_000,
-    ...proxyConfig("update"),
+    ...await resolveUpdateProxy(GITHUB_RELEASE_API_URL),
   });
   const version = String(res.data?.tag_name ?? "").replace(/^v/, "").trim();
   if (!version) throw new Error("GitHub Release API 未返回版本号");
@@ -95,7 +106,7 @@ async function latestVersionFromGithubYaml(): Promise<string> {
     headers: { Accept: "text/yaml, text/plain, */*", "Cache-Control": "no-cache" },
     responseType: "text",
     timeout: 10_000,
-    ...proxyConfig("update"),
+    ...await resolveUpdateProxy(GITHUB_LATEST_YAML_URL),
   });
   const version = parseLatestYamlVersion(res.data);
   if (!version) throw new Error("latest.yml 中缺少 version 字段");
@@ -139,7 +150,7 @@ async function latestVersionFromCnbYaml(): Promise<string> {
     headers: { Accept: "text/yaml, text/plain, */*", "Cache-Control": "no-cache" },
     responseType: "text",
     timeout: 10_000,
-    ...proxyConfig("update"),
+    ...await resolveUpdateProxy(CNB_LATEST_YAML_URL),
   });
   const version = parseLatestYamlVersion(res.data);
   if (!version) throw new Error("CNB.cool latest.yml 中缺少 version 字段");

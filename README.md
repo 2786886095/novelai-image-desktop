@@ -25,8 +25,8 @@ NovelAI 图像创作工作台，界面支持简体中文、繁体中文、英语
 
 ## 本次更新
 
-- **双端更新源失败自动切换并记忆可用线路（GitHub ⇄ CNB.cool）**：初始默认优先连接 GitHub；若国内直连网络在检查更新或下载安装包阶段遇超时、断连或 HTTP 异常，自动切换至 **CNB.cool 中国站免登录高速镜像** 重试，成功一次后自动将可用源保存为新的默认源（反向亦然），全程维持固定版本 URL、HTTPS 域名白名单与 SHA-512 / SHA-256 完整性校验，绝不回退旧 Gitee。
-- **V5 透明底重绘与数字结尾权重爆色修复（双端同步）**：自动规范数字结尾权重闭合语法避免误判超高权重噪点，默认启用 V5 `straight_alpha` 并修复透明底黑边与 3 通道 RGB 净化。
+- **修复超分、导演工具、氛围编码与更新检查误用旧代理缓存导致的超时（双端同步）**：将桌面端 `/ai/upscale`、`/ai/augment-image`、`/ai/encode-vibe`、官方询价、AI 模型探测与更新检查，以及移动端旧版超分/导演工具全部升级为按目标 URL 实时解析系统代理 / PAC，并在切换账户后自动刷新代理缓存；同时优化超分 180 秒超时中文排查提示。
+- **双端更新源失败自动切换并记忆可用线路（GitHub ⇄ CNB.cool）**：初始默认 GitHub，失败自动切至 CNB.cool 中国站免登录高速镜像并记住可用源，全程维持固定版本绑定与 SHA-512 / SHA-256 完整性校验。
 
 [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中国站镜像](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

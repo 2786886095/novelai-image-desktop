@@ -253,7 +253,7 @@ function agentsFor(proxy: string): { http: unknown; https: unknown } {
 }
 
 /** Request-local PAC resolution for custom endpoints and their image-CDN redirects. */
-export async function proxyConfigForUrl(category: ProxyCategory, url: string, settings: AppSettings) {
+export async function proxyConfigForUrl(category: ProxyCategory, url: string, settings: AppSettings = getSettings()) {
   if (settings[CATEGORY_FLAG[category]] === false || settings.proxyMode === "direct") return { proxy: false as const };
   const proxy = settings.proxyMode === "auto"
     ? await resolveAutomaticProxyCached(category, settings, url)

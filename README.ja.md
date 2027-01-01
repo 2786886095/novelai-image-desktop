@@ -18,8 +18,8 @@
 
 ## 今回の更新
 
-- **更新元の自動フェイルオーバー＆利用可能ミラーの自動記憶（GitHub ⇄ CNB.cool・両端末対応）**：初期設定は GitHub 優先とし、更新確認やインストーラー取得がタイムアウト／通信エラー等で失敗した場合は **CNB.cool 中国ミラー** へ自動切替し、成功した接続先を新しい既定値として記憶します（逆方向も同様）。バージョン固定 URL・HTTPS 許可リスト・SHA-512／SHA-256 検証は従来通り維持します。
-- **V5 透過背景インペイントと数字末尾ウェイト破損修正（両端末共通）**：数字末尾ウェイト終端の自動正規化、V5 `straight_alpha` 既定有効化、透過境界 RGB ブリードおよび乗算済みアルファ合成を実装。
+- **古いプロキシキャッシュによるアップスケール・ディレクターツール・Vibe 処理・更新確認のタイムアウトを修正（両端末共通）**：デスクトップの `/ai/upscale`・`/ai/augment-image`・`/ai/encode-vibe`・料金／モデル取得・更新確認、およびモバイル旧経路を対象 URL ごとのリアルタイムシステムプロキシ／PAC 解決へ統一し、アカウント切替時のプロキシ再解決と 180 秒タイムアウト案内を改善しました。
+- **更新元の自動フェイルオーバー＆利用可能ミラー自動記憶（GitHub ⇄ CNB.cool）**：既定は GitHub 優先で、失敗時に CNB.cool 中国ミラーへ自動切替して記憶します。
 
 [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 中国ミラー](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

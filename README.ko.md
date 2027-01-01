@@ -18,8 +18,8 @@
 
 ## 이번 업데이트
 
-- **업데이트 소스 자동 장애 조치 및 작동 미러 자동 기억(GitHub ⇄ CNB.cool, 데스크톱·모바일 공통)**: 기본값은 GitHub 우선이며, 업데이트 확인이나 설치 파일 다운로드 중 네트워크 오류·시간 초과가 발생하면 **CNB.cool 중국 고속 미러**로 자동 전환하고 성공한 미러를 새 기본값으로 저장합니다(반대 방향 동일). 버전 고정 URL·HTTPS 허용 목록·SHA-512/SHA-256 무결성 검증은 그대로 유지됩니다.
-- **V5 투명 배경 인페인트 및 숫자 끝 가중치 깨짐 수정(데스크톱·모바일 공통)**: 숫자 끝 가중치 닫힘 문법 자동 정규화, V5 `straight_alpha` 기본 활성화 및 프리멀티플라이드 알파 페더 합성을 적용했습니다.
+- **오래된 프록시 캐시로 인한 업스케일·디렉터 도구·Vibe 인코딩·업데이트 확인 시간 초과 수정(양 플랫폼 공통)**: 데스크톱의 `/ai/upscale`, `/ai/augment-image`, `/ai/encode-vibe`, 가격/모델 조회, 업데이트 확인 및 모바일 구경로를 대상 URL별 실시간 시스템 프록시/PAC 해석으로 통일하고, 계정 전환 시 프록시 캐시 자동 갱신 및 180초 시간 초과 안내를 보강했습니다.
+- **업데이트 소스 자동 장애 조치 및 작동 미러 기억(GitHub ⇄ CNB.cool)**: 기본 GitHub 우선에서 실패 시 CNB.cool 중국 미러로 자동 전환하여 저장합니다.
 
 [GitHub Latest](https://github.com/2786886095/novelai-image-desktop/releases/latest) · [CNB.cool 중국 미러](https://cnb.cool/langbai-studio/novelai-image-desktop/-/releases/latest) · [Release notes](./docs/RELEASE_NOTES.md)
 

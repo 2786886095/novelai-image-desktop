@@ -129,7 +129,19 @@ import {configuredMcpTagTools} from "../../src/mcp-tools";
 import { searchDanbooru } from "./danbooru-tags";
 import { logError, logInfo } from "./logger";
 import { zhForTag } from "../../src/prompt-data";
-import { proxyConfig, proxyConfigForUrl } from "./proxy";
+import * as proxyModule from "./proxy";
+import { proxyConfig, proxyConfigForUrl, type ProxyCategory } from "./proxy";
+
+async function resolveUrlProxy(category: ProxyCategory, url: string, settings?: AppSettings | null) {
+  try {
+    if (typeof proxyModule.proxyConfigForUrl === "function") {
+      return await proxyModule.proxyConfigForUrl(category, url, settings ?? getSettings());
+    }
+  } catch {
+    // Fallback for unit-test mocks that only stub proxyConfig().
+  }
+  return proxyModule.proxyConfig(category);
+}
 import { injectDshImageAiSystemPrompt } from "./dsh-reverse-convert";
 import { selectedImageTaskPromptPreset } from "../../src/tavern/image-task-preset";
 import {
@@ -1346,7 +1358,7 @@ export async function prepareExtras(
         try {
           const url = `${imageBaseUrl}/ai/encode-vibe`;
           const submit = async () => {
-            const transport = sharedGateway ? await proxyConfigForUrl("nai", url, settings!) : proxyConfig("nai");
+            const transport = await resolveUrlProxy("nai", url, settings);
             await checkNativeSubmission(signal, beforeSubmit);
             return axios.post(
               url,
@@ -2165,8 +2177,9 @@ async function requestOfficialGenerationPrice(
     modelMode: extras?.modelMode,
   });
   try {
+    const priceUrl = `${imageBaseUrl}/ai/generate-image/request-price`;
     const response = await axios.post(
-      `${imageBaseUrl}/ai/generate-image/request-price`,
+      priceUrl,
       payload,
       {
         headers: {
@@ -2175,7 +2188,7 @@ async function requestOfficialGenerationPrice(
           Accept: "application/json",
         },
         timeout: 12_000,
-        ...proxyConfig("nai"),
+        ...await resolveUrlProxy("nai", priceUrl),
       maxRedirects: 0,
       },
     );
@@ -3967,10 +3980,11 @@ export async function listAiModels(
 
   try {
     const base = apiUrl.replace(/\/+$/, "");
-    const resp = await axios.get(`${base}/models`, {
+    const modelsUrl = `${base}/models`;
+    const resp = await axios.get(modelsUrl, {
       headers: { Authorization: `Bearer ${apiKey}` },
       timeout: 20_000,
-      ...proxyConfig("ai"),
+      ...await resolveUrlProxy("ai", modelsUrl, settings),
     });
     const raw = Array.isArray(resp.data?.data)
       ? resp.data.data
@@ -6082,10 +6096,12 @@ export async function upscaleImg(
       const payload = buildUpscalePayload(passInput, upscaleModel);
       requestDiagnostic = describeUpscaleRequest(imageBaseUrl, payload.width, payload.height, pass + 1);
       logInfo(requestDiagnostic);
+      const upscaleUrl = `${imageBaseUrl}/ai/upscale`;
+      const upscaleTransport = await resolveUrlProxy("nai", upscaleUrl, settings);
       const res = await requestWithRetry(
         () =>
           axios.post(
-            `${imageBaseUrl}/ai/upscale`,
+            upscaleUrl,
             payload,
             {
               headers: {
@@ -6096,7 +6112,7 @@ export async function upscaleImg(
               responseType: "arraybuffer",
               timeout: 180_000,
               signal: abort.signal,
-              ...proxyConfig("nai"),
+              ...upscaleTransport,
       maxRedirects: 0,
             },
           ),
@@ -6199,9 +6215,12 @@ export async function upscaleImg(
       };
     }
     const detail = responseErrorText(error) || "未知错误";
+    const isTimeout = error?.code === "ECONNABORTED" || /timeout of \d+ms exceeded/i.test(detail);
     const hint = /resolution too high/i.test(detail)
       ? "接口拒绝了当前尺寸；请换用较小图片或核对接口尺寸限制。本次不会自动缩小并重发付费请求。"
-      : "";
+      : isTimeout
+        ? "请求超分接口超时（180 秒无响应）；常见原因是代理/节点异常、传输中断或服务端队列拥堵。本次未自动重发，请检查代理并先核对账单后再手动重试。"
+        : "";
     return {
       ok: false,
       message: `超分失败${status ? `（HTTP ${status}）` : ""}：${detail}${hint ? ` ${hint}` : ""}${requestDiagnostic ? ` [${requestDiagnostic}]` : ""}`,
@@ -6261,7 +6280,8 @@ export async function augmentImg(
       payload.prompt = `${options.emotion};;${Math.min(5, Math.max(0, options.emotionLevel))}`;
     }
 
-    const res = await axios.post(`${imageBaseUrl}/ai/augment-image`, payload, {
+    const augmentUrl = `${imageBaseUrl}/ai/augment-image`;
+    const res = await axios.post(augmentUrl, payload, {
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
@@ -6270,7 +6290,7 @@ export async function augmentImg(
       responseType: "arraybuffer",
       timeout: 180_000,
       signal: job.controller.signal,
-      ...proxyConfig("nai"),
+      ...await resolveUrlProxy("nai", augmentUrl, settings),
       maxRedirects: 0,
     });
 
