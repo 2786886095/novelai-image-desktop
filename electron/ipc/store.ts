@@ -1,6 +1,15 @@
 import { pendingHistoryFileEdits, sanitizeGroupFolderName } from "./history-file-path";
 import {normalizeNegativePromptPresets} from "../../src/negative-prompt-library";
 import {normalizeCustomSizePresets} from "../../src/custom-size-presets";
+import {DEFAULT_ENHANCE_CFG,normalizeEnhanceCfg} from "../../src/nai-enhance";
+import {normalizePreciseStrengthPresets} from "../../src/precise-strength";
+import {normalizePickerDirectories} from "./picker-memory";
+
+function normalizeStoredReleaseVersion(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const cleaned = value.trim().replace(/^[vV]/, "");
+  return !cleaned || cleaned.length > 40 || /[\r\n\0]/.test(cleaned) ? "" : cleaned;
+}
 import {normalizeAutomaticComparison} from "../../src/automatic-comparison";
 import {normalizeTypography,DEFAULT_TYPOGRAPHY} from "../../src/typography";
 import {normalizeSavedAgentModels,agentEffort} from '../../src/agent/model-selections';
@@ -74,6 +83,7 @@ const DEFERRED_STORE_FLUSH_MAX_RETRIES = 3;
 // flush on app quit).
 const ASYNC_DEFERRED_SETTING_KEYS = new Set<string>([
   "lastGenerationState",
+  "enhanceCfg",
   "theme",
   "activeHistoryGroupId",
   "generationGroupId",
@@ -532,6 +542,11 @@ export function defaultSettings(): AppSettings {
     positivePromptPresetGroups: [],
     promptChunks: [],
     customSizePresets: [],
+    enhanceCfg: DEFAULT_ENHANCE_CFG,
+    preciseStrengthPresets: normalizePreciseStrengthPresets(undefined),
+    characterCardColumns: 2,
+    pickerDirectories: {},
+    lastSeenReleaseVersion: "",
     lastGenerationState: null,
     persistGenerateParams: true,
     persistI2IParams: true,
@@ -663,6 +678,11 @@ function normalize(raw: Partial<PersistedData> | null): PersistedData {
     : [];
   settings.negativePromptPresets = normalizeNegativePromptPresets(settings.negativePromptPresets);
   settings.customSizePresets = normalizeCustomSizePresets(settings.customSizePresets);
+  settings.enhanceCfg = normalizeEnhanceCfg(rawSettings.enhanceCfg, DEFAULT_ENHANCE_CFG);
+  settings.preciseStrengthPresets = normalizePreciseStrengthPresets(rawSettings.preciseStrengthPresets);
+  settings.characterCardColumns = rawSettings.characterCardColumns === 1 ? 1 : 2;
+  settings.pickerDirectories = normalizePickerDirectories(rawSettings.pickerDirectories);
+  settings.lastSeenReleaseVersion = normalizeStoredReleaseVersion(rawSettings.lastSeenReleaseVersion);
   settings.positivePromptPresets = Array.isArray(settings.positivePromptPresets)
     ? settings.positivePromptPresets
         .filter((preset) => preset && typeof preset === "object")
@@ -984,7 +1004,21 @@ export function setSetting<K extends SettingKey>(key: K, value: AppSettings[K]):
   const replaceCredential = (SENSITIVE_SETTING_KEYS as readonly string[]).includes(key);
   data.settings = {
     ...data.settings,
-    [key]: key === "updateSource" ? (value === "cnb" ? "cnb" : "github") : key === "negativePromptPresets" ? normalizeNegativePromptPresets(value) : key === "customSizePresets" ? normalizeCustomSizePresets(value) : key === "automaticComparison" ? normalizeAutomaticComparison(value) : key === "uiTypography" ? normalizeTypography(value) : key === "agentUiPreferences" ? normalizeAgentUiPreferences(value) : key === "language" ? normalizeLanguage(value) : key === "completionSound" ? normalizeCompletionSound(value) : key === "openaiImageEdit" ? normalizeOpenAIImageEditSettings(value) : key === "inpaintEngine" ? (value === "openai" ? "openai" : "novelai") : value,
+    [key]: key === "updateSource" ? (value === "cnb" ? "cnb" : "github")
+      : key === "enhanceCfg" ? normalizeEnhanceCfg(value)
+      : key === "preciseStrengthPresets" ? normalizePreciseStrengthPresets(value)
+      : key === "characterCardColumns" ? (value === 1 ? 1 : 2)
+      : key === "pickerDirectories" ? normalizePickerDirectories(value)
+      : key === "lastSeenReleaseVersion" ? normalizeStoredReleaseVersion(value)
+      : key === "negativePromptPresets" ? normalizeNegativePromptPresets(value)
+      : key === "customSizePresets" ? normalizeCustomSizePresets(value)
+      : key === "automaticComparison" ? normalizeAutomaticComparison(value)
+      : key === "uiTypography" ? normalizeTypography(value)
+      : key === "agentUiPreferences" ? normalizeAgentUiPreferences(value)
+      : key === "language" ? normalizeLanguage(value)
+      : key === "completionSound" ? normalizeCompletionSound(value)
+      : key === "openaiImageEdit" ? normalizeOpenAIImageEditSettings(value)
+      : key === "inpaintEngine" ? (value === "openai" ? "openai" : "novelai") : value,
   };
   // High-frequency draft updates (every keystroke / slider tick / style switch)
   // and usageCount-only telemetry updates commit immediately to the in-memory
@@ -1014,6 +1048,10 @@ export function setCompatibleImageSettings(config: NonNullable<AppSettings["comp
 
 export function completeSetup() {
   setSetting("hasOnboarded", true);
+  if (!getSettings().lastSeenReleaseVersion) {
+    const current = normalizeStoredReleaseVersion(app.getVersion?.());
+    if (current) setSetting("lastSeenReleaseVersion", current);
+  }
 }
 
 export function getToken() {

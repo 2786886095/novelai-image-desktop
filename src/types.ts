@@ -1116,6 +1116,29 @@ export interface SingleImageResult {
   requiredPoints?: number;
 }
 
+export type PickerMemorySlot = "preciseReference" | "metadataRestore";
+
+export type PickerDirectoryMap = Partial<Record<PickerMemorySlot, string>>;
+
+export interface MemoryImagePickerOptions {
+  slot: PickerMemorySlot;
+  title?: string;
+  extensions?: string[];
+}
+
+export type CharacterCardColumns = 1 | 2;
+
+export interface PickedMemoryImageResult {
+  ok: boolean;
+  canceled?: boolean;
+  fileName?: string;
+  mimeType?: string;
+  bytes?: Uint8Array;
+  lastModified?: number;
+  filePath?: string;
+  message?: string;
+}
+
 export interface LoadImageResult {
   ok: boolean;
   image?: WorkingImage;
@@ -1753,6 +1776,16 @@ export interface AppSettings {
   promptChunks: PromptChunk[];
   // User-saved custom image size presets (64px-aligned NovelAI dimensions).
   customSizePresets?: import("./custom-size-presets").CustomSizePreset[];
+  // Dedicated CFG scale for Enhance mode (1-10, step 0.1, default 6).
+  enhanceCfg?: number;
+  // Shared quick-pick strength values for Precise Reference (0-5, default [2.55]).
+  preciseStrengthPresets?: number[];
+  // Character Prompt modal card layout preference (default 2 columns).
+  characterCardColumns?: CharacterCardColumns;
+  // Independent remembered directories for designated image pickers only.
+  pickerDirectories?: PickerDirectoryMap;
+  // Last app version whose "What's New" dialog the user acknowledged on this device.
+  lastSeenReleaseVersion?: string;
   lastGenerationState: LastGenerationState | null;
   // Per-tool opt-out for restoring lastGenerationState across restarts.
   // All default true (today's behavior); turning one off means that tool
@@ -2179,6 +2212,7 @@ export interface NaiDesktopApi {
   savePastedImageFiles: (images: Array<{name:string;bytes:Uint8Array}>) => Promise<string[]>;
   loadImage: () => Promise<LoadImageResult>;
   loadImageFromPath: (filePath: string) => Promise<LoadImageResult>;
+  pickImageWithMemory?: (options: MemoryImagePickerOptions) => Promise<PickedMemoryImageResult>;
   saveMetadataSnapshot: (payload: MetadataSnapshotPayload) => Promise<MetadataSnapshotResult>;
   saveMetadataSnapshotFromPath: (filePath: string) => Promise<MetadataSnapshotResult>;
   readMetadataSnapshotFromPath: (filePath: string) => Promise<MetadataSnapshotResult>;

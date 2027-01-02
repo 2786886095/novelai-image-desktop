@@ -20,6 +20,10 @@ Windows 软件更新：桌面界面与已有的 `app.update.check` / `app.update
 
 在 `img2img` 中传入 `enhanceMagnitude`（整数 1–5）可使用官网增强预设。五档的（强度，噪声）依次为（0.2，0）、（0.4，0）、（0.5，0）、（0.6，0）、（0.7，0.1）。选档后会覆盖单独传入的 `strength` 和 `noise`。`prepare_generation` 返回选档参数，`estimate_cost` 使用相同档位估价（`operation: "img2img"`）。
 
+增强时，`prepare_generation`、`estimate_cost` 和 `img2img` 均可传 `enhanceCfg`（1–10，步长 0.1，须同时指定 `enhanceMagnitude`）。优先采用本次的 `enhanceCfg`，其次兼容显式传入的 `cfgScale`，两者均省略时使用桌面保存的增强 CFG（初始为 6）。预览结果见 `params.cfgScale`。本次覆盖不写回设置，普通文生图和图生图仍用原来的 `cfgScale`。
+
+精准参考仍通过 `preciseReferences[].strength` 或 `mount_workbench_reference` 的 `strength` 指定数值。快捷按钮列表、卡片布局与折叠、输入框滚动和本机选图目录仅用于界面，不通过 MCP 读写。
+
 Pi 对话的附件 ID 与会话记忆不作为外部 MCP 访问凭据。MCP 读图使用自己的导入句柄或历史 ID；提示词库应用使用下表的预览／提交工具，不替外部客户端授予 Pi 会话权限。
 
 ## 整理已保存图片

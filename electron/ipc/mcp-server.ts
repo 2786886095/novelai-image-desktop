@@ -1,6 +1,6 @@
 import {TAGS_MODELS,TAGS_GALLERY_CATEGORIES} from "../../src/tags-gallery-catalog";
 
-import { naiEnhancePreset, NAI_ENHANCE_PRESETS } from "../../src/nai-enhance";
+import { naiEnhancePreset, NAI_ENHANCE_PRESETS, ENHANCE_CFG_STEP, MAX_ENHANCE_CFG, MIN_ENHANCE_CFG, normalizeEnhanceCfg } from "../../src/nai-enhance";
 import { PRECISE_REFERENCE_TYPES, preciseReferenceType } from "../../src/types";
 import {NAX_ATTRIBUTION,searchNaxCollections} from "../../src/nax-gallery";
 import {searchMultilingualTags,relatedMultilingualTags} from "./multilingual-tags";
@@ -156,6 +156,11 @@ const PASSTHROUGH_FIELDS = [
 async function toAgentArgs(raw: Json): Promise<Json> {
   const args: Json = {};
   for (const key of PASSTHROUGH_FIELDS) if (raw[key] !== undefined) args[key] = raw[key];
+  if (raw.enhanceMagnitude !== undefined) {
+    // Resolve once, before loading attachments or quoting. Existing clients
+    // that explicitly sent cfgScale still override the saved Enhance default.
+    args.cfgScale = normalizeEnhanceCfg(raw.enhanceCfg ?? raw.cfgScale ?? getSettings().enhanceCfg);
+  }
   if (raw.historyGroupId !== undefined) {
     const id = str(raw.historyGroupId);
     if (id !== "__ungrouped" && (!id || id.length > 100 || !getHistoryGroups().some(group => group.id === id))) {
@@ -258,9 +263,16 @@ function imagesFrom(result: AgentToolBridgeResponse) {
 }
 
 // ── tool schemas ─────────────────────────────────────────────────────────────
-const ENHANCE_MAGNITUDE = { type: "integer", minimum: 1, maximum: NAI_ENHANCE_PRESETS.length, description: "Official Enhance preset. Sets both strength and noise, overriding individual values." };
+const ENHANCE_PROPS = {
+  enhanceMagnitude: { type: "integer", minimum: 1, maximum: NAI_ENHANCE_PRESETS.length, description: "Official Enhance preset. Sets both strength and noise, overriding individual values." },
+  enhanceCfg: {
+    type: "number", minimum: MIN_ENHANCE_CFG, maximum: MAX_ENHANCE_CFG, multipleOf: ENHANCE_CFG_STEP,
+    description: "Requires enhanceMagnitude. Overrides cfgScale for this call only. If neither is set, use saved Enhance CFG (initially 6).",
+  },
+};
 
 function mcpEnhanceSettings(raw: Json) {
+  if (raw.enhanceCfg !== undefined && raw.enhanceMagnitude === undefined) throw new Error("enhanceCfg requires enhanceMagnitude");
   if (raw.enhanceMagnitude === undefined) return undefined;
   return { enhanceMagnitude: Number(raw.enhanceMagnitude), ...naiEnhancePreset(raw.enhanceMagnitude) };
 }
@@ -409,12 +421,13 @@ function createTools(options: McpServerOptions): ToolDef[] {
     {
       name: "prepare_generation", title: "Preview effective generation parameters",
       description: "Resolve the exact normalized generation settings without generating, switching accounts, or querying the balance. Reference image bytes are never returned.",
-      inputSchema: schema({ ...GENERATION_PROPS, enhanceMagnitude: ENHANCE_MAGNITUDE, count: limit(8) }), annotations: { ...READ, readOnlyHint: false },
+      inputSchema: schema({ ...GENERATION_PROPS, ...ENHANCE_PROPS, count: limit(8) }), annotations: { ...READ, readOnlyHint: false },
       run: async (raw, ctx) => {
         ctx.signal.throwIfAborted();
+        const enhance = mcpEnhanceSettings(raw);
         const args = await toAgentArgs(raw);
         const { params, extras } = agentGenerationInput(agentRequest(args), args);
-        return ok({ params, enhance: mcpEnhanceSettings(raw), modelMode: extras.modelMode, historyGroupId: extras.historyGroupId ?? null,
+        return ok({ params, enhance, modelMode: extras.modelMode, historyGroupId: extras.historyGroupId ?? null,
           characterPrompts: extras.charCaptions ?? [], vibeReferenceCount: extras.vibeImages?.length ?? 0,
           preciseReferenceCount: extras.preciseReferences?.length ?? 0, count: raw.count ?? 1 });
       },
@@ -605,14 +618,14 @@ function createTools(options: McpServerOptions): ToolDef[] {
       inputSchema: schema({
         ...GENERATION_PROPS,
         image: IMAGE_REF,
-        enhanceMagnitude: ENHANCE_MAGNITUDE,
+        ...ENHANCE_PROPS,
         strength: { type: "number", minimum: 0, maximum: 1, description: "0.3–0.5 keeps composition, 0.6–0.8 changes more. Default 0.5." },
         noise: { type: "number", minimum: 0, maximum: 1 },
       }, ["image", "positivePrompt"]),
       annotations: PAID,
       run: async (raw, ctx) => {
-        const image = await resolveImage(raw.image);
         const preset = mcpEnhanceSettings(raw);
+        const image = await resolveImage(raw.image);
         const strength = preset?.strength ?? num(raw.strength, 0.5, 0, 1);
         const args = withSourceSize({ ...(await toAgentArgs(raw)), attachmentId: image.id, strength, noise: num(raw.noise, 0, 0, 1), ...preset, groupName: "MCP 图生图", fileNamePrefix: str(raw.fileNamePrefix) || "mcp-i2i" }, image);
         const { params, extras } = agentGenerationInput(agentRequest(args), args);
@@ -681,11 +694,12 @@ function createTools(options: McpServerOptions): ToolDef[] {
       name: "estimate_cost",
       title: "Estimate generation cost (Anlas or station points)",
       description: "Quote an operation without running it. Same arguments as the corresponding tool plus `operation`.",
-      inputSchema: { type: "object", properties: { operation: { type: "string", enum: ["generate", "img2img", "inpaint", "upscale"] }, ...GENERATION_PROPS, image: IMAGE_REF, enhanceMagnitude: ENHANCE_MAGNITUDE, count: { type: "integer" }, strength: { type: "number" }, inpaintModel: { type: "string", enum: NAI_INPAINT_MODELS.map((item) => item.value) }, scale: { type: "integer" } }, required: ["operation"], additionalProperties: true },
+      inputSchema: { type: "object", properties: { operation: { type: "string", enum: ["generate", "img2img", "inpaint", "upscale"] }, ...GENERATION_PROPS, image: IMAGE_REF, ...ENHANCE_PROPS, count: { type: "integer" }, strength: { type: "number" }, inpaintModel: { type: "string", enum: NAI_INPAINT_MODELS.map((item) => item.value) }, scale: { type: "integer" } }, required: ["operation"], additionalProperties: true },
       annotations: READ,
       run: async (raw) => {
         const operation = str(raw.operation);
-        if (raw.enhanceMagnitude !== undefined && operation !== "img2img") throw new Error("enhanceMagnitude requires operation img2img");
+        const preset = mcpEnhanceSettings(raw);
+        if (preset && operation !== "img2img") throw new Error("enhanceMagnitude requires operation img2img");
         let request: AnlasQuoteRequest;
         if (operation === "upscale") {
           const image = await resolveImage(raw.image);
@@ -699,7 +713,7 @@ function createTools(options: McpServerOptions): ToolDef[] {
             request = { feature: "inpaint", params, extras, inpaintModel, inpaintStrength: strength, image: { width: image.width ?? 0, height: image.height ?? 0 } };
           } else {
             const { params, extras } = agentGenerationInput(agentRequest(args), args);
-            request = { feature: "i2i", params, extras, i2iParams: { ...DEFAULT_I2I_PARAMS, strength, ...mcpEnhanceSettings(raw) } };
+            request = { feature: "i2i", params, extras, i2iParams: { ...DEFAULT_I2I_PARAMS, strength, ...preset } };
           }
         } else {
           const args = await toAgentArgs({ positivePrompt: "quote", ...raw });
@@ -1000,7 +1014,8 @@ function validInput(value: unknown, spec: Json): boolean {
       return typeof value === "number" && Number.isFinite(value)
         && (spec.type !== "integer" || Number.isInteger(value))
         && (typeof spec.minimum !== "number" || value >= spec.minimum)
-        && (typeof spec.maximum !== "number" || value <= spec.maximum);
+        && (typeof spec.maximum !== "number" || value <= spec.maximum)
+        && (typeof spec.multipleOf !== "number" || Math.abs(value / spec.multipleOf - Math.round(value / spec.multipleOf)) < 1e-9);
     case "array": return Array.isArray(value)
       && (typeof spec.minItems !== "number" || value.length >= spec.minItems)
       && (typeof spec.maxItems !== "number" || value.length <= spec.maxItems)

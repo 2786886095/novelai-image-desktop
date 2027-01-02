@@ -107,6 +107,35 @@ it("exports negativePromptPresets under promptPresets and excludes it from confi
   expect(configuration.negativePromptPresets).toBeUndefined();
 });
 
+it("keeps the two picker paths local, even when restoring an older configuration that includes them", async () => {
+  const local = { preciseReference: "C:/private/refs", metadataRestore: "D:/private/originals" };
+  Object.assign(fixture.store.settings, {
+    pickerDirectories: local, preciseStrengthPresets: [], characterCardColumns: 1, enhanceCfg: 7.2,
+  });
+  const exported = await exportDataBackup({ categories: ["configuration"], destination: "internal" });
+  expect(exported.ok, exported.message).toBe(true);
+  const zip = await JSZip.loadAsync(await fs.readFile(exported.path!));
+  const config = JSON.parse(await zip.file("data/configuration.json")!.async("string"));
+  expect(config).not.toHaveProperty("pickerDirectories");
+  expect(config).toMatchObject({ preciseStrengthPresets: [], characterCardColumns: 1, enhanceCfg: 7.2 });
+  const legacy = new JSZip();
+  legacy.file("manifest.json", JSON.stringify({
+    format: "langbai-novelai-studio-backup", version: 1,
+    categories: [{ category: "configuration", items: 1, bytes: 0 }],
+  }));
+  legacy.file("data/configuration.json", JSON.stringify({
+    pickerDirectories: { metadataRestore: "E:/other/device" },
+    preciseStrengthPresets: [], enhanceCfg: 0.5, characterCardColumns: 7,
+  }));
+  const filePath = path.join(fixture.root, "machine-local.naisbackup");
+  await fs.writeFile(filePath, await legacy.generateAsync({ type: "nodebuffer" }));
+  const restored = await importDataBackup({ path: filePath, categories: ["configuration"], confirmConfigurationOverwrite: true });
+  expect(restored.ok, restored.message).toBe(true);
+  expect(fixture.store.settings).toMatchObject({
+    pickerDirectories: local, preciseStrengthPresets: [], enhanceCfg: 1, characterCardColumns: 2,
+  });
+});
+
 it("merges negativePromptPresets non-destructively, bounds renamed names to 100 chars, and is idempotent", async () => {
   const longName = "N".repeat(100);
   fixture.store.settings.negativePromptPresets.push({

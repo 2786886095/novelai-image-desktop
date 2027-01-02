@@ -2,10 +2,13 @@ import { readFileSync } from "node:fs";
 import { type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ input: { value: "", click: vi.fn() }, changedNames: vi.fn() }));
-vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useId: () => "fixture-file-picker", useRef: () => ({ current: h.input }), useState: () => ["", h.changedNames] }));
+const h = vi.hoisted(() => ({
+  input: { value: "", click: vi.fn(), files: [] as File[], disabled: false, dispatchEvent: vi.fn() },
+  changedNames: vi.fn(),
+}));
+vi.mock("react", async original => ({ ...await original<typeof import("react")>(), useId: () => "fixture-file-picker", useRef: (initial: unknown) => ({ current: initial === null ? h.input : initial }), useState: () => ["", h.changedNames] }));
 vi.mock("./store", () => ({ useAppStore: (pick: any) => pick({ settings: { language: "en-US" } }) }));
 import { FilePicker } from "./components/FilePicker";
 
@@ -31,7 +34,11 @@ const pickerParts = (props: Parameters<typeof FilePicker>[0]) => {
   const element = FilePicker(props), children = element.props.children as ReactElement<Record<string, any>>[];
   return { element, input: children[0], trigger: children[1] };
 };
-beforeEach(() => { vi.clearAllMocks(); h.input.value = "previous-file"; });
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.assign(h.input, { value: "previous-file", files: [], disabled: false });
+});
+afterEach(() => vi.unstubAllGlobals());
 
 describe("desktop page file-picking consumers", () => {
   it("replaces all nine bounded label-button file actions with real FilePicker buttons", () => {
@@ -87,5 +94,75 @@ describe("desktop page file-picking consumers", () => {
   it("retains an explicitly supplied input click propagation guard without moving it to a different event", () => {
     const stopPropagation = vi.fn(), onClick = vi.fn(event => event.stopPropagation()), { input } = pickerParts({ compact: true, onClick });
     input.props.onClick({ stopPropagation }); expect(onClick).toHaveBeenCalledOnce(); expect(stopPropagation).toHaveBeenCalledOnce();
+  });
+
+  it("routes only + Precise Reference through IPC and reselects the same file through the real input change path", async () => {
+    const remembered = pages().filter(page => page.attributes.has("directoryMemoryKey"));
+    expect(remembered).toHaveLength(1);
+    expect(initializer(remembered[0], "directoryMemoryKey")).toBe('"preciseReference"');
+    expect(remembered[0].callback).toContain("handlePreciseFile");
+    const pickImageWithMemory = vi.fn().mockResolvedValue({
+      ok: true, fileName: "same.png", mimeType: "image/png", bytes: new Uint8Array([1, 2, 3]),
+    });
+    vi.stubGlobal("window", { naiDesktop: { pickImageWithMemory } });
+    vi.stubGlobal("DataTransfer", class {
+      files: File[] = [];
+      items = { add: (file: File) => this.files.push(file) };
+    });
+    const handlePreciseFile = vi.fn(), onPickError = vi.fn();
+    const onChange = new Function("handlePreciseFile", "return (" + remembered[0].callback + ")")(handlePreciseFile);
+    const { input, trigger } = pickerParts({
+      directoryMemoryKey: "preciseReference", accept: "image/png,image/jpeg,image/webp",
+      dialogTitle: "精准参考", onChange, onPickError,
+    });
+    h.input.dispatchEvent.mockImplementation((event: Event) => {
+      expect(event.type).toBe("change");
+      expect(event.bubbles).toBe(true);
+      expect(h.input.value).toBe("");
+      h.input.value = "same.png";
+      input.props.onChange({ target: h.input, currentTarget: h.input });
+      return true;
+    });
+    for (let i = 0; i < 2; i++) {
+      trigger.props.onClick({ preventDefault: vi.fn() });
+      trigger.props.onClick({ preventDefault: vi.fn() }); // double click while IPC is pending
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(h.input.value).toBe("");
+      expect(handlePreciseFile).toHaveBeenCalledTimes(i + 1);
+      expect(handlePreciseFile.mock.calls[i][0]).toBeInstanceOf(File);
+      expect(handlePreciseFile.mock.calls[i][0].name).toBe("same.png");
+    }
+    expect(pickImageWithMemory).toHaveBeenCalledTimes(2);
+    expect(pickImageWithMemory).toHaveBeenCalledWith({
+      slot: "preciseReference", title: "精准参考", extensions: ["png", "jpg", "jpeg", "webp"],
+    });
+    expect(h.input.click).not.toHaveBeenCalled();
+    expect(onPickError).not.toHaveBeenCalled();
+    // Pasted files also dispatch change but must never open or update the dialog.
+    input.props.onChange({ target: { files: [new File(["paste"], "paste.png")], value: "paste.png" } });
+    expect(handlePreciseFile).toHaveBeenCalledTimes(3);
+    for (const props of [{}, { directoryMemoryKey: "preciseReference" as const, multiple: true }]) {
+      pickerParts(props).trigger.props.onClick({ preventDefault: vi.fn() });
+    }
+    expect(h.input.click).toHaveBeenCalledTimes(2);
+    expect(pickImageWithMemory).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not reset, dispatch, or reopen on cancel, read failure, or an input disabled during selection", async () => {
+    const pickImageWithMemory = vi.fn()
+      .mockResolvedValueOnce({ ok: false, canceled: true })
+      .mockRejectedValueOnce(new Error("disk unavailable"))
+      .mockResolvedValueOnce({ ok: true, fileName: "late.png", bytes: new Uint8Array([1]) });
+    vi.stubGlobal("window", { naiDesktop: { pickImageWithMemory } });
+    const onPickError = vi.fn(), { trigger } = pickerParts({ directoryMemoryKey: "preciseReference", onPickError });
+    for (let i = 0; i < 3; i++) {
+      trigger.props.onClick({ preventDefault: vi.fn() });
+      if (i === 2) h.input.disabled = true;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(onPickError).toHaveBeenCalledTimes(i === 0 ? 0 : 1);
+    }
+    expect(h.input.value).toBe("previous-file");
+    expect(h.input.dispatchEvent).not.toHaveBeenCalled();
+    expect(h.input.click).not.toHaveBeenCalled();
   });
 });

@@ -21007,3 +21007,19 @@ html.motion-reduced .workspace { transition: none; }
   padding: 12px 20px 16px;
   border-top: 1px solid var(--border);
 }
+
+/* Character cards: compact pairs, expanded editors occupy the full track. */
+.char-sort-list.is-two-column {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 10px;
+}
+.char-sort-list.is-two-column > .char-row.is-full-row { grid-column: 1 / -1; }
+.char-sort-list.is-dragging,
+.char-sort-list.is-two-column.is-dragging {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.char-sort-list.is-dragging > .char-row { flex: none; }

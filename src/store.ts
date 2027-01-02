@@ -1,5 +1,11 @@
 import { naiEnhancePreset } from "./nai-enhance";
 import {
+  DEFAULT_ENHANCE_CFG,
+  loadStoredEnhanceCfg,
+  normalizeEnhanceCfg,
+  saveStoredEnhanceCfg,
+} from "./enhance-cfg";
+import {
   formatInsufficientBalanceMessage,
   isInsufficientBalanceResult,
   safeRelayRechargeUrl,
@@ -59,7 +65,7 @@ import type {
 import { createDefaultBatchRedraw, DEFAULT_AUGMENT_OPTIONS, DEFAULT_I2I_PARAMS, DEFAULT_PARAMS, DIRECTOR_TOOLS, EMOTION_OPTIONS, isNAIV5Model, supportsNAIPreciseReference, maxNAICharacterPrompts, NAI_INPAINT_MODELS, normalizeGenerateParams, normalizeNAIBaseModel, seedForBatch } from "./types";
 import { normalizeAppLanguage } from "./i18n";
 import { expandWildcards } from "./wildcards";
-import { adaptiveNAIImageSize } from "./nai-dimensions";
+import { adaptiveNAIImageSize, type NAIImageSize } from "./nai-dimensions";
 import { normalizeInpaintBrushSize } from "./inpaint-brush";
 import { compactRemoteErrorText } from "./error-message";
 import type { ActiveTab } from "./app/navigation";
@@ -217,6 +223,7 @@ interface AppState {
   activeCanvasSurface: CanvasSurface;
   i2iParams: I2IParams;
   i2iSizeMode: ImageToImageSizeMode;
+  enhanceCfg: number;
   inpaintModel: NAIInpaintModel;
   inpaintSizeMode: InpaintSizeMode;
   inpaintCustomSize: InpaintSize;
@@ -374,6 +381,8 @@ interface AppState {
   clearWorkbenchImage: () => Promise<void>;
   setI2IParam: <K extends keyof I2IParams>(key: K, value: I2IParams[K]) => void;
   setI2ISizeMode: (mode: ImageToImageSizeMode) => void;
+  setEnhanceCfg: (value: number) => void;
+  resetEnhanceCfg: () => void;
   setI2ISourceMode: (mode: "original" | "latest") => void;
   setInpaintSourceMode: (mode: "original" | "latest") => Promise<void>;
   setInpaintModel: (model: NAIInpaintModel) => void;
@@ -448,7 +457,7 @@ interface AppState {
   removeQueueJob: (id: string) => void;
   clearQueue: () => void;
   toggleQueueCollapsed: () => void;
-  generateI2I: (enhanceMagnitude?: number) => Promise<void>;
+  generateI2I: (enhanceMagnitude?: number, enhanceOutput?: { size?: NAIImageSize; upscaledEnhance: boolean }) => Promise<void>;
   inpaint: () => Promise<void>;
   /** Inpaint with OpenAI Images edits (provider billing, no Anlas). */
   openaiInpaint: () => Promise<void>;
@@ -979,6 +988,20 @@ function persistGenerationState(get: () => AppState) {
   void window.naiDesktop.setSetting("lastGenerationState", buildLastGenerationState(state));
 }
 
+// A settings read can overlap a slider tick, a preset deletion or a layout
+// switch. Preserve only preferences edited since that read began.
+function mergeWorkbenchSettings(before: AppSettings | null, current: AppSettings | null, incoming: AppSettings) {
+  const merged = mergeFullSettings(current, incoming);
+  if (!current || current === before) return merged;
+  return {
+    ...merged,
+    ...(current.enhanceCfg !== before?.enhanceCfg && { enhanceCfg: current.enhanceCfg }),
+    ...(current.preciseStrengthPresets !== before?.preciseStrengthPresets && { preciseStrengthPresets: current.preciseStrengthPresets }),
+    ...(current.characterCardColumns !== before?.characterCardColumns && { characterCardColumns: current.characterCardColumns }),
+    ...(current.lastSeenReleaseVersion !== before?.lastSeenReleaseVersion && { lastSeenReleaseVersion: current.lastSeenReleaseVersion }),
+  };
+}
+
 export function selectI2IInput(state: AppState) {
   if (!state.workbenchImage) return null;
   return (state.i2iSourceMode === "original" ? state.i2iOriginalImage : state.i2iLatestImage)
@@ -1018,6 +1041,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeCanvasSurface: "generate:t2i",
   i2iParams: { ...DEFAULT_I2I_PARAMS },
   i2iSizeMode: "adaptive",
+  enhanceCfg: loadStoredEnhanceCfg(),
   inpaintModel: "nai-diffusion-5-full-inpainting",
   inpaintSizeMode: 'original',
   inpaintCustomSize: { width: 1024, height: 1024 },
@@ -1133,6 +1157,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Settings drive almost everything below (language, persisted params, lock
     // state) — there's no safe fallback to fake, so a failure here surfaces a
     // retriable error instead of the other reads' fire-and-forget defaults.
+    const settingsBeforeLoad = get().settings;
     let settings: AppSettings;
     try {
       settings = await window.naiDesktop.getSettings();
@@ -1210,9 +1235,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Style/negative text persists independently of the numeric-parameter opt-out.
     // Old lock snapshots must not overwrite a newer edit (including an empty one).
     set((state) => ({ params: { ...state.params, ...retainedPrompts(settings, state.params) } }));
+    const loadedSettings = mergeWorkbenchSettings(settingsBeforeLoad, get().settings, settings);
     set({
       bootDone: true,
-      settings: mergeFullSettings(get().settings, settings),
+      settings: loadedSettings,
+      enhanceCfg: loadStoredEnhanceCfg(loadedSettings.enhanceCfg),
       account,
       // Never let a refresh-triggered load() (e.g. the onboarding output-dir
       // step toggling a setting) close an onboarding wizard that's open: keep
@@ -1559,9 +1586,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async refreshSettings() {
+    const before = get().settings;
     const settings = await window.naiDesktop.getSettings();
     set((state) => {
-      const nextSettings = mergeFullSettings(state.settings, settings);
+      const nextSettings = mergeWorkbenchSettings(before, state.settings, settings);
       let inpaintRegion = state.inpaintRegion;
       // An OpenAI crop can exceed NovelAI's area cap. Update the displayed ROI
       // at the engine transition, not silently for the first time on submission.
@@ -1574,7 +1602,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           inpaintRegion = null;
         }
       }
-      return { settings: nextSettings, inpaintRegion };
+      return {
+        settings: nextSettings,
+        inpaintRegion,
+        ...(typeof nextSettings.enhanceCfg === "number"
+          ? { enhanceCfg: loadStoredEnhanceCfg(nextSettings.enhanceCfg) }
+          : {}),
+      };
     });
   },
 
@@ -1817,6 +1851,20 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setI2ISizeMode(mode) {
     set({ i2iSizeMode: mode });
+  },
+
+  setEnhanceCfg(value) {
+    const next = saveStoredEnhanceCfg(value);
+    if (get().enhanceCfg === next && get().settings?.enhanceCfg === next) return;
+    set((state) => ({
+      enhanceCfg: next,
+      settings: state.settings ? { ...state.settings, enhanceCfg: next } : state.settings,
+    }));
+    void globalThis.window?.naiDesktop?.setSetting?.("enhanceCfg", next)?.catch?.(() => undefined);
+  },
+
+  resetEnhanceCfg() {
+    get().setEnhanceCfg(DEFAULT_ENHANCE_CFG);
   },
 
   setI2ISourceMode(mode) {
@@ -3074,7 +3122,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  async generateI2I(enhanceMagnitude) {
+  async generateI2I(enhanceMagnitude, enhanceOutput) {
     const state = get();
     if (state.isGenerating) return;
     if (!requireToken(set, state.account.hasToken, state.settings)) return;
@@ -3093,12 +3141,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       : 0;
     const originalImage = state.i2iOriginalImage ?? sourceImage;
     const initialExtras = buildExtras(state);
+    // Never write a temporary Enhance size or MAX flag to lastGenerationState.
+    // A normal I2I editor can be opened and changed while this batch is running.
+    const output = enhanceMagnitude === undefined ? undefined : enhanceOutput;
     const initialI2IParams = enhanceMagnitude === undefined ? { ...state.i2iParams }
-      : { ...state.i2iParams, ...naiEnhancePreset(enhanceMagnitude), enhanceMagnitude };
-    const outputSize = state.i2iSizeMode === "adaptive"
+      : { ...state.i2iParams, ...naiEnhancePreset(enhanceMagnitude), enhanceMagnitude,
+          upscaledEnhance: output?.upscaledEnhance ?? state.i2iParams.upscaledEnhance };
+    const outputSize = output?.size
+      ? { width: output.size.width, height: output.size.height }
+      : state.i2iSizeMode === "adaptive"
       ? adaptiveNAIImageSize(sourceImage.width, sourceImage.height, state.params)
       : { width: state.params.width, height: state.params.height };
-    const initialParams: GenerateParams = { ...state.params, ...outputSize };
+    const initialParams: GenerateParams = enhanceMagnitude === undefined
+      ? { ...state.params, ...outputSize }
+      : { ...state.params, ...outputSize, cfgScale: normalizeEnhanceCfg(state.enhanceCfg) };
     const initialSeed = initialParams.seed;
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const settlementRevision = ++generationSettlementRevision;
@@ -3258,7 +3314,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         await refreshAfterImageInBackground(set, get, result.items[0], {
           compareBefore: sourceImage,
           comparisonSurface: state.activeCanvasSurface,
-          loadWorkbench: state.i2iSourceMode === "latest" && get().i2iSourceMode === "latest" && sameInput,
+          loadWorkbench: state.i2iSourceMode === "latest"
+            ? sameInput && get().i2iSourceMode === "latest"
+            : sameInput && output !== undefined && get().i2iSourceMode === "original",
         });
       } else {
         failed += 1;

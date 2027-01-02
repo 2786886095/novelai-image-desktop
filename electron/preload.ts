@@ -521,6 +521,8 @@ contextBridge.exposeInMainWorld("naiDesktop", {
   loadImage: () => ipcRenderer.invoke("nai:loadImage"),
   loadImageFromPath: (filePath: string) =>
     ipcRenderer.invoke("nai:loadImageFromPath", filePath),
+  pickImageWithMemory: (options: import("../src/types").MemoryImagePickerOptions) =>
+    ipcRenderer.invoke("dialog:pickImageWithMemory", options),
   saveMetadataSnapshot: (payload: MetadataSnapshotPayload) =>
     ipcRenderer.invoke("metadata:saveSnapshot", payload),
   saveMetadataSnapshotFromPath: (filePath: string) =>

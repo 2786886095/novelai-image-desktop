@@ -8,6 +8,33 @@ afterEach(()=>{
  if(path.dirname(fixture.root)!==path.resolve(os.tmpdir())||!path.basename(fixture.root).startsWith('settings-commit-'))throw Error('Invalid fixture cleanup');
  fs.rmSync(fixture.root,{recursive:true,force:true});
 });
+it("round-trips workbench preferences, including empty shortcuts and the last pending slider tick on quit", async () => {
+  const store = await import("./store");
+  expect(store.getSettings()).toMatchObject({
+    enhanceCfg: 6, preciseStrengthPresets: [2.55], characterCardColumns: 2, pickerDirectories: {},
+  });
+  const pickerDirectories = {
+    preciseReference: path.join(fixture.root, "refs"),
+    metadataRestore: path.join(fixture.root, "originals"),
+  };
+  store.setSetting("pickerDirectories", { ...pickerDirectories, ignored: "other" } as typeof pickerDirectories);
+  store.setSetting("characterCardColumns", 1);
+  store.setSetting("preciseStrengthPresets", [2.55, 2.551, 0.8, 8, -1]);
+  expect(store.getSetting("preciseStrengthPresets")).toEqual([2.55, 0.8]);
+  store.setSetting("preciseStrengthPresets", []);
+  store.setSetting("enhanceCfg", 12);
+  expect(store.getSetting("enhanceCfg")).toBe(10);
+  store.setSetting("enhanceCfg", 7.23);
+  expect(store.getSetting("enhanceCfg")).toBe(7.2);
+  store.flushPendingStoreWrites();
+  vi.resetModules();
+  const restarted = await import("./store");
+  expect(restarted.getSettings()).toMatchObject({
+    enhanceCfg: 7.2, preciseStrengthPresets: [], characterCardColumns: 1, pickerDirectories,
+  });
+  expect(restarted.getSetting("pickerDirectories")).toEqual(pickerDirectories);
+});
+
 it('a failed language save retains both disk and the last committed in-memory setting',async()=>{
  const {setSetting,getSetting}=await import('./store');
  setSetting('language','en-US');

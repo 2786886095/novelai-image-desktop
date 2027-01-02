@@ -18,6 +18,7 @@ A NovelAI image-creation workspace with Simplified Chinese, Traditional Chinese,
 
 ## This update
 
+- **Five Desktop Workbench UX improvements & automatic What's New dialog (Classic & Redesigned UI)**: added a dedicated Enhance CFG control (default 6, leaving normal generation CFG untouched), shared one-click Precise Reference strength presets (seeded with `2.55`, range-filtered for V4.5 vs V5), default-collapsed 1/2-column Character Prompt cards (full-row expansion/creation, single-column while dragging), a keyboard-accessible purple horizontal scrollbar for overflowing Style Prompts, independent remembered picker directories for Precise Reference and Metadata Recovery, and a scrollable "What's New" modal shown once after every update (also reopenable from Settings → About).
 - **Fixed upscale, director tools, vibe encoding & update check timeouts caused by stale proxy caches (Desktop & Mobile)**: upgraded `/ai/upscale`, `/ai/augment-image`, `/ai/encode-vibe`, price/model probes, update checks, and legacy mobile upscale/augment requests to resolve system proxy / PAC rules dynamically per target URL, refreshed proxy cache on account switches, and clarified 180s upscale timeout diagnostics.
 - **Automatic update mirror failover & sticky working source (GitHub ⇄ CNB.cool)**: starts on GitHub by default and fails over to the CNB.cool China direct mirror (persisting the working source) while retaining pinned version URLs and SHA-512 / SHA-256 verification.
 

@@ -1,5 +1,51 @@
 import {memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode} from 'react';
-import type {CharCaption} from '../types';
+import type {CharCaption, CharacterCardColumns} from '../types';
+
+export const CHARACTER_CARD_COLUMNS_STORAGE_KEY = 'langbai.characterCardColumns';
+
+export function normalizeCharacterCardColumns(value: unknown, fallback: CharacterCardColumns = 2): CharacterCardColumns {
+ if (value === 1 || value === '1') return 1;
+ if (value === 2 || value === '2') return 2;
+ return fallback;
+}
+
+export function loadCharacterCardColumns(settingsValue?: unknown): CharacterCardColumns {
+ if (settingsValue === 1 || settingsValue === 2) return settingsValue;
+ try {
+  if (typeof localStorage !== 'undefined') {
+   const stored = localStorage.getItem(CHARACTER_CARD_COLUMNS_STORAGE_KEY);
+   if (stored === '1') return 1;
+   if (stored === '2') return 2;
+  }
+ } catch {
+  // Ignore unavailable storage
+ }
+ return 2;
+}
+
+export function saveCharacterCardColumns(columns: CharacterCardColumns): CharacterCardColumns {
+ const normalized = normalizeCharacterCardColumns(columns, 2);
+ try {
+  if (typeof localStorage !== 'undefined') {
+   localStorage.setItem(CHARACTER_CARD_COLUMNS_STORAGE_KEY, String(normalized));
+  }
+ } catch {
+  // Ignore unavailable storage
+ }
+ return normalized;
+}
+
+export function characterLayoutLabels(language: unknown) {
+ const labels: Record<string, [string, string, string]> = {
+  'zh-CN': ['角色卡片布局', '单列', '双列'],
+  'zh-TW': ['角色卡片版面', '單欄', '雙欄'],
+  'en-US': ['Character card layout', '1 col', '2 cols'],
+  'ja-JP': ['キャラクターカード配置', '1列', '2列'],
+  'ko-KR': ['캐릭터 카드 배치', '1열', '2열'],
+ };
+ const [group, single, double] = labels[String(language)] ?? labels['en-US'];
+ return { group, single, double };
+}
 
 export function characterEnabledLabels(language: unknown) {
  const labels: Record<string, string[]> = {
@@ -51,110 +97,231 @@ export function characterDropIndex(centers: number[], y: number) {
 }
 
 type CharacterDrag = {
- id:string; pointerId:number; handle:HTMLButtonElement; list:HTMLElement;
- x:number; y:number; startX:number; startY:number; offsetX:number; offsetY:number;
- minHeight:string; anchor:string; ghost?:HTMLElement; frame?:number;
- rows:HTMLElement[]; tops:number[]; heights:number[]; transforms:string[];
- from:number; to:number; moved:boolean; scroller:HTMLElement|null; lastTime:number;
+  id: string; pointerId: number; handle: HTMLButtonElement; list: HTMLElement; scroller: HTMLElement;
+  x: number; y: number; startX: number; startY: number; offsetX: number; offsetY: number;
+  scrollTop: number; minHeight: string; paddingTop: string; anchor: string; ghost?: HTMLElement; frame?: number;
+  rows: HTMLElement[]; tops: number[]; heights: number[]; transforms: string[];
+  from: number; to: number; moved: boolean; lastTime: number;
 };
-export function useCharacterReorder(items:CharCaption[],commit:(items:CharCaption[])=>void) {
- const [dragId,setDragId]=useState<string|null>(null),[overId,setOverId]=useState<string|null>(null);
- const [slots,setSlots]=useState<CharCaption[]|null>(null);
- const active=useRef<CharacterDrag|null>(null);
- const current=useRef({items,commit}); current.current={items,commit};
- const move=(id:string,target:string)=>{
-  const {items,commit}=current.current;
-  const next=reorderCharacters(items,items.findIndex(c=>c.id===id),items.findIndex(c=>c.id===target));
-  if(next===items)return;
-  setSlots(previous=>previous??items.map(c=>({...c})));commit(next);
- };
- const cleanup=()=>{
-  const d=active.current; active.current=null;if(!d)return;
-  if(d.frame!==undefined)cancelAnimationFrame(d.frame);
-  d.ghost?.remove();
-  d.rows.forEach((row,i)=>{row.style.transform=d.transforms[i]??'';row.classList.remove('char-drag-placeholder');});
-  d.list.style.minHeight=d.minHeight;d.list.style.overflowAnchor=d.anchor;
-  if(d.handle.hasPointerCapture(d.pointerId))d.handle.releasePointerCapture(d.pointerId);
- };
- const cancel=()=>{cleanup();setDragId(null);setOverId(null);};
- useEffect(()=>()=>cleanup(),[]);
- useEffect(()=>{
-  if(!dragId)return;
-  const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();cancel();}};
-  window.addEventListener('blur',cancel);window.addEventListener('keydown',key,true);
-  return()=>{window.removeEventListener('blur',cancel);window.removeEventListener('keydown',key,true);};
- },[dragId]);
- const paint=(d:CharacterDrag)=>{
-  const rect=d.list.getBoundingClientRect();
-  if(d.ghost){d.ghost.style.left=`${d.x-d.offsetX}px`;d.ghost.style.top=`${d.y-d.offsetY}px`;}
-  const clip=d.scroller?.getBoundingClientRect();
-  const inside=d.x>=rect.left-40&&d.x<=rect.right+40&&d.y>=Math.max(0,clip?.top??0)-24&&d.y<=Math.min(window.innerHeight,clip?.bottom??window.innerHeight)+24;
-  const to=inside?characterDropIndex(d.tops.map((top,i)=>rect.top+top+d.heights[i]/2),d.y):-1;
-  if(to===d.to)return;
-  d.to=to;setOverId(to<0?null:d.rows[to].dataset.characterId??null);
-  const order=d.rows.map((_,i)=>i);order.splice(to<0?d.from:to,0,order.splice(d.from,1)[0]);
-  const gap=d.tops.length>1?d.tops[1]-d.tops[0]-d.heights[0]:0;
-  let top=d.tops[0];
-  for(const index of order){d.rows[index].style.transform=`translateY(${top-d.tops[index]}px)`;top+=d.heights[index]+gap;}
- };
- useLayoutEffect(()=>{
-  const d=active.current;if(!d||!dragId)return;
-  // React has now folded the rows. Clone only the compact header, never inputs or IDs.
-  d.rows=[...d.list.querySelectorAll<HTMLElement>(':scope > [data-character-id]')];
-  d.from=d.rows.findIndex(row=>row.dataset.characterId===d.id);if(d.from<0){cancel();return;}
-  const rect=d.list.getBoundingClientRect();
-  d.tops=d.rows.map(row=>row.getBoundingClientRect().top-rect.top);
-  d.heights=d.rows.map(row=>row.getBoundingClientRect().height);
-  d.transforms=d.rows.map(row=>row.style.transform);
-  const row=d.rows[d.from],head=row.querySelector('.char-row-head');if(!head){cancel();return;}
-  const ghost=document.createElement('div');ghost.className='char-row collapsed char-drag-preview';
-  ghost.append(head.cloneNode(true));ghost.setAttribute('aria-hidden','true');ghost.inert=true;
-  ghost.querySelectorAll('[id]').forEach(node=>node.removeAttribute('id'));
-  ghost.style.width=`${row.getBoundingClientRect().width}px`;ghost.style.height=`${d.heights[d.from]}px`;
-  d.offsetY=Math.min(d.offsetY,d.heights[d.from]/2);d.ghost=ghost;
-  document.body.append(ghost);row.classList.add('char-drag-placeholder');
-  d.to=-2;paint(d);
-  const tick=(time:number)=>{
-   if(active.current!==d)return;
-   const elapsed=Math.min(32,time-d.lastTime||16);d.lastTime=time;
-   if(d.scroller&&d.moved){const bounds=d.scroller.getBoundingClientRect();
-    if(d.x>=bounds.left&&d.x<=bounds.right){const top=Math.max(0,bounds.top),bottom=Math.min(window.innerHeight,bounds.bottom);
-     const speed=d.y<top+40?-Math.min(1,(top+40-d.y)/40):d.y>bottom-40?Math.min(1,(d.y-bottom+40)/40):0;
-     d.scroller.scrollTop+=speed*elapsed*.65;
-    }
-   }
-   paint(d);d.frame=requestAnimationFrame(tick);
+
+function characterScroller(list: HTMLElement) {
+  // In the dock the entire modal scrolls. Its inner .char-body may still have
+  // overflow:auto but has no height limit, so testing overflow alone is wrong.
+  const dock = list.closest<HTMLElement>('.workbench-dock');
+  if (dock) return dock;
+  let parent = list.parentElement;
+  while (parent && !/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) parent = parent.parentElement;
+  return parent ?? list;
+}
+
+function handleCenter(handle: HTMLElement) {
+  const rect = handle.getBoundingClientRect();
+  return rect.top + rect.height / 2;
+}
+
+/** Anchor the grabbed header in the *new*, single-column coordinate system. */
+function alignCharacterDrag(d: CharacterDrag, row: HTMLElement) {
+  const { list, scroller } = d;
+  const rect = row.getBoundingClientRect();
+  // The preview is now full width. In particular, a right-column grab must
+  // keep its offset from the new left edge, not the old half-width card.
+  d.offsetX = d.startX - rect.left;
+  d.offsetY += handleCenter(d.handle) - rect.top;
+  const wanted = scroller.scrollTop + rect.top + d.offsetY - d.startY;
+  const extra = Math.max(0, wanted - (scroller.scrollHeight - scroller.clientHeight));
+  // When a tall expanded editor folds, negative scroll is impossible. Reserve
+  // just the missing space at the top; don't leave entire editors' worth of
+  // empty scrollable area at the end of the compact list.
+  if (wanted < 0) list.style.paddingTop = `${-wanted}px`;
+  list.style.minHeight = `${list.getBoundingClientRect().height + extra}px`;
+  scroller.scrollTop = Math.max(0, wanted);
+}
+
+export function useCharacterReorder(items: CharCaption[], commit: (items: CharCaption[]) => void) {
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+  const [slots, setSlots] = useState<CharCaption[] | null>(null);
+  const active = useRef<CharacterDrag | null>(null);
+  const restore = useRef<{ drag: CharacterDrag; dropped: boolean } | null>(null);
+  const current = useRef({ items, commit });
+  current.current = { items, commit };
+  const move = (id: string, target: string) => {
+    const { items, commit } = current.current;
+    const next = reorderCharacters(items, items.findIndex(c => c.id === id), items.findIndex(c => c.id === target));
+    if (next === items) return false;
+    setSlots(previous => previous ?? items.map(c => ({ ...c })));
+    commit(next);
+    return true;
   };
-  d.frame=requestAnimationFrame(tick);
- },[dragId]);
- const handle=(id:string)=>({
-  onPointerDown:(e:PointerEvent<HTMLButtonElement>)=>{
-   if(e.button!==0||items.length<2||active.current)return;
-   const list=e.currentTarget.closest<HTMLElement>('[data-character-list]');
-   const row=e.currentTarget.closest<HTMLElement>('[data-character-id]');if(!list||!row)return;
-   e.preventDefault();e.currentTarget.focus({preventScroll:true});e.currentTarget.setPointerCapture(e.pointerId);
-   let scroller=list.parentElement;while(scroller&&!/(auto|scroll)/.test(getComputedStyle(scroller).overflowY))scroller=scroller.parentElement;
-   const rect=row.getBoundingClientRect();
-   active.current={id,pointerId:e.pointerId,handle:e.currentTarget,list,x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,offsetX:e.clientX-rect.left,offsetY:e.clientY-rect.top,minHeight:list.style.minHeight,anchor:list.style.overflowAnchor,rows:[],tops:[],heights:[],transforms:[],from:0,to:-1,moved:false,scroller,lastTime:0};
-   list.style.minHeight=`${list.getBoundingClientRect().height}px`;list.style.overflowAnchor='none';setDragId(id);setOverId(id);
-  },
-  onPointerMove:(e:PointerEvent<HTMLButtonElement>)=>{const d=active.current;if(!d||e.pointerId!==d.pointerId)return;
-   d.x=e.clientX;d.y=e.clientY;d.moved ||= Math.hypot(d.x-d.startX,d.y-d.startY)>5;
-  },
-  onPointerUp:(e:PointerEvent<HTMLButtonElement>)=>{
-   const d=active.current;if(!d||e.pointerId!==d.pointerId)return;
-   d.x=e.clientX;d.y=e.clientY;paint(d);
-   const target=d.rows[d.to]?.dataset.characterId;
-   if(d.moved&&target)move(d.id,target);cancel();
-  },
-  onPointerCancel:cancel,onLostPointerCapture:()=>{if(active.current)cancel();},
-  onKeyDown:(e:React.KeyboardEvent<HTMLButtonElement>)=>{
-   if(e.key==='Escape'){cancel();return;}
-   if(active.current||e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;e.preventDefault();
-   const index=items.findIndex(c=>c.id===id)+(e.key==='ArrowUp'?-1:1);if(items[index])move(id,items[index].id);
-  },
- });
- return {dragId,overId,handle,slots,keep:()=>setSlots(null),sync:()=>{if(slots)commit(syncCharacterSlots(items,slots));setSlots(null);}};
+  const cleanup = () => {
+    const d = active.current;
+    active.current = null;
+    if (!d) return;
+    if (d.frame !== undefined) cancelAnimationFrame(d.frame);
+    d.ghost?.remove();
+    d.rows.forEach((row, i) => {
+      row.style.transform = d.transforms[i] ?? '';
+    });
+    d.list.style.minHeight = d.minHeight;
+    d.list.style.paddingTop = d.paddingTop;
+    d.scroller.style.overflowAnchor = d.anchor;
+    if (d.handle.hasPointerCapture(d.pointerId)) d.handle.releasePointerCapture(d.pointerId);
+  };
+  const finish = (dropped = false) => {
+    const drag = active.current;
+    if (drag?.moved) restore.current = { drag, dropped };
+    cleanup();
+    setDragId(null);
+    setOverId(null);
+  };
+  useLayoutEffect(() => () => cleanup(), []);
+  useEffect(() => {
+    const cancel = () => { if (active.current) finish(); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && active.current) { e.preventDefault(); e.stopPropagation(); cancel(); }
+    };
+    window.addEventListener('blur', cancel);
+    window.addEventListener('keydown', key, true);
+    return () => { window.removeEventListener('blur', cancel); window.removeEventListener('keydown', key, true); };
+  }, []);
+
+  const paint = (d: CharacterDrag) => {
+    const rect = d.list.getBoundingClientRect();
+    if (d.ghost) {
+      d.ghost.style.left = `${d.x - d.offsetX}px`;
+      d.ghost.style.top = `${d.y - d.offsetY}px`;
+    }
+    const clip = d.scroller.getBoundingClientRect();
+    const inside = d.x >= rect.left - 40 && d.x <= rect.right + 40 &&
+      d.y >= Math.max(0, clip.top) - 24 && d.y <= Math.min(window.innerHeight, clip.bottom) + 24;
+    const center = d.y - d.offsetY + d.heights[d.from] / 2;
+    const to = inside ? characterDropIndex(d.tops.map((top, i) => rect.top + top + d.heights[i] / 2), center) : -1;
+    if (to === d.to) return;
+    d.to = to;
+    setOverId(to < 0 ? null : d.rows[to].dataset.characterId ?? null);
+    const order = d.rows.map((_, i) => i);
+    order.splice(to < 0 ? d.from : to, 0, order.splice(d.from, 1)[0]);
+    const gap = d.tops.length > 1 ? d.tops[1] - d.tops[0] - d.heights[0] : 0;
+    let top = d.tops[0];
+    for (const index of order) {
+      d.rows[index].style.transform = `translateY(${top - d.tops[index]}px)`;
+      top += d.heights[index] + gap;
+    }
+  };
+  useLayoutEffect(() => {
+    if (!dragId) {
+      const pending = restore.current;
+      restore.current = null;
+      if (!pending) return;
+      // Restore after React has put the grid and expanded editors back.
+      const { drag: d, dropped } = pending;
+      d.scroller.scrollTop = d.scrollTop;
+      if (dropped && d.handle.isConnected) d.scroller.scrollTop += handleCenter(d.handle) - d.y;
+      return;
+    }
+    const d = active.current;
+    if (!d) return;
+    d.rows = [...d.list.querySelectorAll<HTMLElement>(':scope > [data-character-id]')];
+    d.from = d.rows.findIndex(row => row.dataset.characterId === d.id);
+    const row = d.rows[d.from], head = row?.querySelector('.char-row-head');
+    if (!head) { finish(); return; }
+    alignCharacterDrag(d, row);
+    const rect = d.list.getBoundingClientRect();
+    const bounds = d.rows.map(item => item.getBoundingClientRect());
+    d.tops = bounds.map(box => box.top - rect.top);
+    d.heights = bounds.map(box => box.height);
+    d.transforms = d.rows.map(item => item.style.transform);
+    // Clone only the compact header, never editors or duplicate IDs.
+    const ghost = document.createElement('div');
+    ghost.className = 'char-row collapsed char-drag-preview';
+    ghost.classList.toggle('is-paused', row.classList.contains('is-paused'));
+    ghost.append(head.cloneNode(true));
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.inert = true;
+    ghost.querySelectorAll('[id]').forEach(node => node.removeAttribute('id'));
+    ghost.style.width = `${bounds[d.from].width}px`;
+    ghost.style.height = `${d.heights[d.from]}px`;
+    d.ghost = ghost;
+    document.body.append(ghost);
+    d.to = -2;
+    paint(d);
+    const tick = (time: number) => {
+      if (active.current !== d) return;
+      const elapsed = Math.min(32, time - d.lastTime || 16);
+      d.lastTime = time;
+      const bounds = d.scroller.getBoundingClientRect();
+      if (d.x >= bounds.left && d.x <= bounds.right) {
+        const top = Math.max(0, bounds.top), bottom = Math.min(window.innerHeight, bounds.bottom);
+        const speed = d.y < top + 40 ? -Math.min(1, (top + 40 - d.y) / 40)
+          : d.y > bottom - 40 ? Math.min(1, (d.y - bottom + 40) / 40) : 0;
+        if (speed) d.scroller.scrollTop += speed * elapsed * .65;
+      }
+      paint(d);
+      d.frame = requestAnimationFrame(tick);
+    };
+    d.frame = requestAnimationFrame(tick);
+  }, [dragId]);
+
+  const cancelPointer = (e: PointerEvent<HTMLButtonElement>) => {
+    if (active.current?.pointerId === e.pointerId) finish();
+  };
+  const handle = (id: string) => ({
+    onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
+      if (e.button !== 0 || items.length < 2 || active.current) return;
+      const list = e.currentTarget.closest<HTMLElement>('[data-character-list]');
+      if (!list) return;
+      e.preventDefault();
+      e.currentTarget.focus({ preventScroll: true });
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const scroller = characterScroller(list);
+      active.current = {
+        id, pointerId: e.pointerId, handle: e.currentTarget, list, scroller,
+        x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY,
+        offsetX: 0, offsetY: e.clientY - handleCenter(e.currentTarget),
+        scrollTop: scroller.scrollTop, minHeight: list.style.minHeight,
+        paddingTop: list.style.paddingTop, anchor: scroller.style.overflowAnchor,
+        rows: [], tops: [], heights: [], transforms: [], from: 0, to: -1, moved: false, lastTime: 0,
+      };
+    },
+    onPointerMove: (e: PointerEvent<HTMLButtonElement>) => {
+      const d = active.current;
+      if (!d || e.pointerId !== d.pointerId) return;
+      d.x = e.clientX;
+      d.y = e.clientY;
+      // Clicking the grip must not reflow the entire dock.
+      if (!d.moved && Math.hypot(d.x - d.startX, d.y - d.startY) > 5) {
+        d.moved = true;
+        d.scroller.style.overflowAnchor = 'none';
+        const height = Math.min(d.list.getBoundingClientRect().height, d.scroller.clientHeight);
+        d.list.style.minHeight = `${height}px`;
+        setDragId(id);
+        setOverId(id);
+      }
+    },
+    onPointerUp: (e: PointerEvent<HTMLButtonElement>) => {
+      const d = active.current;
+      if (!d || e.pointerId !== d.pointerId) return;
+      if (!d.ghost) { finish(); return; }
+      d.x = e.clientX;
+      d.y = e.clientY;
+      paint(d);
+      const target = d.rows[d.to]?.dataset.characterId;
+      finish(Boolean(target && move(d.id, target)));
+    },
+    onPointerCancel: cancelPointer,
+    onLostPointerCapture: cancelPointer,
+    onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key === 'Escape') { finish(); return; }
+      if (active.current || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+      e.preventDefault();
+      const index = items.findIndex(c => c.id === id) + (e.key === 'ArrowUp' ? -1 : 1);
+      if (items[index]) move(id, items[index].id);
+    },
+  });
+  return { dragId, overId, handle, slots, keep: () => setSlots(null), sync: () => {
+    if (slots) commit(syncCharacterSlots(items, slots));
+    setSlots(null);
+  } };
 }
 
 /** Match the img2img input resize. Only the source layer is dimmed. */

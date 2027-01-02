@@ -1,4 +1,6 @@
 import { AutomaticBackupRetry } from "./automatic-backup-retry";
+import { normalizeEnhanceCfg } from "../../src/nai-enhance";
+import { normalizePreciseStrengthPresets } from "../../src/precise-strength";
 import { AUTO_BACKUP_STAGE, AUTO_BACKUP_TICKET } from "../../src/types";
 import {isDeepStrictEqual as same} from 'node:util';
 import {hasActiveImageJobs} from './job-registry';
@@ -133,7 +135,7 @@ const PRESET_SETTING_KEYS: Array<keyof AppSettings> = [
   "negativePromptPresets",
   "promptChunks",
 ];
-const DEVICE_PATH_KEYS: Array<keyof AppSettings> = ["outputDir", "onlineGalleryDownloadDir", "logDir", "backupDir"];
+const DEVICE_PATH_KEYS: Array<keyof AppSettings> = ["outputDir", "onlineGalleryDownloadDir", "logDir", "backupDir", "pickerDirectories", "lastSeenReleaseVersion"];
 
 type AssetReference = {
   asset: string;
@@ -283,7 +285,7 @@ function pickSettings(settings: AppSettings, keys: Array<keyof AppSettings>) {
 
 function portableConfiguration(settings: AppSettings) {
   const result = cloneJson(settings) as unknown as Record<string, unknown>;
-  for (const key of [...API_SETTING_KEYS, ...PRESET_SETTING_KEYS, "imageServiceRevision", "imageServiceVersion", "credentialIssues"]) delete result[key];
+  for (const key of [...API_SETTING_KEYS, ...PRESET_SETTING_KEYS, "pickerDirectories", "lastSeenReleaseVersion", "imageServiceRevision", "imageServiceVersion", "credentialIssues"]) delete result[key];
   return result;
 }
 
@@ -1812,6 +1814,9 @@ async function restoreArchive(
         ...defaultSettings(),
         ...incoming,
         customSizePresets: normalizeCustomSizePresets(incoming.customSizePresets),
+        enhanceCfg: normalizeEnhanceCfg(incoming.enhanceCfg),
+        preciseStrengthPresets: normalizePreciseStrengthPresets(incoming.preciseStrengthPresets),
+        characterCardColumns: incoming.characterCardColumns === 1 ? 1 : 2,
         ...devicePaths,
         ...preservedPresets,
         ...preservedApis,

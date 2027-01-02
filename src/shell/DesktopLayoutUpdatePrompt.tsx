@@ -31,12 +31,12 @@ const TEXT:Record<string,readonly [string,string,string,string,string]>={
   "ja-JP":["デスクトップレイアウトを選択","現在のレイアウトを維持するか、別のレイアウトに切り替えられます。アカウント、プロンプト、ライブラリは共通です。「設定 → 外観 → デスクトップレイアウト」から、再起動なしでいつでも変更できます。","現在のレイアウトを維持","新しいレイアウトに切り替える","クラシックに戻す"],
   "ko-KR":["데스크톱 레이아웃 선택","현재 레이아웃을 유지하거나 다른 레이아웃으로 전환할 수 있습니다. 계정, 프롬프트, 라이브러리는 공통입니다. 설정 → 모양 → 데스크톱 레이아웃에서 재시작 없이 언제든 전환할 수 있습니다.","현재 레이아웃 유지","새 레이아웃으로 전환","기존 레이아웃으로 전환"],
 };
-export function DesktopLayoutUpdatePrompt({enabled,language}:{enabled:boolean;language?:string}) {
+export function DesktopLayoutUpdatePrompt({enabled,language,onSettled}:{enabled:boolean;language?:string;onSettled?:()=>void}) {
   useEffect(()=>{
     if(!enabled)return;
     let storage:Storage;
-    try {storage=window.localStorage;}catch{return;}
-    if(!shouldOfferDesktopLayoutIntro(window.naiDesktop?.platform,enabled,storage))return;
+    try {storage=window.localStorage;}catch{onSettled?.();return;}
+    if(!shouldOfferDesktopLayoutIntro(window.naiDesktop?.platform,enabled,storage)){onSettled?.();return;}
     const redesign=readDesktopLayout("win32",storage)==="redesign";
     const [title,message,keep,tryNew,classic]=TEXT[language??""]??TEXT["zh-CN"];
     const lifetime=new AbortController();
@@ -49,8 +49,9 @@ export function DesktopLayoutUpdatePrompt({enabled,language}:{enabled:boolean;la
       try {storage.setItem(DESKTOP_LAYOUT_INTRO_KEY,"1");}
       catch { /* The selection still applies for the current session. */ }
       if(switchLayout)setDesktopLayout(redesign?"classic":"redesign");
+      onSettled?.();
     });
     return ()=>lifetime.abort();
-  },[enabled,language]);
+  },[enabled,language,onSettled]);
   return null;
 }

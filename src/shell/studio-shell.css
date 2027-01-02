@@ -1229,10 +1229,37 @@ html body .studio-shell button.prompt-advanced-button {
   border-radius: 0;
 }
 .workbench-dock .advanced-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
-.workbench-dock .char-row-head { flex-wrap: wrap; row-gap: 6px; }
-.workbench-dock .char-row-title { min-width: 110px; }
+.workbench-dock .char-body,
+.workbench-dock .vibe-body {
+  /* The dock owns scrolling, including edge scrolling during a reorder. */
+  overflow: visible;
+  padding: 12px 10px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.workbench-dock .char-top-toolbar { gap: 6px; }
+.workbench-dock .char-top-toolbar .btn { padding-inline: 8px; font-size: 12px; }
+.workbench-dock .char-layout-switch > button { padding-inline: 6px; gap: 3px; }
+.workbench-dock .char-sort-list.is-two-column { gap: 8px; }
+.workbench-dock .char-sort-list.is-two-column > .char-row.collapsed { padding: 7px; }
+.workbench-dock .char-modal > footer > .btn { padding-inline: 8px; }
 .workbench-dock .char-position-toolbar { flex-wrap: wrap; gap: 8px; }
 .workbench-dock .char-position-section { background: var(--bg-subtle); border-color: var(--border); }
+.workbench-dock .char-position-mode { max-width: 100%; }
+.workbench-dock .char-position-mode button { min-width: 0; padding-inline: 6px; overflow-wrap: anywhere; }
+.workbench-dock .precise-reference-row {
+  grid-template-columns: minmax(0, 1fr) 30px 30px;
+  gap: 8px;
+  padding: 10px;
+}
+.workbench-dock .precise-reference-row .vibe-thumb { width: 54px; height: 54px; }
+.workbench-dock .precise-reference-row .vibe-save-preset { grid-area: 1 / 2; }
+.workbench-dock .precise-reference-row .vibe-remove { grid-area: 1 / 3; }
+.workbench-dock .precise-reference-row .vibe-row-sliders {
+  grid-area: 2 / 1 / 3 / -1;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.workbench-dock .vibe-add-row { flex-wrap: wrap; }
 
 /* ── Narrow half-screen windows (<920px): graceful overlay adaptation ───── */
 @media (max-width: 920px) {

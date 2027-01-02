@@ -24,6 +24,14 @@ import {TypographySettings} from './components/TypographySettings';
 import {useGlobalTypography} from './global-typography';
 import { useDesktopLayout, setDesktopLayout, desktopLayoutLabels } from "./shell/desktop-layout";
 import { DesktopLayoutUpdatePrompt } from "./shell/DesktopLayoutUpdatePrompt";
+import { ReleaseNotesModal } from "./components/ReleaseNotesModal";
+import {
+  getCurrentReleaseNotes,
+  loadLastSeenReleaseVersion,
+  releaseNotesLabels,
+  saveLastSeenReleaseVersion,
+  shouldShowReleaseNotes,
+} from "./release-notes";
 import { HistoryRailControls as ClassicHistoryRailControls, HistoryRailPane as ClassicHistoryRailPane } from "./components/ClassicHistoryRail";
 import { AppMenuBar, AppTitleBar } from "./app/AppChrome";
 import AppTabBar from "./app/AppTabBar";
@@ -63,6 +71,7 @@ import {usePromptHistory} from './use-prompt-history';
 import {promptEditorText} from './prompt-editor-text';
 import type {PromptEditRequest} from './prompt-assistant';
 import './prompt-editor.css';
+import './workbench-controls.css';
 import {CompactIconButton,FurryModeSwitch,ResolutionPicker,CapsuleEditor} from "./components/CompactPromptControls";
 import {useFeatureText} from "./feature-i18n";
 import {localizeStoreMessage} from './store-i18n';
@@ -72,6 +81,13 @@ import styleLabels from "../shared/style-library-ui.json";
 import StyleLibrary, { confirmStyleGroupDeletion } from "./StyleLibrary";
 import {sortStyles, styleCoverIndex} from "./style-library";
 import {StylePromptComposer} from "./components/StylePromptComposer";
+import {StylePromptHorizontalInput} from "./components/StylePromptHorizontalInput";
+import {
+  PreciseStrengthPresets,
+  loadPreciseStrengthPresets,
+  normalizePreciseStrengthPresets,
+  savePreciseStrengthPresets,
+} from "./components/PreciseStrengthPresets";
 import {
   parseStylePromptSegments,
   removePresetFromStylePrompt,
@@ -87,7 +103,7 @@ import {useDisclosurePresence, disclosureAttributes} from "./components/disclosu
 import {AutomaticComparisonControl} from './components/AutomaticComparisonControl';
 import {normalizeAutomaticComparison} from './automatic-comparison';
 import {normalizeCharacterCaptions} from "./character-presets";
-import {AnimatedCollapse, CharacterPositionBackdrop, CharacterPositionMarker, CharacterEnabledToggle, characterEnabledLabels, characterEditLabels, useCharacterReorder} from './components/CharacterEditing';
+import {AnimatedCollapse, CharacterPositionBackdrop, CharacterPositionMarker, CharacterEnabledToggle, characterEnabledLabels, characterEditLabels, characterLayoutLabels, loadCharacterCardColumns, saveCharacterCardColumns, useCharacterReorder} from './components/CharacterEditing';
 import {PreviewImageViewer, type PreviewImage} from './components/PreviewImageViewer';
 import {ImagePreviewDialog} from './components/ImagePreviewDialog';
 import {HistoryImagePicker, historyPickerText} from './components/HistoryImagePicker';
@@ -136,6 +152,14 @@ import {
   type NormalizeOptions,
 } from "./prompt-normalize";
 import { Button, IconText, AppPortal, Toggle, NumberInput, CommittedNumberInput, SliderInput, SecretInput, SelectMenu, SelectMenuCompat } from "./components/ui";
+import { RangeInput } from "./components/RangeInput";
+import {
+  ENHANCE_CFG_STEP,
+  MAX_ENHANCE_CFG,
+  MIN_ENHANCE_CFG,
+  enhanceCfgLabels,
+  normalizeEnhanceCfg,
+} from "./enhance-cfg";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { confirmAction } from "./components/confirm";
 import {RoleBulkEditor} from "./components/RoleBulkEditor";
@@ -983,6 +1007,7 @@ function recommendPreciseSize(w?: number, h?: number) {
 
 export function VibeTransferModal({ onClose, focusSection, closing = false }: { onClose: () => void; focusSection?: "vibe" | "precise"; closing?: boolean }) {
   const language = useAppStore((state) => state.settings?.language);
+  const storedPreciseStrengthPresets = useAppStore((state) => state.settings?.preciseStrengthPresets);
   const vibeImages = useAppStore((state) => state.vibeImages);
   const addVibeImage = useAppStore((state) => state.addVibeImage);
   const removeVibeImage = useAppStore((state) => state.removeVibeImage);
@@ -1003,6 +1028,22 @@ export function VibeTransferModal({ onClose, focusSection, closing = false }: { 
   const presetText = referencePresetTextFor(language);
   const [showPresetLibrary, setShowPresetLibrary] = useState(false);
   const [quickSaveSource, setQuickSaveSource] = useState<QuickPresetSource | null>(null);
+  const [strengthPresets, setStrengthPresets] = useState<number[]>(
+    () => loadPreciseStrengthPresets(storedPreciseStrengthPresets),
+  );
+  useEffect(() => {
+    if (Array.isArray(storedPreciseStrengthPresets)) {
+      setStrengthPresets(normalizePreciseStrengthPresets(storedPreciseStrengthPresets));
+    }
+  }, [storedPreciseStrengthPresets]);
+  const handleStrengthPresetsChange = useCallback((next: number[]) => {
+    const normalized = savePreciseStrengthPresets(next);
+    setStrengthPresets(normalized);
+    useAppStore.setState((state) => ({
+      settings: state.settings ? { ...state.settings, preciseStrengthPresets: normalized } : state.settings,
+    }));
+    void window.naiDesktop?.setSetting?.("preciseStrengthPresets", normalized)?.catch?.(() => undefined);
+  }, []);
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
   const f = useCallback((key: string, values: Record<string, unknown>) => desktopUiFormat(language, key, values), [language]);
   useEffect(() => {
@@ -1159,7 +1200,7 @@ export function VibeTransferModal({ onClose, focusSection, closing = false }: { 
           <p className="vibe-hint">{t("reference.preciseHint")}</p>
           {preciseReferences.length === 0 && <p className="vibe-empty">{t("reference.emptyPrecise")}</p>}
           {preciseReferences.map((ref) => (
-            <div className="vibe-row" key={ref.id}>
+            <div className="vibe-row precise-reference-row" key={ref.id}>
               <img src={ref.previewUrl} className="vibe-thumb" alt={t("reference.preciseAlt")} />
               <div className="vibe-row-sliders">
                 <label className="field">
@@ -1182,16 +1223,18 @@ export function VibeTransferModal({ onClose, focusSection, closing = false }: { 
                   {t("reference.type.preferSameOutfit")}
                 </label>}
                 <div className="reference-control">
-                  <SliderInput
-                    editable
+                  <PreciseStrengthPresets
                     label={t("reference.preciseStrength")}
-                    value={Math.min(ref.strength, v5 ? 5 : 1)}
+                    value={ref.strength}
                     min={0}
                     max={v5 ? 5 : 1}
                     step={0.01}
+                    helpText={t("reference.preciseStrengthHelp")}
+                    language={language}
+                    presets={strengthPresets}
                     onChange={(v) => updatePreciseReference(ref.id, { strength: v })}
+                    onPresetsChange={handleStrengthPresetsChange}
                   />
-                  <p>{t("reference.preciseStrengthHelp")}</p>
                 </div>
                 {!v5 && <div className="reference-control">
                   <SliderInput
@@ -1241,8 +1284,9 @@ export function VibeTransferModal({ onClose, focusSection, closing = false }: { 
                   if (f) { handleVibeFile(f, 1, 1); e.target.value = ""; }
                 }}
             />
-            <FilePicker compact className="vibe-add-btn" buttonLabel={<IconText icon="+">{t("reference.addPrecise")}</IconText>}
+            <FilePicker compact className="vibe-add-btn" directoryMemoryKey="preciseReference" dialogTitle={t("reference.addPrecise")} buttonLabel={<IconText icon="+">{t("reference.addPrecise")}</IconText>}
               accept="image/png,image/jpeg,image/webp"
+              onPickError={() => setToast(t("reference.preciseLoadFailed"))}
               disabled={!preciseSupported}
               onChange={(e) => {
                   const f = e.target.files?.[0];
@@ -1423,9 +1467,36 @@ export function CharCaptionsModal({ onClose, closing = false, backdrop }: { onCl
   const characterMediumEffort = isNAIMediumEffort({...params,model:activeTab==="inpaint"?inpaintModel:params.model});
   const editText = characterEditLabels(language);
   const enabledText = characterEnabledLabels(language);
+  const layoutText = characterLayoutLabels(language);
   const stageRatio = Math.max(1, backdrop?.width ?? params.width) / Math.max(1, backdrop?.height ?? params.height);
   const customPositions = charCaptions.some((caption) => caption.useCoords);
-  const [collapsedCharacters, setCollapsedCharacters] = useState<Set<string>>(() => new Set());
+  const [collapsedCharacters, setCollapsedCharacters] = useState<Set<string>>(
+    () => new Set(useAppStore.getState().charCaptions.map((caption) => caption.id)),
+  );
+  const [cardColumns, setCardColumns] = useState<1 | 2>(
+    () => loadCharacterCardColumns(settings?.characterCardColumns),
+  );
+  const prevClosingRef = useRef(closing);
+  useLayoutEffect(() => {
+    if (prevClosingRef.current && !closing) {
+      setCollapsedCharacters(new Set(useAppStore.getState().charCaptions.map((caption) => caption.id)));
+    }
+    prevClosingRef.current = closing;
+  }, [closing]);
+  useEffect(() => {
+    if (settings?.characterCardColumns === 1 || settings?.characterCardColumns === 2) {
+      setCardColumns(settings.characterCardColumns);
+    }
+  }, [settings?.characterCardColumns]);
+  const changeCardColumns = useCallback((next: 1 | 2) => {
+    const normalized = saveCharacterCardColumns(next);
+    setCardColumns(normalized);
+    useAppStore.setState((state) => ({
+      settings: state.settings ? { ...state.settings, characterCardColumns: normalized } : state.settings,
+    }));
+    void window.naiDesktop?.setSetting?.("characterCardColumns", normalized)?.catch?.(() => undefined);
+  }, []);
+  const effectiveTwoColumn = cardColumns === 2 && !reorder.dragId;
   const toggleCharacterAutoComplete = useCallback(async () => {
     const next = !(settings?.autoComplete ?? true);
     await window.naiDesktop.setSetting("autoComplete", next);
@@ -1455,7 +1526,34 @@ export function CharCaptionsModal({ onClose, closing = false, backdrop }: { onCl
           <button aria-label={t("common.close")} onClick={onClose}><Icon name="close" /></button>
         </header>
         <div className="char-body">
-          <CharacterPresetControls />
+          <div className="char-top-toolbar">
+            <CharacterPresetControls />
+            <div className="char-layout-switch" role="group" aria-label={layoutText.group}>
+              <button
+                type="button"
+                className={clsx(cardColumns === 1 && "active")}
+                aria-pressed={cardColumns === 1}
+                onClick={() => changeCardColumns(1)}
+              >
+                <svg className="ui-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.5" />
+                </svg>
+                <span>{layoutText.single}</span>
+              </button>
+              <button
+                type="button"
+                className={clsx(cardColumns === 2 && "active")}
+                aria-pressed={cardColumns === 2}
+                onClick={() => changeCardColumns(2)}
+              >
+                <svg className="ui-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2" y="2.5" width="5" height="11" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
+                  <rect x="9" y="2.5" width="5" height="11" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
+                </svg>
+                <span>{layoutText.double}</span>
+              </button>
+            </div>
+          </div>
           {!supportsCharacters && (
             <div className="status-box bad">
               {t("character.unsupported")}
@@ -1506,12 +1604,12 @@ export function CharCaptionsModal({ onClose, closing = false, backdrop }: { onCl
             </section>
           )}
           {reorder.slots && <div className="char-reorder-choice" role="status"><span>{editText.changed}</span><Button onClick={reorder.sync}>{editText.sync}</Button><Button onClick={reorder.keep}>{editText.keep}</Button></div>}
-          <div data-character-list className={clsx("char-sort-list",reorder.dragId && "is-dragging")}>
+          <div data-character-list data-columns={effectiveTwoColumn ? "2" : "1"} className={clsx("char-sort-list", effectiveTwoColumn && "is-two-column", reorder.dragId && "is-dragging")}>
           {charCaptions.map((cc, idx) => {
             const collapsed = Boolean(reorder.dragId) || collapsedCharacters.has(cc.id);
             const contentId = `character-content-${cc.id}`;
             return (
-            <div data-character-id={cc.id} className={clsx("char-row", cc.enabled === false && "is-paused", collapsed && "collapsed", reorder.overId===cc.id && "drag-over")} key={cc.id}>
+            <div data-character-id={cc.id} className={clsx("char-row", cc.enabled === false && "is-paused", collapsed && "collapsed", effectiveTwoColumn && !collapsed && "is-full-row", reorder.dragId === cc.id && "char-drag-placeholder", reorder.overId === cc.id && "drag-over")} key={cc.id}>
               <div className="char-row-head"><button type="button" className="char-drag-handle" aria-label={`${editText.drag}: ${idx+1}`} disabled={charCaptions.length<2} {...reorder.handle(cc.id)}><span aria-hidden="true">☰</span></button>
                 <div className="char-row-title">
                   <CharacterNameControl name={cc.name} fallback={f("character.label",{index:idx+1})} language={language} onSave={name=>updateCharCaption(cc.id,{name})} />
@@ -1526,6 +1624,7 @@ export function CharCaptionsModal({ onClose, closing = false, backdrop }: { onCl
                   <button
                     type="button"
                     className="char-row-toggle"
+                    title={t(collapsed ? "character.expand" : "character.collapse")}
                     aria-expanded={!collapsed}
                     aria-controls={contentId}
                     onClick={() => toggleCharacterCollapsed(cc.id)}
@@ -1533,7 +1632,7 @@ export function CharCaptionsModal({ onClose, closing = false, backdrop }: { onCl
                     <Icon name="chevronDown" />
                     <span>{t(collapsed ? "character.expand" : "character.collapse")}</span>
                   </button>
-                  <Button variant="ghost" onClick={() => removeCharCaption(cc.id)}>
+                  <Button variant="ghost" title={t("character.delete")} onClick={() => removeCharCaption(cc.id)}>
                     <IconText icon="✕">{t("character.delete")}</IconText>
                   </Button>
                 </div>
@@ -2072,6 +2171,7 @@ export function PromptAndParams({
   const params = useAppStore((state) => state.params);
   const setParam = useAppStore((state) => state.setParam);
   const workbenchImage = useAppStore((state) => imageToImage ? selectI2IInput(state) : state.workbenchImage);
+  const stylePromptInputId = useId();
   const i2iSizeMode = useAppStore((state) => state.i2iSizeMode);
   const setI2ISizeMode = useAppStore((state) => state.setI2ISizeMode);
   const promptTab = useAppStore((state) => state.promptTab);
@@ -2748,9 +2848,9 @@ export function PromptAndParams({
         </div>
       )}
       {includeModel && <EffortControl model={params.model} value={params.effort ?? "high"} language={settings?.language} onChange={value => setParam("effort", value)} />}
-      <label className="field" data-panel-section="style">
+      <div className="field" data-panel-section="style">
         <span className="field-label-row">
-          <span>{generateText.prompt.stylePrompt}</span>
+          <label htmlFor={stylePromptInputId}>{generateText.prompt.stylePrompt}</label>
           {styleSegments.length > 0 && (
             <span className="style-segments-header-meta">
               <small className="style-segments-count">
@@ -2772,12 +2872,15 @@ export function PromptAndParams({
             </span>
           )}
         </span>
-        <input
+        <StylePromptHorizontalInput
+          id={stylePromptInputId}
           value={params.stylePrompt}
           placeholder={generateText.prompt.stylePlaceholder}
-          onChange={(e) => setPromptField("stylePrompt", e.target.value)}
+          ariaLabel={generateText.prompt.stylePrompt}
+          language={settings?.language}
+          onChange={(next) => setPromptField("stylePrompt", next)}
         />
-      </label>
+      </div>
       <StylePromptComposer
         value={params.stylePrompt}
         presets={stylePromptPresets}
@@ -3239,11 +3342,13 @@ function FeatureCostCard({
   feature,
   sizeOverride,
   i2iOverride,
+  cfgScaleOverride,
 }: {
   label: string;
   feature: AnlasQuoteFeature;
   sizeOverride?: { width: number; height: number };
-  i2iOverride?: { strength: number; upscaledEnhance: boolean };
+  i2iOverride?: { strength: number; noise: number; upscaledEnhance: boolean };
+  cfgScaleOverride?: number;
 }) {
   const account = useAppStore((state) => state.account);
   const language = useAppStore((state) => state.settings?.language);
@@ -3272,8 +3377,8 @@ function FeatureCostCard({
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
   const f = useCallback((key: string, values: Record<string, unknown>) => desktopUiFormat(language, key, values), [language]);
   const quoteKey = JSON.stringify({
-    sizeOverride, i2iOverride, station, revision, priceAttempt, quoteCount,
-    ...(station ? {cfgScale:params.cfgScale,sampler:params.sampler,noise:i2iParams.noise} : {}),
+    sizeOverride, i2iOverride, cfgScaleOverride, station, revision, priceAttempt, quoteCount,
+    ...(station ? {cfgScale:cfgScaleOverride ?? params.cfgScale,sampler:params.sampler,noise:i2iOverride?.noise ?? i2iParams.noise} : {}),
     feature,
     model: params.model,
     effort: params.effort,
@@ -3351,6 +3456,7 @@ function FeatureCostCard({
       const quoteParams = {
         ...params,
         ...quoteSize,
+        ...(cfgScaleOverride !== undefined ? { cfgScale: cfgScaleOverride } : {}),
         stylePrompt: "",
         positivePrompt: "quote",
         negativePrompt: "",
@@ -3371,7 +3477,7 @@ function FeatureCostCard({
           params: quoteParams,
           extras,
           batchCount:quoteCount,
-          i2iParams: { ...i2iParams, ...i2iOverride, noise: 0 },
+          i2iParams: { ...i2iParams, ...i2iOverride },
           inpaintStrength,
           inpaintNoise: 0,
           inpaintModel,
@@ -4636,52 +4742,32 @@ function UpscalePanel({ openSettings }: { openSettings: () => void }) {
   );
 }
 
-function EnhancePanel({ openSettings }: { openSettings: () => void }) {
+export function EnhancePanel({ openSettings }: { openSettings: () => void }) {
   const language = useAppStore((state) => state.settings?.language);
   const workbenchImage = useAppStore((state) => state.workbenchImage);
   const params = useAppStore((state) => state.params);
-  const i2iParams = useAppStore((state) => state.i2iParams);
-  const i2iSizeMode = useAppStore((state) => state.i2iSizeMode);
-  const applyParams = useAppStore((state) => state.applyParams);
-  const setI2IParam = useAppStore((state) => state.setI2IParam);
-  const i2iSourceMode = useAppStore(state => state.i2iSourceMode);
-  const setI2ISourceMode = useAppStore(state => state.setI2ISourceMode);
-  const setI2ISizeMode = useAppStore((state) => state.setI2ISizeMode);
-  const generateI2I = useAppStore((state) => state.generateI2I);
+  const enhanceCfg = useAppStore((state) => state.enhanceCfg);
+  const setEnhanceCfg = useAppStore((state) => state.setEnhanceCfg);
+  const resetEnhanceCfg = useAppStore((state) => state.resetEnhanceCfg);
+  const submitI2I = useAppStore((state) => state.generateI2I);
   const [magnitude, setMagnitude] = useState(2);
   const preset = naiEnhancePreset(magnitude);
   const [enhanceScale, setEnhanceScale] = useState<1 | 2 | "max">(1);
+  const [enhanceCfgDraft, setEnhanceCfgDraft] = useState<string | null>(null);
+  const previewCfg = normalizeEnhanceCfg(enhanceCfgDraft, enhanceCfg);
+  const enhanceCfgInputId = useId();
+  const enhanceCfgText = enhanceCfgLabels(language);
+  const commitEnhanceCfgDraft = useCallback(() => {
+    if (enhanceCfgDraft === null) return;
+    if (previewCfg !== useAppStore.getState().enhanceCfg) setEnhanceCfg(previewCfg);
+    setEnhanceCfgDraft(null);
+  }, [enhanceCfgDraft, previewCfg, setEnhanceCfg]);
   const t = useCallback((key: string) => desktopUiText(language, key), [language]);
   const f = useCallback((key: string, values: Record<string, unknown>) => desktopUiFormat(language, key, values), [language]);
 
   const isMax = enhanceScale === "max";
   const officialMax = isMax && params.model.startsWith("nai-diffusion-5-");
   const inputSize = workbenchImage ? adaptiveNAIImageSize(workbenchImage.width, workbenchImage.height, params) : params;
-
-  async function runEnhance() {
-    if (!workbenchImage) return;
-    const requestedTarget = resolveNAIEnhanceOutputSize(
-      workbenchImage.width,
-      workbenchImage.height,
-      isMax ? 1 : enhanceScale,
-      params,
-    );
-    if (!isMax && enhanceScale === 2 && requestedTarget.exceedsLimit) return;
-    const previous = { width: params.width, height: params.height, sizeMode: i2iSizeMode, upscaledEnhance: i2iParams.upscaledEnhance, sourceMode: i2iSourceMode };
-    const target = officialMax ? inputSize : isMax ? adaptiveNAIImageSize(workbenchImage.width * 2, workbenchImage.height * 2, params) : adaptiveNAIImageSize(workbenchImage.width * (enhanceScale as number), workbenchImage.height * (enhanceScale as number), params);
-    setI2ISourceMode("latest");
-    setI2IParam("upscaledEnhance", officialMax);
-    setI2ISizeMode("custom");
-    applyParams({ width: target.width, height: target.height });
-    try {
-      await generateI2I(magnitude);
-    } finally {
-      applyParams({ width: previous.width, height: previous.height });
-      setI2IParam("upscaledEnhance", previous.upscaledEnhance);
-      setI2ISourceMode(previous.sourceMode);
-      setI2ISizeMode(previous.sizeMode);
-    }
-  }
 
   const requestedTarget = workbenchImage
     ? resolveNAIEnhanceOutputSize(workbenchImage.width, workbenchImage.height, isMax ? 1 : enhanceScale, params)
@@ -4692,6 +4778,17 @@ function EnhancePanel({ openSettings }: { openSettings: () => void }) {
       ? requestedTarget
       : officialMax ? maxNAIEnhanceSize(inputSize.width, inputSize.height) : adaptiveNAIImageSize(workbenchImage.width * (isMax ? 2 : enhanceScale), workbenchImage.height * (isMax ? 2 : enhanceScale), params)
     : null;
+  // V5 MAX sends the input dimensions; the service scales the result. Bind
+  // the same request geometry to preview and submission, never to normal I2I.
+  const requestSize = officialMax ? inputSize : target ?? undefined;
+  const generateI2I = (level: number) => submitI2I(level, { size: requestSize, upscaledEnhance: officialMax });
+  async function runEnhance() {
+    if (!requestedTarget) return;
+    if (!isMax && enhanceScale === 2 && requestedTarget.exceedsLimit) return;
+    // Activation does not require blur. Commit before the store snapshots the batch.
+    commitEnhanceCfgDraft();
+    await generateI2I(magnitude);
+  }
   const outputLimitReason = outputTooLarge && target
     ? f("enhance.outputLimit", { size: `${target.width}×${target.height}`, pixels: (target.width * target.height).toLocaleString(), limit: NAI_MAX_PIXEL_AREA.toLocaleString() })
     : "";
@@ -4702,6 +4799,47 @@ function EnhancePanel({ openSettings }: { openSettings: () => void }) {
         <WorkbenchImageUpload />
         <SliderInput label={f("enhance.magnitude", { value: magnitude })} value={magnitude} min={1} max={NAI_ENHANCE_PRESETS.length} step={1} onChange={setMagnitude} />
         <small className="field-hint">{t("enhance.explain")}</small>
+        <div className="enhance-cfg-card" data-enhance-cfg>
+          <div className="enhance-cfg-head">
+            <label htmlFor={enhanceCfgInputId}>{enhanceCfgText.label}</label>
+            <div className="enhance-cfg-controls">
+              <button
+                type="button"
+                className="enhance-cfg-reset"
+                onClick={() => { setEnhanceCfgDraft(null); resetEnhanceCfg(); }}
+              >
+                {enhanceCfgText.reset}
+              </button>
+              <input
+                id={enhanceCfgInputId}
+                type="number"
+                className="enhance-cfg-input"
+                min={MIN_ENHANCE_CFG}
+                max={MAX_ENHANCE_CFG}
+                step={ENHANCE_CFG_STEP}
+                value={enhanceCfgDraft ?? String(enhanceCfg)}
+                onChange={(e) => setEnhanceCfgDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (e.key === "Enter") commitEnhanceCfgDraft();
+                  else setEnhanceCfgDraft(null);
+                }}
+                onBlur={commitEnhanceCfgDraft}
+              />
+            </div>
+          </div>
+          <RangeInput
+            aria-label={enhanceCfgText.label}
+            min={MIN_ENHANCE_CFG}
+            max={MAX_ENHANCE_CFG}
+            step={ENHANCE_CFG_STEP}
+            value={previewCfg}
+            onChange={(e) => { setEnhanceCfgDraft(null); setEnhanceCfg(Number(e.target.value)); }}
+          />
+          <p className="enhance-cfg-hint">{enhanceCfgText.hint}</p>
+        </div>
         <div className="field">
           <span>{t("enhance.scale")}</span>
           <div className="scale-buttons">
@@ -4711,7 +4849,7 @@ function EnhancePanel({ openSettings }: { openSettings: () => void }) {
           </div>
         </div>
         {workbenchImage && target ? <div className={clsx("info-card", outputTooLarge && "limit-card")}><strong>{t("enhance.outputSize")}</strong><span>{workbenchImage.width}×{workbenchImage.height} → {target.width}×{target.height}</span><small>{outputTooLarge ? outputLimitReason : t("enhance.outputHint")}</small></div> : null}
-        <FeatureCostCard label={t("cost.beforeRun")} feature="i2i" sizeOverride={officialMax ? inputSize : target ?? undefined} i2iOverride={{ ...preset, upscaledEnhance: officialMax }} />
+        <FeatureCostCard label={t("cost.beforeRun")} feature="i2i" sizeOverride={requestSize} i2iOverride={{ ...preset, upscaledEnhance: officialMax }} cfgScaleOverride={previewCfg} />
       </div>
       <AccountAndRunButton label={f("enhance.run", { scale: isMax ? "MAX" : enhanceScale }).replace(/MAX\s*[×x]/, "MAX")} usesPreciseReferences onRun={() => void runEnhance()} openSettings={openSettings} disabled={outputTooLarge} disabledReason={outputLimitReason} />
     </>
@@ -6956,7 +7094,15 @@ function DesktopLayoutSelector({language}: {language?:string}) {
     <small>{labels[3]}</small>
   </label>;
 }
-export function SettingsModal({ onClose, variant = "modal" }: { onClose: () => void; variant?: "modal" | "page" }) {
+export function SettingsModal({
+  onClose,
+  variant = "modal",
+  onOpenReleaseNotes,
+}: {
+  onClose: () => void;
+  variant?: "modal" | "page";
+  onOpenReleaseNotes?: () => void;
+}) {
   const ft=useFeatureText();
   const [section, setSection] = useState(
     () => takeRequestedSettingsSection() ?? new URLSearchParams(window.location.search).get("uiSettingsSection") ?? "api",
@@ -7505,6 +7651,17 @@ export function SettingsModal({ onClose, variant = "modal" }: { onClose: () => v
                     <strong>{APP_NAME}</strong>
                     <span>{f("settings.aboutVersion", { version: APP_VERSION })}</span>
                   </div>
+                  {onOpenReleaseNotes && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      className="about-release-notes-btn"
+                      onClick={onOpenReleaseNotes}
+                    >
+                      <IconText icon="sparkles">{releaseNotesLabels(language).viewButton}</IconText>
+                    </Button>
+                  )}
                 </div>
                 <label className="field">
                   <span>{t("settings.updateSource")}</span>
@@ -8674,6 +8831,38 @@ function MainPage() {
   const uiCaptureTheme = uiCaptureParams.get("uiTheme");
   // Capture eligibility at boot: a first-run onboarding completion is not an upgrade.
   const [existingLayoutUser] = useState(() => settings?.hasOnboarded === true && !showOnboarding);
+  const [layoutPromptSettled, setLayoutPromptSettled] = useState(false);
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+  const releaseNotesAutoCheckedRef = useRef(false);
+  const currentReleaseNotes = useMemo(() => getCurrentReleaseNotes(), []);
+  const handleLayoutPromptSettled = useCallback(() => setLayoutPromptSettled(true), []);
+  const acknowledgeReleaseNotes = useCallback(() => {
+    setReleaseNotesOpen(false);
+    const seen = saveLastSeenReleaseVersion(APP_VERSION);
+    if (!seen) return;
+    useAppStore.setState((state) => ({
+      settings: state.settings ? { ...state.settings, lastSeenReleaseVersion: seen } : state.settings,
+    }));
+    void window.naiDesktop?.setSetting?.("lastSeenReleaseVersion", seen)?.catch?.(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (releaseNotesAutoCheckedRef.current || !layoutPromptSettled) return;
+    releaseNotesAutoCheckedRef.current = true;
+    const seenVersion = loadLastSeenReleaseVersion(settings?.lastSeenReleaseVersion);
+    if (
+      shouldShowReleaseNotes({
+        currentVersion: APP_VERSION,
+        lastSeenVersion: seenVersion,
+        hasOnboarded: existingLayoutUser && settings?.hasOnboarded === true,
+        showOnboarding,
+        uiCapture: uiCaptureParams.has("uiCapture"),
+        notes: currentReleaseNotes,
+      })
+    ) {
+      setReleaseNotesOpen(true);
+    }
+  }, [currentReleaseNotes, existingLayoutUser, layoutPromptSettled, settings?.hasOnboarded, settings?.lastSeenReleaseVersion, showOnboarding, uiCaptureParams]);
   // Final render-boundary guard: even if a future IPC path forgets to sanitize
   // an upstream HTML error page, it can never expand across the application.
   const displayStatusText = useMemo(
@@ -8891,7 +9080,11 @@ function MainPage() {
           </div>
           {showSettings && (
             <div className={isRedesign ? "shell-page-layer" : "classic-layout-contents"}>
-              <SettingsModal variant={isRedesign ? "page" : "modal"} onClose={() => setShowSettings(false)} />
+              <SettingsModal
+                variant={isRedesign ? "page" : "modal"}
+                onClose={() => setShowSettings(false)}
+                onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
+              />
             </div>
           )}
         </main>
@@ -8904,7 +9097,18 @@ function MainPage() {
       </footer>
       {showOnboarding && <OnboardingWizard />}
       <InsufficientBalanceModal openSettings={() => setShowSettings(true)} />
-      <DesktopLayoutUpdatePrompt enabled={existingLayoutUser && !showOnboarding && !uiCaptureParams.has("uiCapture")} language={language} />
+      <DesktopLayoutUpdatePrompt
+        enabled={existingLayoutUser && !showOnboarding && !uiCaptureParams.has("uiCapture")}
+        language={language}
+        onSettled={handleLayoutPromptSettled}
+      />
+      {releaseNotesOpen && (
+        <ReleaseNotesModal
+          notes={currentReleaseNotes}
+          language={language}
+          onAcknowledge={acknowledgeReleaseNotes}
+        />
+      )}
       <ImageSaveFeedback language={language} />
       {isRedesign && <CommandPalette />}
       {displayToast && (

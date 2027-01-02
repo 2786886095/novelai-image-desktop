@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import { Button, IconText, SelectMenu } from "./components/ui";
 import { Icon } from "./components/icons";
+import { pickImageFileWithMemory } from "./picker-memory-client";
 import { normalizeAppLanguage } from "./i18n";
 import { inspectImageMetadata, type ImageMetadataReport } from "./png-meta";
 import {
@@ -97,7 +98,7 @@ const TEXT: Record<AppLanguage, MetadataText> = {
     copyItem: "复制此项",
     itemCopied: "已复制",
     localOnly: "零积分 · 不调用 AI · 不发送网络请求",
-    replace: "更换图片",
+    replace: "替换图片",
     viewOnly: "部分 Stable Diffusion / ComfyUI 专用参数只能查看，无法直接套用到 NovelAI。",
     readFailed: "无法读取该图片，请确认文件未损坏并重新选择原图。",
     historyTitle: "从历史与分组选择",
@@ -141,7 +142,7 @@ const TEXT: Record<AppLanguage, MetadataText> = {
     copyItem: "複製此項",
     itemCopied: "已複製",
     localOnly: "零積分 · 不呼叫 AI · 不傳送網路請求",
-    replace: "更換圖片",
+    replace: "替換圖片",
     viewOnly: "部分 Stable Diffusion / ComfyUI 專用參數只能查看，無法直接套用到 NovelAI。",
     readFailed: "無法讀取該圖片，請確認檔案未損壞並重新選擇原圖。",
     historyTitle: "從歷史與分組選擇",
@@ -528,6 +529,7 @@ export default function MetadataInspector({ onBack }: { onBack: () => void }) {
   const [selectedHistoryId, setSelectedHistoryId] = useState("");
   const [historyDisplayLimit, setHistoryDisplayLimit] = useState(60);
   const inputRef = useRef<HTMLInputElement>(null);
+  const pickerPending = useRef(false);
   const readRevisionRef = useRef(0);
   const historyLoadRevisionRef = useRef(0);
   const historyReadRevisionRef = useRef(0);
@@ -624,6 +626,30 @@ export default function MetadataInspector({ onBack }: { onBack: () => void }) {
       }
     }
   }, [setToast, recoveryText.onlineFailed, recoveryText.offlineFailed]);
+
+  async function chooseImage() {
+    const input = inputRef.current;
+    if (!input || pickerPending.current) return;
+    if (!window.naiDesktop?.pickImageWithMemory) {
+      input.value = "";
+      input.click();
+      return;
+    }
+    const revision = readRevisionRef.current;
+    pickerPending.current = true;
+    try {
+      const picked = await pickImageFileWithMemory("metadataRestore", {
+        title: report ? text.replace : text.choose,
+        accept: input.accept,
+      });
+      // A later drop, history selection or tab change wins over a slow IPC read.
+      if (inputRef.current !== input || readRevisionRef.current !== revision || picked.canceled) return;
+      if (picked.file) void readFile(picked.file);
+      else setToast(text.readFailed);
+    } finally {
+      pickerPending.current = false;
+    }
+  }
 
   function changeRecoveryMode(mode: MetadataRecoveryMode) {
     if (mode === recoveryModeRef.current) return;
@@ -919,7 +945,7 @@ export default function MetadataInspector({ onBack }: { onBack: () => void }) {
           <span>{text.dropHint}</span>
           <small>{recoveryMode === "online" ? recoveryText.onlineSummary : text.localOnly}</small>
         </div>
-        <Button onClick={() => inputRef.current?.click()} variant={report ? "secondary" : "primary"}>
+        <Button onClick={() => void chooseImage()} variant={report ? "secondary" : "primary"}>
           <IconText icon={<Icon name="folderOpen" />}>{report ? text.replace : text.choose}</IconText>
         </Button>
         <input

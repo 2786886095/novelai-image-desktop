@@ -32,6 +32,7 @@ import { desktopWorkersBusy, shutdownDesktopWorkers, resetDesktopWorkers, preven
 import { detectiveDownloadStatus, detectiveDownloadStart, detectiveDownloadCancel, detectiveDownloadDirectory, detectiveDownloadVariant } from "./ipc/detective-download";
 import { recoverLegacyCredentials } from "./ipc/credential-recovery";
 import { copyImageWithMetadata, preparePngForClipboard, readClipboardImageFiles, savePastedImageFiles } from "./ipc/image-clipboard";
+import { normalizePickerDirectories, pickImageWithMemory } from "./ipc/picker-memory";
 import {
   app,
   dialog,
@@ -1280,6 +1281,21 @@ ipcMain.handle("artistDetective:downloadDirectory", () => detectiveDownloadDirec
   accountBoundHandle("nai:loadImage", () => loadImageFile());
   accountBoundHandle("nai:loadImageFromPath", (_event, filePath: string) =>
     loadImageFromPath(filePath),
+  );
+  ipcMain.handle(
+    "dialog:pickImageWithMemory",
+    (_event, options: import("../src/types").MemoryImagePickerOptions) =>
+      pickImageWithMemory({
+        slot: options?.slot,
+        title: options?.title,
+        extensions: options?.extensions,
+        owner: mainWindow,
+        getSavedDirs: () => getSettings().pickerDirectories,
+        saveDir: (slot, dir) => {
+          const current = normalizePickerDirectories(getSettings().pickerDirectories);
+          if (current[slot] !== dir) setSetting("pickerDirectories", { ...current, [slot]: dir });
+        },
+      }),
   );
   ipcMain.handle("metadata:saveSnapshot", (_event, payload: MetadataSnapshotPayload) =>
     saveMetadataSnapshotFile(app.getPath("userData"), payload),
